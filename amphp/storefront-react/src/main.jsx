@@ -562,6 +562,17 @@ function isBadProductImageUrl(url) {
 }
 
 /**
+ * <img> that swaps to a placeholder node when the URL is empty or fails to load
+ * (hotlink protection, dead remote URL, wrong MIME type, mixed content).
+ */
+function SafeImg({ src, alt = '', loading, fallback = null, ...rest }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
+  if (!src || failed) return fallback;
+  return <img src={src} alt={alt} loading={loading} onError={() => setFailed(true)} {...rest} />;
+}
+
+/**
  * Inline pinch-zoom on PDP main image (two-finger spread/pinch) + open lightbox on tap.
  */
 function PdpMainImage({ src, alt, onOpenZoom }) {
@@ -571,8 +582,9 @@ function PdpMainImage({ src, alt, onOpenZoom }) {
   const pinch = useRef(null);
   const moved = useRef(false);
   const scaleRef = useRef(1);
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => { setScale(1); setTx(0); setTy(0); scaleRef.current = 1; }, [src]);
+  useEffect(() => { setScale(1); setTx(0); setTy(0); scaleRef.current = 1; setFailed(false); }, [src]);
   useEffect(() => { scaleRef.current = scale; }, [scale]);
 
   const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
@@ -605,7 +617,7 @@ function PdpMainImage({ src, alt, onOpenZoom }) {
     onOpenZoom?.();
   };
 
-  if (!src) return <div className="sf-pdp-ph">📦</div>;
+  if (!src || failed) return <div className="sf-pdp-ph">📦</div>;
   return (
     <div
       className="sf-pdp-main-pinch"
@@ -622,6 +634,7 @@ function PdpMainImage({ src, alt, onOpenZoom }) {
         src={src}
         alt={alt || ''}
         draggable={false}
+        onError={() => setFailed(true)}
         style={{ transform: `translate3d(${tx}px,${ty}px,0) scale(${scale})` }}
       />
     </div>
@@ -787,7 +800,7 @@ function CartDrawer({ open, onClose, items, currency, onQty, onRemove, onCheckou
             </div>
           ) : items.map((it) => (
             <div className="sf-cart-item" key={it.id}>
-              {it.image ? <img src={it.image} alt="" /> : <div style={{ width: 64, height: 64, borderRadius: 12, background: '#f1f5f9', display: 'grid', placeItems: 'center' }}>📦</div>}
+              <SafeImg src={it.image} alt="" fallback={<div style={{ width: 64, height: 64, borderRadius: 12, background: '#f1f5f9', display: 'grid', placeItems: 'center' }}>📦</div>} />
               <div>
                 <h4>{it.title}</h4>
                 <div className="meta">{it.price_txt || formatMoney(it.price, currency)}</div>
@@ -1111,6 +1124,7 @@ function ImageZoomLightbox({ src, alt, onClose, onPrev, onNext, hasNav }) {
           src={src}
           alt={alt || ''}
           draggable={false}
+          onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }}
           style={{
             transform: `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`,
             cursor: scale > 1 ? 'grab' : 'zoom-in',
@@ -1266,7 +1280,7 @@ function ProductPage({ product, currency, ajax, onClose, onAdd, onAsk, onCheckou
               <div className="sf-pdp-thumbs">
                 {gallery.map((g, i) => (
                   <button key={g + i} type="button" className={i === imgIdx ? 'on' : ''} onClick={() => setImgIdx(i)}>
-                    <img src={g} alt="" />
+                    <SafeImg src={g} alt="" fallback={<span className="ph" style={{ display: 'grid', placeItems: 'center', width: '100%', height: '100%' }}>📦</span>} />
                   </button>
                 ))}
               </div>
@@ -1440,7 +1454,7 @@ function ProductPage({ product, currency, ajax, onClose, onAdd, onAsk, onCheckou
                 const rm = productVisualMeta(rp);
                 return (
                   <button type="button" key={rp.id} className="sf-related-card" onClick={() => onOpenRelated?.(rp)}>
-                    {rp.image ? <img src={rp.image} alt="" loading="lazy" /> : <div className="ph">📦</div>}
+                    <SafeImg src={rp.image} alt="" loading="lazy" fallback={<div className="ph">📦</div>} />
                     <div className="body">
                       <div className="t">{rp.title}</div>
                       <div className="meta"><StarRow rating={rm.stars} /> <span>{toFa(rm.rating)}</span></div>
@@ -2041,7 +2055,7 @@ function CheckoutPage({
                     <label key={g.id} className={`sf-gw ${payment === g.id ? 'on' : ''}`}>
                       <input type="radio" name="sf_pay" value={g.id} checked={payment === g.id} onChange={() => setPayment(g.id)} />
                       <span className="sf-gw-body">
-                        {g.icon ? <img src={g.icon} alt="" className="sf-gw-icon" /> : <span className="sf-gw-ph">💳</span>}
+                        <SafeImg src={g.icon} alt="" className="sf-gw-icon" fallback={<span className="sf-gw-ph">💳</span>} />
                         <span>
                           <strong>{g.title}</strong>
                           {g.description ? <small>{g.description}</small> : null}
@@ -2062,7 +2076,7 @@ function CheckoutPage({
               <div className="sf-co-items">
                 {items.map((it) => (
                   <div className="sf-co-item" key={it.id}>
-                    {it.image ? <img src={it.image} alt="" /> : <span className="ph">📦</span>}
+                    <SafeImg src={it.image} alt="" fallback={<span className="ph">📦</span>} />
                     <div className="meta">
                       <strong>{it.title}</strong>
                       <span>{toFa(it.qty || 1)} × {it.price_txt || formatMoney(it.price, currency)}</span>
@@ -2305,7 +2319,7 @@ function SupportChat({ settings, ajax, productCtx, onClearProduct, openSignal })
           </div>
           {ctx?.title ? (
             <div className="sf-chat-product">
-              {ctx.image ? <img src={ctx.image} alt="" /> : <span className="ph">📦</span>}
+              <SafeImg src={ctx.image} alt="" fallback={<span className="ph">📦</span>} />
               <div>
                 <strong>{ctx.title}</strong>
                 <small>{ctx.price_formatted || ''}</small>
@@ -2318,7 +2332,7 @@ function SupportChat({ settings, ajax, productCtx, onClearProduct, openSignal })
               <div key={m.id} className={`sf-bubble-wrap ${m.role}`}>
                 {m.mediaPreview ? (
                   <div className="sf-chat-media">
-                    <img src={m.mediaPreview} alt="" />
+                    <SafeImg src={m.mediaPreview} alt="" fallback={<span className="ph">📦</span>} />
                   </div>
                 ) : null}
                 {m.mediaName && !m.mediaPreview ? (
@@ -2331,7 +2345,7 @@ function SupportChat({ settings, ajax, productCtx, onClearProduct, openSignal })
           </div>
           {file ? (
             <div className="sf-chat-attach-bar">
-              {filePreview ? <img src={filePreview} alt="" /> : <span className="sf-chat-filechip">📎 {file.name}</span>}
+              <SafeImg src={filePreview} alt="" fallback={<span className="sf-chat-filechip">📎 {file.name}</span>} />
               <button type="button" className="sf-close" onClick={clearFile} title="حذف پیوست">✕</button>
             </div>
           ) : null}
@@ -2926,9 +2940,7 @@ function StoreApp({ boot }) {
                             }}
                           >
                             <span className="sf-search-thumb">
-                              {p.image
-                                ? <img src={p.image} alt="" loading="lazy" />
-                                : <span className="ph">📦</span>}
+                              <SafeImg src={p.image} alt="" loading="lazy" fallback={<span className="ph">📦</span>} />
                             </span>
                             <span className="sf-search-meta">
                               <span className="t">{p.title}</span>
@@ -3111,7 +3123,7 @@ function StoreApp({ boot }) {
                   onClick={() => openProduct(p)}
                 >
                   {p.has_discount && p.discount_pct ? <span className="sf-amz-disc">{toFa(p.discount_pct)}٪</span> : null}
-                  {p.image ? <img src={p.image} alt="" loading="lazy" /> : <div style={{ height: 118, display: 'grid', placeItems: 'center', fontSize: '2rem', background: '#fafafa' }}>📦</div>}
+                  <SafeImg src={p.image} alt="" loading="lazy" fallback={<div style={{ height: 118, display: 'grid', placeItems: 'center', fontSize: '2rem', background: '#fafafa' }}>📦</div>} />
                   <div className="body">
                     <div className="t">{p.title}</div>
                     <div className="meta"><StarRow rating={m.stars} /> <span>{toFa(m.sold)}+</span></div>
@@ -3146,7 +3158,7 @@ function StoreApp({ boot }) {
                 const m = productVisualMeta(p);
                 return (
                   <button type="button" key={`bs-${p.id}`} className="sf-rail-card" onClick={() => openProduct(p)}>
-                    {p.image ? <img src={p.image} alt="" loading="lazy" /> : <div className="ph">📦</div>}
+                    <SafeImg src={p.image} alt="" loading="lazy" fallback={<div className="ph">📦</div>} />
                     <div className="body">
                       <div className="t">{p.title}</div>
                       <div className="meta"><StarRow rating={m.stars} /> <span>{toFa(m.sold)} فروش</span></div>
@@ -3168,7 +3180,7 @@ function StoreApp({ boot }) {
             <div className="sf-rail-scroller">
               {newest.map((p) => (
                 <button type="button" key={`nw-${p.id}`} className="sf-rail-card" onClick={() => openProduct(p)}>
-                  {p.image ? <img src={p.image} alt="" loading="lazy" /> : <div className="ph">📦</div>}
+                  <SafeImg src={p.image} alt="" loading="lazy" fallback={<div className="ph">📦</div>} />
                   <div className="body">
                     <div className="t">{p.title}</div>
                     <div className="pr">{p.price_formatted || formatMoney(p.price, currency)}</div>
@@ -3320,7 +3332,7 @@ function StoreApp({ boot }) {
               <li>ارسال سریع سراسر کشور</li>
             </ul>
             <a className="sf-enamad" referrerPolicy="origin" target="_blank" rel="noopener" href="https://trustseal.enamad.ir/?id=637385&Code=bnNb0MoEa3Q7iSDVU6VNxRZ84zr4WWRv" aria-label="مشاهده نماد اعتماد الکترونیکی">
-              <img referrerPolicy="origin" src="https://trustseal.enamad.ir/logo.aspx?id=637385&Code=bnNb0MoEa3Q7iSDVU6VNxRZ84zr4WWRv" alt="نماد اعتماد الکترونیکی" style={{ cursor: 'pointer' }} code="bnNb0MoEa3Q7iSDVU6VNxRZ84zr4WWRv" />
+              <img referrerPolicy="origin" src="https://trustseal.enamad.ir/logo.aspx?id=637385&Code=bnNb0MoEa3Q7iSDVU6VNxRZ84zr4WWRv" alt="نماد اعتماد الکترونیکی" style={{ cursor: 'pointer' }} code="bnNb0MoEa3Q7iSDVU6VNxRZ84zr4WWRv" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
             </a>
           </div>
         </div>

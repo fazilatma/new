@@ -44,5 +44,19 @@ $before=json_decode($snap['items'][$id2],true)['date_added'];$GLOBALS['options']
 ob_start(); Scraper_Auto_Shop_Plugin::torob_print_product_schema($all[2],$GLOBALS['options']['scraper_auto_shop_settings']); $html=ob_get_clean();
 ck(strpos($html,'application/ld+json')!==false && strpos($html,'https://store.example/?product='.$id2)!==false && strpos($html,'"priceCurrency":"IRR"')!==false && strpos($html,'10020')!==false,'server-rendered product schema and rial price');
 $unsafe=$all[2];$unsafe['title']='</script><script>alert(1)</script>';ob_start();Scraper_Auto_Shop_Plugin::torob_print_product_schema($unsafe,$GLOBALS['options']['scraper_auto_shop_settings']);$safe=ob_get_clean();ck(strpos($safe,'</script><script>alert')===false,'schema prevents script injection');
+// v13.3.46: image-less profile rows borrow the WooCommerce image in one batch.
+if(!defined('ARRAY_A'))define('ARRAY_A','ARRAY_A');
+class TorobFakeWpdb{public $posts='wp_posts';public $postmeta='wp_postmeta';public $queries=[];function prepare($sql,$args=[]){return $sql;}function get_results($sql,$output=null){$this->queries[]=$sql;if(strpos($sql,'pm.meta_value IN')!==false){return [['post_id'=>901,'meta_key'=>'_amphp_product_key','meta_value'=>'snp-77'],['post_id'=>902,'meta_key'=>'_sku','meta_value'=>'snp-78']];}return [];}}
+function get_post_meta($id,$key,$single=false){$m=[901=>['_thumbnail_id'=>'951'],902=>['_thumbnail_id'=>'952']];return $m[(int)$id][$key]??'';}
+function wp_get_attachment_image_url($id,$size='thumbnail'){return 'https://store.example/uploads/attachment-'.(int)$id.'.jpg';}
+$GLOBALS['wpdb']=new TorobFakeWpdb();
+$rows=[['k1',['title'=>'With image','url'=>'https://source.example/1','price'=>1000,'image'=>'https://image.example/photo.jpg']],['snp-77',['title'=>'No image','url'=>'https://source.example/2','price'=>2000]],['snp-78',['title'=>'No image either','url'=>'https://source.example/3','price'=>3000]]];
+file_put_contents($GLOBALS['dir'].'/profiles.json',json_encode(['one'=>['products'=>$rows]],JSON_UNESCAPED_UNICODE));
+$snap2=Scraper_Auto_Shop_Plugin::torob_profile_snapshot();ck(!is_wp_error($snap2)&&count($snap2['items'])===3,'fallback snapshot built');
+$imgs=[];foreach($snap2['items'] as $enc){$it=json_decode($enc,true);$imgs[$it['title']]=$it['image_links'];}
+ck($imgs['With image']===['https://image.example/photo.jpg'],'existing image kept');
+ck($imgs['No image']===['https://store.example/uploads/attachment-951.jpg'],'entry key links to the WooCommerce image');
+ck($imgs['No image either']===['https://store.example/uploads/attachment-952.jpg'],'SKU links to the WooCommerce image');
+ck(count($GLOBALS['wpdb']->queries)===1,'image-less rows are resolved with a single batched query');
 unlink($GLOBALS['dir'].'/profiles.json');ck(is_wp_error(Scraper_Auto_Shop_Plugin::torob_profile_snapshot()),'missing profiles fail closed not empty feed');
 rmdir($GLOBALS['dir']);echo "Torob profile feed tests passed\n";
