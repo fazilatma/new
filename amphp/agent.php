@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.48
+ * Version: 13.3.49
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -27,7 +27,10 @@ class Scraper_Auto_Shop_Plugin {
 	/**
 	 * Plugin version (kept in sync with the file header).
 	 */
-	const VERSION = '13.3.48';
+	const VERSION = '13.3.49';
+
+	/** v13.3.49: decoded ai_providers.json of the current request (the file is about 1 MB). */
+	private static $ai_providers_cache = null;
 
 	/**
 	 * Option that keeps the last settings changes made through the REST endpoint.
@@ -430,6 +433,26 @@ class Scraper_Auto_Shop_Plugin {
 				'callback'            => function () use ( $kind ) { return self::diagnostic_result( $kind ); },
 			) );
 		}
+		foreach ( array( 'assistant' => 'rest_diagnostic_assistant', 'security' => 'rest_diagnostic_security' ) as $kind => $callback ) {
+			register_rest_route( 'amphp/v1', '/diagnostics/' . $kind, array(
+				'methods'             => 'GET',
+				'permission_callback' => function () { return current_user_can( 'manage_options' ); },
+				'callback'            => array( __CLASS__, $callback ),
+			) );
+		}
+		register_rest_route( 'amphp/v1', '/ai/status', array(
+			'methods'             => 'GET',
+			'permission_callback' => function () { return current_user_can( 'manage_options' ); },
+			'callback'            => array( __CLASS__, 'rest_diagnostic_assistant' ),
+		) );
+		register_rest_route( 'amphp/v1', '/ai/test', array(
+			'methods'             => 'POST',
+			'permission_callback' => function () { return current_user_can( 'manage_options' ); },
+			'callback'            => array( __CLASS__, 'rest_ai_test' ),
+			'args'                => array(
+				'message' => array( 'type' => 'string', 'required' => false ),
+			),
+		) );
 	}
 
 	public static function diagnostic_result( $kind ) {
@@ -477,6 +500,582 @@ class Scraper_Auto_Shop_Plugin {
 			'front_controller' => $front,
 			'hint' => $hint,
 			'note' => 'A loopback HTTP check only; it does not execute JavaScript or test checkout. Redirects are reported, not followed.',
+		) );
+	}
+
+	/** Read a JSON file of the plugin directory; an unreadable or invalid file is an empty array. */
+	private static function assistant_read_json( $file ) {
+		if ( ! is_readable( $file ) ) {
+			return array();
+		}
+		$json = @json_decode( (string) @file_get_contents( $file ), true );
+		return is_array( $json ) ? $json : array();
+	}
+
+	/** Provider configuration as stored by the scraper (same lookup as the chat uses). */
+	private static function assistant_providers_data() {
+		if ( null !== self::$ai_providers_cache ) {
+			return self::$ai_providers_cache;
+		}
+		$dir = plugin_dir_path( __FILE__ );
+		$paths = array(
+			$dir . 'ai_providers.json',
+			dirname( $dir ) . '/ai_providers.json',
+			$dir . 'scraper/ai_providers.json',
+			$dir . 'data/ai_providers.json',
+		);
+		// Also next to scraper4.php if the plugin file is in a subfolder.
+		$scraper = $dir . 'scraper4.php';
+		if ( is_file( $scraper ) ) {
+			$paths[] = dirname( $scraper ) . '/ai_providers.json';
+		}
+		$data = array();
+		foreach ( $paths as $path ) {
+			if ( is_readable( $path ) ) {
+				$decoded = self::assistant_read_json( $path );
+				if ( $decoded ) {
+					$data = $decoded;
+					break;
+				}
+			}
+		}
+		self::$ai_providers_cache = $data;
+		return $data;
+	}
+
+	/** Forget the cached provider file (after the file changed in the same request). */
+	public static function assistant_forget_providers_cache() {
+		self::$ai_providers_cache = null;
+	}
+
+	/** What the scraper's own tests last recorded for the master model; never includes keys. */
+	private static function assistant_provider_test( $master ) {
+		$providers = self::assistant_providers_data();
+		$pid = (string) ( $master['provider_id'] ?? '' );
+		$mid = (string) ( $master['model_id'] ?? '' );
+		$cfg = isset( $providers[ $pid ] ) && is_array( $providers[ $pid ] ) ? $providers[ $pid ] : null;
+		if ( ! $cfg ) {
+			return array( 'found' => false );
+		}
+		$model = null;
+		foreach ( (array) ( $cfg['models'] ?? array() ) as $m ) {
+			if ( is_array( $m ) && (string) ( $m['id'] ?? '' ) === $mid ) {
+				$model = $m;
+				break;
+			}
+		}
+		$slots = 0;
+		$usable = 0;
+		foreach ( array( 'apiKeys', 'keys' ) as $field ) {
+			foreach ( (array) ( $cfg[ $field ] ?? array() ) as $row ) {
+				$key = is_array( $row ) ? trim( (string) ( $row['key'] ?? $row['api_key'] ?? $row['token'] ?? '' ) ) : trim( (string) $row );
+				$enabled = ! ( is_array( $row ) && isset( $row['enabled'] ) && false === $row['enabled'] );
+				$slots++;
+				if ( $enabled && '' !== $key ) {
+					$usable++;
+				}
+			}
+		}
+		$out = array(
+			'found'            => true,
+			'provider_enabled' => ! isset( $cfg['enabled'] ) || ! empty( $cfg['enabled'] ),
+			'endpoint'         => self::ai_redact_url( (string) ( $cfg['endpoint'] ?? $cfg['url'] ?? '' ) ),
+			'key_slots'        => $slots,
+			'usable_key_slots' => $usable,
+			'model_found'      => (bool) $model,
+		);
+		if ( $model ) {
+			$details = is_array( $model['testDetails'] ?? null ) ? $model['testDetails'] : array();
+			$stats   = is_array( $model['testStats'] ?? null ) ? $model['testStats'] : array();
+			$out['model'] = array(
+				'available'    => ! empty( $model['available'] ),
+				'rate_limited' => ! empty( $model['rateLimited'] ),
+				'tested'       => ! empty( $model['tested'] ),
+				'status'       => isset( $details['status'] ) ? (int) $details['status'] : null,
+				'error'        => self::ai_scrub( (string) ( $details['error'] ?? '' ) ),
+				'via'          => (string) ( $details['via'] ?? '' ),
+				'latency_ms'   => isset( $details['latencyMs'] ) ? (int) $details['latencyMs'] : null,
+				'tested_at'    => (string) ( $details['testedAt'] ?? '' ),
+				'kind'         => (string) ( $details['kind'] ?? '' ),
+			);
+			$out['stats'] = array(
+				'runs'           => (int) ( $stats['runs'] ?? 0 ),
+				'ok_runs'        => (int) ( $stats['ok_runs'] ?? 0 ),
+				'fail_runs'      => (int) ( $stats['fail_runs'] ?? 0 ),
+				'streak_ok'      => (int) ( $stats['streak_ok'] ?? 0 ),
+				'streak_fail'    => (int) ( $stats['streak_fail'] ?? 0 ),
+				'avg_latency_ms' => (int) ( $stats['avg_latency_ms'] ?? 0 ),
+				'last_ok_at'     => (int) ( $stats['last_ok_at'] ?? 0 ),
+				'last_tested_at' => (int) ( $stats['last_tested_at'] ?? 0 ),
+			);
+		}
+		return $out;
+	}
+
+	/** Fallback models the scraper keeps for the master; the storefront chat does not use them. */
+	private static function assistant_fallbacks() {
+		$dir = plugin_dir_path( __FILE__ );
+		$conn = self::assistant_read_json( $dir . 'connections.json' );
+		$votes = self::assistant_read_json( $dir . 'ai_votes.json' );
+		$list = array();
+		foreach ( array( $conn['ai_master_fallbacks'] ?? array(), $votes['fallbacks'] ?? array() ) as $arr ) {
+			foreach ( (array) $arr as $k ) {
+				$k = (string) $k;
+				if ( '' !== $k && ! in_array( $k, $list, true ) ) {
+					$list[] = $k;
+				}
+			}
+		}
+		return array_slice( $list, 0, 20 );
+	}
+
+	/** Where the assistant configuration comes from and whether each file is usable. */
+	private static function assistant_config_sources() {
+		$dir = plugin_dir_path( __FILE__ );
+		$out = array();
+		foreach ( array( 'connections.json', 'ai_votes.json', 'ai_providers.json' ) as $name ) {
+			$file = $dir . $name;
+			$out[ $name ] = array(
+				'exists'     => file_exists( $file ),
+				'readable'   => is_readable( $file ),
+				'valid_json' => is_readable( $file ) && is_array( json_decode( (string) @file_get_contents( $file ), true ) ),
+				'size'       => file_exists( $file ) ? (int) filesize( $file ) : 0,
+				'modified'   => file_exists( $file ) ? (int) filemtime( $file ) : 0,
+			);
+		}
+		$out['scraper_engine_loaded'] = function_exists( 'aiProviderCall' );
+		$out['chat_path'] = 'direct wp_remote_post from the web host (no worker proxy): master model first, then up to two configured fallback models, then the local reply; no key rotation';
+		return $out;
+	}
+
+	/** Model label of an assistant bubble ("name (label)"), or the whole sender name. */
+	private static function assistant_model_label( $sender_name, $assistant_name ) {
+		$sender_name = (string) $sender_name;
+		foreach ( array_unique( array( (string) $assistant_name, 'پشتیبان هوشمند', 'پشتیبان هوشمند فروشگاه' ) ) as $prefix ) {
+			if ( '' !== $prefix && strpos( $sender_name, $prefix . ' (' ) === 0 && substr( $sender_name, -1 ) === ')' ) {
+				$label = substr( $sender_name, strlen( $prefix ) + 2, -1 );
+				return function_exists( 'mb_substr' ) ? mb_substr( $label, 0, 80 ) : substr( $label, 0, 80 );
+			}
+		}
+		return 'unknown';
+	}
+
+	/** Outcome of the latest conversations: counts only, never a name, phone number or message. */
+	private static function assistant_recent_chat( $assistant_name ) {
+		$threads = self::get_chat_threads();
+		$out = array(
+			'threads_total'     => count( $threads ),
+			'threads_checked'   => 0,
+			'customer_messages' => 0,
+			'ai_messages'       => 0,
+			'admin_messages'    => 0,
+			'local_fallbacks'   => 0,
+			'unanswered'        => 0,
+			'by_model'          => array(),
+			'latest_ai'         => null,
+		);
+		$checked = 0;
+		foreach ( $threads as $thread ) {
+			if ( $checked >= 20 ) {
+				break;
+			}
+			if ( ! is_array( $thread ) ) {
+				continue;
+			}
+			$checked++;
+			$out['threads_checked'] = $checked;
+			$last_ai = null;
+			$customer_pending = false;
+			foreach ( (array) ( $thread['messages'] ?? array() ) as $m ) {
+				if ( ! is_array( $m ) ) {
+					continue;
+				}
+				$sender = (string) ( $m['sender'] ?? '' );
+				if ( 'customer' === $sender ) {
+					$out['customer_messages']++;
+					$customer_pending = true;
+				} elseif ( 'ai' === $sender ) {
+					$out['ai_messages']++;
+					$label = self::assistant_model_label( (string) ( $m['sender_name'] ?? '' ), $assistant_name );
+					$out['by_model'][ $label ] = ( $out['by_model'][ $label ] ?? 0 ) + 1;
+					if ( in_array( $label, array( 'پاسخ محلی فروشگاه', 'پشتیبان فروشگاه' ), true ) ) {
+						$out['local_fallbacks']++;
+					}
+					$customer_pending = false;
+					$last_ai = array( 'at' => (int) ( $m['timestamp'] ?? 0 ), 'model' => $label );
+				} elseif ( 'admin' === $sender ) {
+					$out['admin_messages']++;
+					$customer_pending = false;
+				}
+			}
+			if ( $customer_pending ) {
+				$out['unanswered']++;
+			}
+			if ( $last_ai && ( null === $out['latest_ai'] || $last_ai['at'] > $out['latest_ai']['at'] ) ) {
+				$out['latest_ai'] = $last_ai;
+			}
+		}
+		arsort( $out['by_model'] );
+		$out['by_model'] = array_slice( $out['by_model'], 0, 12, true );
+		return $out;
+	}
+
+	/** One tiny completion through the exact path the storefront chat uses. */
+	private static function assistant_probe( $master, $settings ) {
+		$payload = array(
+			'messages'    => array( array( 'role' => 'user', 'content' => 'سلام' ) ),
+			'max_tokens'  => 16,
+			'temperature' => 0,
+		);
+		$site = function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : '';
+		$r = self::ai_http_request( (string) ( $master['endpoint'] ?? '' ), (string) ( $master['api_key'] ?? '' ), (string) ( $master['model_id'] ?? '' ), $payload, $site, false, 30 );
+		$reply = (string) $r['text'];
+		return array(
+			'ok'         => ! empty( $r['ok'] ),
+			'stage'      => (string) $r['stage'],
+			'http'       => (int) $r['http'],
+			'error'      => (string) $r['error'],
+			'latency_ms' => (int) $r['latency_ms'],
+			'reply'      => function_exists( 'mb_substr' ) ? mb_substr( $reply, 0, 200 ) : substr( $reply, 0, 200 ),
+			'endpoint'   => (string) $r['endpoint'],
+			'model'      => (string) $r['model'],
+		);
+	}
+
+	/** Turn the collected facts into the short list of things that explain "no answer". */
+	private static function assistant_likely_causes( $data ) {
+		$causes = array();
+		$chat = $data['chat'];
+		$master = $data['master'];
+		$test = $data['provider_test'];
+		$php = $data['php'];
+		$local = ( strpos( $master['endpoint'], '127.0.0.1' ) !== false || strpos( $master['endpoint'], 'localhost' ) !== false );
+		if ( ! $chat['enabled'] ) {
+			$causes[] = array( 'code' => 'chat_disabled', 'detail' => 'enable_support_chat is off, so the storefront does not show the assistant.' );
+		}
+		if ( 'human_only' === $chat['coordination_mode'] ) {
+			$causes[] = array( 'code' => 'human_only', 'detail' => 'ai_coordination_mode is human_only: the assistant is not allowed to answer with AI.' );
+		}
+		if ( ! $master['will_try_live'] ) {
+			$causes[] = array( 'code' => 'no_live_attempt', 'detail' => 'No provider configuration or API key is resolved for the master model; every message gets a canned local reply.' );
+		} elseif ( ! $master['api_key_set'] && ! $local ) {
+			$causes[] = array( 'code' => 'no_api_key', 'detail' => 'The master model has no API key; the provider rejects the request (401/403).' );
+		}
+		if ( 'unavailable' === $master['state'] ) {
+			$causes[] = array( 'code' => 'master_unavailable', 'detail' => 'The scraper test of the master model failed recently, so the chat starts with the fallback models.' );
+		}
+		if ( ! empty( $test['model'] ) && false === $test['model']['available'] ) {
+			$causes[] = array( 'code' => 'provider_test_failed', 'detail' => 'The scraper\'s own test marks the master model unavailable: HTTP ' . $test['model']['status'] . ' ' . $test['model']['error'] );
+		}
+		if ( ! empty( $test['model'] ) && (int) $test['model']['latency_ms'] > (int) $chat['chat_timeout_s'] * 1000 ) {
+			$causes[] = array( 'code' => 'provider_slower_than_chat_timeout', 'detail' => 'The last provider test took ' . (int) $test['model']['latency_ms'] . ' ms; the chat gives up after ' . (int) $chat['chat_timeout_s'] . ' s.' );
+		}
+		$err = $data['last_error'];
+		$ok = $data['last_success'];
+		if ( is_array( $err ) && ( ! is_array( $ok ) || (int) $err['at'] >= (int) $ok['at'] ) ) {
+			$causes[] = array( 'code' => 'last_call_failed', 'detail' => 'The last AI call failed (' . $err['context'] . '): ' . $err['detail'] );
+			if ( (int) $err['latency_ms'] >= 20000 ) {
+				$causes[] = array( 'code' => 'slow_or_unreachable_provider', 'detail' => 'That failed call took ' . (int) $err['latency_ms'] . ' ms; the provider is slow or unreachable from this host.' );
+			}
+		}
+		if ( $php['max_execution_time'] > 0 && $php['max_execution_time'] < (int) $chat['total_budget_s'] + 10 ) {
+			$causes[] = array( 'code' => 'php_time_limit', 'detail' => 'max_execution_time is ' . $php['max_execution_time'] . ' s; the AI budget of ' . (int) $chat['total_budget_s'] . ' s plus the local reply can be cut off before the reply is sent.' );
+		}
+		if ( $data['recent_chat']['ai_messages'] > 0 && $data['recent_chat']['local_fallbacks'] >= $data['recent_chat']['ai_messages'] ) {
+			$causes[] = array( 'code' => 'only_local_replies', 'detail' => 'Every recent assistant reply came from the local fallback, not from the AI model.' );
+		}
+		if ( is_array( $data['probe'] ) && empty( $data['probe']['ok'] ) ) {
+			$causes[] = array( 'code' => 'probe_failed', 'detail' => 'The live probe failed (' . $data['probe']['stage'] . '): ' . $data['probe']['error'] );
+		}
+		if ( ! $causes ) {
+			$causes[] = array( 'code' => 'none_found', 'detail' => 'Configuration and the last recorded calls look healthy; call with ?probe=1 to test the provider now.' );
+		}
+		return $causes;
+	}
+
+	/**
+	 * v13.3.49: read-only assistant diagnostics for administrators.
+	 * ?probe=1 also sends one tiny completion through the path the storefront chat uses.
+	 */
+	public static function rest_diagnostic_assistant( $request = null ) {
+		$settings = self::get_settings();
+		$master   = self::get_scraper_master_ai_model( $settings );
+		$cands    = self::get_scraper_ai_candidates();
+		$assistant_name = (string) ( $settings['ai_support_name'] ?? '' );
+		$try_live = ! empty( $master['has_live'] )
+			|| ! empty( $master['api_key'] )
+			|| ( is_array( $master['provider'] ?? null ) && ! empty( $master['provider'] ) )
+			|| strpos( (string) ( $master['endpoint'] ?? '' ), '127.0.0.1' ) !== false
+			|| strpos( (string) ( $master['endpoint'] ?? '' ), 'localhost' ) !== false;
+		$probe = null;
+		if ( is_object( $request ) && method_exists( $request, 'get_param' ) && self::settings_request_flag( $request, 'probe' ) ) {
+			$probe = self::assistant_probe( $master, $settings );
+		}
+		$disabled = (string) ini_get( 'disable_functions' );
+		$last_error = get_option( 'amphp_ai_last_error', null );
+		$last_ok    = get_option( 'amphp_ai_last_ok', null );
+		$data = array(
+			'ok'       => true,
+			'check'    => 'assistant',
+			'version'  => self::VERSION,
+			'site_url' => home_url( '/' ),
+			'chat'     => array(
+				'enabled'              => ! empty( $settings['enable_support_chat'] ),
+				'coordination_mode'    => (string) ( $settings['ai_coordination_mode'] ?? 'ai_first' ),
+				'assistant_name'       => $assistant_name,
+				'custom_key_set'       => '' !== trim( (string) ( $settings['ai_api_key'] ?? '' ) ),
+				'ajax_action'          => 'scraper_submit_support_chat',
+				'nonce_action'         => 'scraper_support_chat_nonce',
+				'nonce_ok'             => (bool) wp_verify_nonce( wp_create_nonce( 'scraper_support_chat_nonce' ), 'scraper_support_chat_nonce' ),
+				'chat_timeout_s'       => self::ai_chat_timeout( $master ),
+				'fallback_models_max'  => 2,
+				'total_budget_s'       => self::ai_total_budget(),
+			),
+			'master'   => array(
+				'key'                 => (string) $master['key'],
+				'provider_id'         => (string) $master['provider_id'],
+				'provider_name'       => (string) $master['provider_name'],
+				'model_id'            => (string) $master['model_id'],
+				'model_name'          => (string) $master['model_name'],
+				'is_pinned'           => ! empty( $master['is_pinned'] ),
+				'score'               => (float) $master['score'],
+				'endpoint'            => self::ai_redact_url( (string) $master['endpoint'] ),
+				'api_key_set'         => '' !== (string) $master['api_key'],
+				'api_key_length'      => strlen( (string) $master['api_key'] ),
+				'provider_configured' => is_array( $master['provider'] ) && ! empty( $master['provider'] ),
+				'will_try_live'       => $try_live,
+				'state'               => self::assistant_model_state( (string) $master['key'] ),
+			),
+			'provider_test' => self::assistant_provider_test( $master ),
+			'candidates'    => array_map( function ( $c ) {
+				return array(
+					'key'       => (string) $c['key'],
+					'provider'  => (string) $c['provider'],
+					'model'     => (string) $c['model'],
+					'score'     => (float) $c['score'],
+					'wins'      => (int) $c['wins'],
+					'losses'    => (int) $c['losses'],
+					'votes'     => (int) $c['votes'],
+					'is_master' => ! empty( $c['is_master'] ),
+				);
+			}, array_slice( $cands['candidates'], 0, 20 ) ),
+			'fallbacks'     => self::assistant_fallbacks(),
+			'fallback_models' => array_column( self::get_scraper_ai_fallback_models( $settings, (string) $master['key'] ), 'key' ),
+			'sources'       => self::assistant_config_sources(),
+			'recent_chat'   => self::assistant_recent_chat( $assistant_name ),
+			'last_error'    => is_array( $last_error ) ? $last_error : null,
+			'last_success'  => is_array( $last_ok ) ? $last_ok : null,
+			'php'           => array(
+				'max_execution_time' => (int) ini_get( 'max_execution_time' ),
+				'memory_limit'       => (string) ini_get( 'memory_limit' ),
+				'curl'               => function_exists( 'curl_init' ),
+				'set_time_limit'     => function_exists( 'set_time_limit' ) && false === stripos( $disabled, 'set_time_limit' ),
+			),
+			'probe'         => $probe,
+			'likely_causes' => array(),
+			'summary'       => '',
+			'note'          => 'Read-only. ?probe=1 sends one tiny completion (max_tokens 16) through the same direct HTTP path as the storefront chat. No API key, customer name or message text is returned.',
+		);
+		$data['likely_causes'] = self::assistant_likely_causes( $data );
+		$fa = array(
+			'chat_disabled'                     => 'چت پشتیبانی در تنظیمات خاموش است',
+			'human_only'                        => 'حالت هماهنگی روی «فقط انسان» است',
+			'no_live_attempt'                   => 'هیچ کلید یا تنظیم ارائه‌دهنده‌ای برای مدل مستر پیدا نشد و پاسخ‌ها محلی هستند',
+			'no_api_key'                        => 'مدل مستر کلید API ندارد',
+			'master_unavailable'                => 'تست اخیر اسکرپر مدل مستر را ناموفق ثبت کرده و چت از مدل‌های جایگزین شروع می‌کند',
+			'provider_test_failed'              => 'آخرین تست خود اسکرپر مدل مستر را ناموفق ثبت کرده است',
+			'provider_slower_than_chat_timeout' => 'پاسخ ارائه‌دهنده از مهلت ۲۸ ثانیه‌ای چت طولانی‌تر است',
+			'last_call_failed'                  => 'آخرین تماس با هوش مصنوعی ناموفق بود',
+			'slow_or_unreachable_provider'      => 'ارائه‌دهنده از این هاست کند یا غیرقابل‌دسترس است',
+			'php_time_limit'                    => 'محدودیت زمان اجرای PHP کمتر از زمان لازم است',
+			'only_local_replies'                => 'پاسخ‌های اخیر همگی از پاسخ محلی آمده‌اند، نه از مدل هوش مصنوعی',
+			'probe_failed'                      => 'تماس آزمایشی زنده ناموفق بود',
+			'none_found'                        => 'مشکل مشخصی در تنظیمات و آخرین تماس‌ها دیده نشد؛ با ?probe=1 آزمایش کنید',
+		);
+		$data['summary'] = 'علت‌های احتمالی: ' . implode( ' | ', array_map( function ( $c ) use ( $fa ) {
+			return isset( $fa[ $c['code'] ] ) ? $fa[ $c['code'] ] : $c['code'];
+		}, $data['likely_causes'] ) );
+		return rest_ensure_response( $data );
+	}
+
+	/**
+	 * v13.3.49: runs one message through the exact storefront chat path and
+	 * returns what happened: which model answered, the HTTP code and the raw
+	 * provider error. Administrators only; nothing is stored in the chat.
+	 */
+	public static function rest_ai_test( $request = null ) {
+		$settings = self::get_settings();
+		$master   = self::get_scraper_master_ai_model( $settings );
+		$message  = 'سلام';
+		if ( is_object( $request ) && method_exists( $request, 'get_param' ) ) {
+			$given = trim( (string) $request->get_param( 'message' ) );
+			if ( '' !== $given ) {
+				$message = function_exists( 'mb_substr' ) ? mb_substr( $given, 0, 500 ) : substr( $given, 0, 500 );
+			}
+		}
+		$started = microtime( true );
+		$result  = self::call_ai_api( $master, $message, 'کاربر آزمایشی', $settings, true );
+		if ( ! is_array( $result ) ) {
+			$result = array(
+				'ok' => '' !== (string) $result, 'text' => (string) $result, 'stage' => 'ok', 'http' => 200,
+				'error' => '', 'latency_ms' => 0, 'attempts' => 1, 'attempt_log' => array(),
+				'timeout_s' => self::ai_chat_timeout( $master ), 'budget_s' => self::ai_total_budget(),
+			);
+		}
+		$local = null;
+		if ( empty( $result['ok'] ) ) {
+			try {
+				$local = (string) self::generate_smart_local_reply( $message, 'کاربر آزمایشی', $settings );
+			} catch ( \Throwable $e ) {
+				$local = '';
+			}
+		}
+		$cut = function ( $text, $len ) {
+			$text = (string) $text;
+			return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, $len ) : substr( $text, 0, $len );
+		};
+		$data = array(
+			'ok'          => ! empty( $result['ok'] ),
+			'check'       => 'assistant_test',
+			'version'     => self::VERSION,
+			'message'     => $message,
+			'master'      => array(
+				'key'         => (string) $master['key'],
+				'provider_id' => (string) $master['provider_id'],
+				'model_id'    => (string) $master['model_id'],
+				'endpoint'    => self::ai_redact_url( (string) $master['endpoint'] ),
+				'api_key_set' => '' !== (string) $master['api_key'],
+			),
+			'result'      => array(
+				'ok'          => ! empty( $result['ok'] ),
+				'stage'       => (string) $result['stage'],
+				'http'        => (int) $result['http'],
+				'error'       => (string) $result['error'],
+				'latency_ms'  => (int) $result['latency_ms'],
+				'attempts'    => (int) $result['attempts'],
+				'attempt_log' => (array) $result['attempt_log'],
+				'timeout_s'   => (int) $result['timeout_s'],
+				'budget_s'    => (float) $result['budget_s'],
+			),
+			'reply'               => $cut( $result['text'], 400 ),
+			'local_fallback_reply'=> null === $local ? null : $cut( $local, 400 ),
+			'duration_ms'         => (int) round( ( microtime( true ) - $started ) * 1000 ),
+			'note'                => 'Runs the chat path: master model, then up to two configured fallback models, then the local reply. The reply is not stored in the chat threads.',
+		);
+		return self::update_rest_response( $data, 200 );
+	}
+
+	/** Names of the fields that hold a credential in a decoded JSON file; values are never returned. */
+	private static function security_secret_fields( $json, $prefix = '', $depth = 0 ) {
+		if ( $depth > 5 || ! is_array( $json ) ) {
+			return array();
+		}
+		$found = array();
+		foreach ( $json as $key => $value ) {
+			$path = '' === $prefix ? (string) $key : $prefix . '.' . $key;
+			if ( is_array( $value ) ) {
+				if ( preg_match( '/^(api_?keys|keys)$/i', (string) $key ) ) {
+					foreach ( $value as $i => $slot ) {
+						if ( ! is_array( $slot ) ) {
+							continue;
+						}
+						foreach ( array( 'key', 'api_key', 'token' ) as $field ) {
+							if ( isset( $slot[ $field ] ) && is_string( $slot[ $field ] ) && strlen( trim( $slot[ $field ] ) ) >= 8 ) {
+								$found[] = $path . '[' . $i . '].' . $field;
+								break;
+							}
+						}
+					}
+					continue;
+				}
+				$found = array_merge( $found, self::security_secret_fields( $value, $path, $depth + 1 ) );
+			} elseif ( is_string( $value ) && strlen( trim( $value ) ) >= 8 && preg_match( '/secret|token|password|passwd|api_?key|apikey|consumer_?key|private|credential/i', (string) $key ) ) {
+				$found[] = $path;
+			}
+			if ( count( $found ) >= 40 ) {
+				break;
+			}
+		}
+		return array_slice( array_values( array_unique( $found ) ), 0, 40 );
+	}
+
+	/**
+	 * v13.3.49: tells the administrator which data files of the plugin can be
+	 * downloaded from the internet. Only HTTP status codes, file sizes and the
+	 * names of credential fields are reported - never a value or a message.
+	 */
+	public static function rest_diagnostic_security( $request = null ) {
+		$dir = plugin_dir_path( __FILE__ );
+		$base = plugin_dir_url( __FILE__ );
+		$files = array();
+		$exposed = array();
+		foreach ( array( 'connections.json', 'ai_providers.json', 'ai_votes.json', 'chat_threads.json', 'scraper_analytics.json', 'profiles.json', '.s4-user-access.json' ) as $name ) {
+			$path = $dir . $name;
+			$item = array( 'exists' => file_exists( $path ) );
+			if ( $item['exists'] ) {
+				$item['size'] = (int) filesize( $path );
+				$item['modified'] = (int) filemtime( $path );
+				$json = self::assistant_read_json( $path );
+				if ( $json ) {
+					$secrets = self::security_secret_fields( $json );
+					if ( $secrets ) {
+						$item['secret_fields'] = $secrets;
+					}
+					if ( 'chat_threads.json' === $name ) {
+						$messages = 0;
+						foreach ( $json as $thread ) {
+							$messages += is_array( $thread ) ? count( (array) ( $thread['messages'] ?? array() ) ) : 0;
+						}
+						$item['chat_threads'] = count( $json );
+						$item['chat_messages'] = $messages;
+					}
+					if ( 'profiles.json' === $name ) {
+						$item['profiles'] = count( $json );
+					}
+				}
+			}
+			$response = wp_remote_get( $base . $name, array(
+				'timeout' => 10, 'redirection' => 0, 'limit_response_size' => 256, 'sslverify' => false,
+				'headers' => array( 'Cache-Control' => 'no-cache' ),
+			) );
+			if ( is_wp_error( $response ) ) {
+				$item['http_status'] = 0;
+				$item['http_error'] = self::ai_scrub( $response->get_error_message() );
+			} else {
+				$item['http_status'] = (int) wp_remote_retrieve_response_code( $response );
+				$item['content_type'] = (string) wp_remote_retrieve_header( $response, 'content-type' );
+			}
+			$item['public'] = isset( $item['http_status'] ) && $item['http_status'] >= 200 && $item['http_status'] < 300;
+			$item['sensitive'] = ! empty( $item['secret_fields'] ) || ! empty( $item['chat_threads'] ) || ! empty( $item['profiles'] );
+			if ( $item['public'] && $item['sensitive'] ) {
+				$exposed[] = $name;
+			}
+			$files[ $name ] = $item;
+		}
+		$htaccess = $dir . '.htaccess';
+		$server = array(
+			'server_software'       => isset( $_SERVER['SERVER_SOFTWARE'] ) ? (string) $_SERVER['SERVER_SOFTWARE'] : '',
+			'plugin_dir_url'        => $base,
+			'htaccess'              => file_exists( $htaccess ),
+			'htaccess_mentions_json'=> file_exists( $htaccess ) && (bool) preg_match( '/json|FilesMatch/i', (string) @file_get_contents( $htaccess ) ),
+			'index_php'             => file_exists( $dir . 'index.php' ),
+		);
+		$fix = array();
+		if ( $exposed ) {
+			$fix[] = 'Block public access to the plugin data files. Apache: in the plugin directory .htaccess add <FilesMatch "\.(json|log)$"> Require all denied </FilesMatch>. Nginx: location ~* /wp-content/plugins/[^/]+/.*\.json$ { deny all; }';
+			$fix[] = 'Rotate every credential that was readable: WooCommerce API keys, Basalam tokens, Telegram bot token, worker token and all AI provider keys.';
+			$fix[] = 'Customer chat threads are readable; treat the names, phone numbers and messages in them as disclosed.';
+		}
+		$fix[] = 'Call this endpoint again after the change: "exposed" must be empty.';
+		return rest_ensure_response( array(
+			'ok'       => empty( $exposed ),
+			'check'    => 'plugin_data_file_exposure',
+			'version'  => self::VERSION,
+			'files'    => $files,
+			'exposed'  => $exposed,
+			'server'   => $server,
+			'fix'      => $fix,
+			'note'     => 'The server requests its own plugin directory and keeps only the HTTP status. No secret value, customer name or message is returned.',
 		) );
 	}
 
@@ -5164,7 +5763,7 @@ class Scraper_Auto_Shop_Plugin {
 
 		$conn_data  = file_exists( $conn_file ) ? ( @json_decode( file_get_contents( $conn_file ), true ) ?: array() ) : array();
 		$votes_data = file_exists( $votes_file ) ? ( @json_decode( file_get_contents( $votes_file ), true ) ?: array() ) : array();
-		$prov_data  = file_exists( $prov_file ) ? ( @json_decode( file_get_contents( $prov_file ), true ) ?: array() ) : array();
+		$prov_data  = self::assistant_providers_data();
 
 		$master_key = (string) ( $votes_data['pin'] ?? ( $votes_data['master'] ?? '' ) );
 		$raw_cands  = (array) ( $conn_data['ai_candidates'] ?? array() );
@@ -5301,7 +5900,7 @@ class Scraper_Auto_Shop_Plugin {
 	 * @param array|null $settings
 	 * @return array
 	 */
-	public static function get_scraper_master_ai_model( $settings = null ) {
+	public static function get_scraper_master_ai_model( $settings = null, $key_override = '' ) {
 		if ( null === $settings ) {
 			$settings = self::get_settings();
 		}
@@ -5312,8 +5911,8 @@ class Scraper_Auto_Shop_Plugin {
 		}
 
 		$cands_info = self::get_scraper_ai_candidates();
-		$master_key = $cands_info['master'];
-		$pin_key    = $cands_info['pin'];
+		$master_key = '' !== (string) $key_override ? (string) $key_override : $cands_info['master'];
+		$pin_key    = '' !== (string) $key_override ? '' : $cands_info['pin'];
 
 		$plugin_dir = plugin_dir_path( __FILE__ );
 		$prov_data  = array();
@@ -5325,26 +5924,7 @@ class Scraper_Auto_Shop_Plugin {
 			}
 		}
 		if ( empty( $prov_data ) || ! is_array( $prov_data ) ) {
-			$prov_candidates = array(
-				$plugin_dir . 'ai_providers.json',
-				dirname( $plugin_dir ) . '/ai_providers.json',
-				$plugin_dir . 'scraper/ai_providers.json',
-				$plugin_dir . 'data/ai_providers.json',
-			);
-			// Also next to scraper4.php if agent is in a subfolder.
-			$scraper = $plugin_dir . 'scraper4.php';
-			if ( is_file( $scraper ) ) {
-				$prov_candidates[] = dirname( $scraper ) . '/ai_providers.json';
-			}
-			foreach ( $prov_candidates as $prov_file ) {
-				if ( is_readable( $prov_file ) ) {
-					$decoded = @json_decode( (string) file_get_contents( $prov_file ), true );
-					if ( is_array( $decoded ) && ! empty( $decoded ) ) {
-						$prov_data = $decoded;
-						break;
-					}
-				}
-			}
+			$prov_data = self::assistant_providers_data();
 		}
 		if ( ! is_array( $prov_data ) ) {
 			$prov_data = array();
@@ -5447,6 +6027,198 @@ class Scraper_Auto_Shop_Plugin {
 		);
 	}
 
+	/** Seconds allowed for one provider call of a customer chat message. */
+	public static function ai_chat_timeout( $master_ai = null ) {
+		$timeout = function_exists( 'apply_filters' ) ? (int) apply_filters( 'amphp_ai_chat_timeout', 15, $master_ai ) : 15;
+		return max( 5, min( 60, $timeout ) );
+	}
+
+	/** Seconds allowed for all provider calls of one customer chat message. */
+	public static function ai_total_budget() {
+		$budget = function_exists( 'apply_filters' ) ? (float) apply_filters( 'amphp_ai_total_budget', 40 ) : 40.0;
+		return max( 5.0, min( 120.0, $budget ) );
+	}
+
+	/**
+	 * v13.3.49: models the chat may try after the master model failed.
+	 * Configured fallbacks first, then the other candidates by score. Models the
+	 * scraper marked unavailable and models without a key are skipped.
+	 *
+	 * @param array|null $settings
+	 * @param string     $exclude_key Master key, not repeated here.
+	 * @return array[] Up to two master-like arrays.
+	 */
+	public static function get_scraper_ai_fallback_models( $settings = null, $exclude_key = '' ) {
+		if ( null === $settings ) {
+			$settings = self::get_settings();
+		}
+		$keys = self::assistant_fallbacks();
+		$cands = self::get_scraper_ai_candidates();
+		foreach ( (array) ( $cands['candidates'] ?? array() ) as $c ) {
+			$k = (string) ( $c['key'] ?? '' );
+			if ( '' !== $k && ! in_array( $k, $keys, true ) ) {
+				$keys[] = $k;
+			}
+		}
+		$available = array();
+		$unknown = array();
+		foreach ( $keys as $k ) {
+			$k = (string) $k;
+			if ( '' === $k || $k === (string) $exclude_key || strpos( $k, '::' ) === false ) {
+				continue;
+			}
+			$state = self::assistant_model_state( $k );
+			if ( 'unavailable' === $state ) {
+				continue;
+			}
+			$model = self::get_scraper_master_ai_model( $settings, $k );
+			$endpoint = (string) ( $model['endpoint'] ?? '' );
+			$local = ( strpos( $endpoint, '127.0.0.1' ) !== false || strpos( $endpoint, 'localhost' ) !== false );
+			if ( '' === (string) ( $model['api_key'] ?? '' ) && ! $local ) {
+				continue;
+			}
+			if ( 'available' === $state ) {
+				$available[] = $model;
+			} else {
+				$unknown[] = $model;
+			}
+		}
+		return array_slice( array_merge( $available, $unknown ), 0, 2 );
+	}
+
+	/**
+	 * 'available' | 'unavailable' | 'unknown' from the scraper's own model tests.
+	 * A model counts as unavailable only while its last test is recent and no key
+	 * of that model passed; a stale verdict is not trusted.
+	 */
+	private static function assistant_model_state( $key ) {
+		$key = (string) $key;
+		if ( strpos( $key, '::' ) === false ) {
+			return 'unknown';
+		}
+		list( $pid, $mid ) = explode( '::', $key, 2 );
+		$providers = self::assistant_providers_data();
+		$cfg = isset( $providers[ $pid ] ) && is_array( $providers[ $pid ] ) ? $providers[ $pid ] : null;
+		if ( ! $cfg ) {
+			return 'unknown';
+		}
+		$hour = defined( 'HOUR_IN_SECONDS' ) ? HOUR_IN_SECONDS : 3600;
+		foreach ( (array) ( $cfg['models'] ?? array() ) as $m ) {
+			if ( ! is_array( $m ) || (string) ( $m['id'] ?? '' ) !== $mid ) {
+				continue;
+			}
+			$key_ok = false;
+			$tested = 0;
+			foreach ( (array) ( $m['keyTests'] ?? array() ) as $t ) {
+				if ( ! is_array( $t ) ) {
+					continue;
+				}
+				if ( ! empty( $t['available'] ) ) {
+					$key_ok = true;
+				}
+				if ( ! empty( $t['testedAt'] ) ) {
+					$tested = max( $tested, (int) strtotime( (string) $t['testedAt'] ) );
+				}
+			}
+			if ( ! empty( $m['available'] ) || $key_ok ) {
+				return 'available';
+			}
+			if ( ! array_key_exists( 'available', $m ) ) {
+				return 'unknown';
+			}
+			$details = is_array( $m['testDetails'] ?? null ) ? $m['testDetails'] : array();
+			if ( ! empty( $details['testedAt'] ) ) {
+				$tested = max( $tested, (int) strtotime( (string) $details['testedAt'] ) );
+			}
+			$stats = is_array( $m['testStats'] ?? null ) ? $m['testStats'] : array();
+			$tested = max( $tested, (int) ( $stats['last_tested_at'] ?? 0 ) );
+			if ( $tested > 0 && ( time() - $tested ) < 36 * $hour ) {
+				return 'unavailable';
+			}
+			return 'unknown';
+		}
+		return 'unknown';
+	}
+
+	/**
+	 * Enabled keys of a provider, most promising first: a key that passed the
+	 * scraper's latest test of the model comes before untested keys, and a key that
+	 * failed comes last. The optional custom key of the plugin settings is last.
+	 *
+	 * @return string[] At most three keys.
+	 */
+	public static function assistant_model_keys( $prov_cfg, $model_id = '', $custom = '' ) {
+		$slots = array();
+		if ( is_array( $prov_cfg ) ) {
+			$legacy = trim( (string) ( $prov_cfg['apiKey'] ?? '' ) );
+			if ( '' !== $legacy ) {
+				$slots[] = array( 'key' => $legacy, 'id' => '' );
+			}
+			foreach ( array( 'apiKeys', 'keys' ) as $field ) {
+				foreach ( (array) ( $prov_cfg[ $field ] ?? array() ) as $row ) {
+					if ( is_array( $row ) ) {
+						if ( isset( $row['enabled'] ) && false === $row['enabled'] ) {
+							continue;
+						}
+						$slots[] = array(
+							'key' => trim( (string) ( $row['key'] ?? $row['api_key'] ?? $row['token'] ?? '' ) ),
+							'id'  => (string) ( $row['id'] ?? '' ),
+						);
+					} else {
+						$slots[] = array( 'key' => trim( (string) $row ), 'id' => '' );
+					}
+				}
+			}
+		}
+		$custom = trim( (string) $custom );
+		if ( '' !== $custom ) {
+			$slots[] = array( 'key' => $custom, 'id' => '' );
+		}
+		$out = array();
+		$seen = array();
+		foreach ( $slots as $slot ) {
+			if ( '' === $slot['key'] ) {
+				continue;
+			}
+			if ( isset( $seen[ $slot['key'] ] ) ) {
+				$at = $seen[ $slot['key'] ];
+				if ( '' === $out[ $at ]['id'] && '' !== $slot['id'] ) {
+					$out[ $at ]['id'] = $slot['id'];
+				}
+				continue;
+			}
+			$seen[ $slot['key'] ] = count( $out );
+			$out[] = $slot;
+		}
+		$tests = array();
+		if ( is_array( $prov_cfg ) && '' !== (string) $model_id ) {
+			foreach ( (array) ( $prov_cfg['models'] ?? array() ) as $m ) {
+				if ( is_array( $m ) && (string) ( $m['id'] ?? '' ) === (string) $model_id && is_array( $m['keyTests'] ?? null ) ) {
+					$tests = $m['keyTests'];
+					break;
+				}
+			}
+		}
+		if ( $tests && count( $out ) > 1 ) {
+			$rank = array();
+			foreach ( $out as $i => $slot ) {
+				$t = ( '' !== $slot['id'] && isset( $tests[ $slot['id'] ] ) && is_array( $tests[ $slot['id'] ] ) ) ? $tests[ $slot['id'] ] : null;
+				$rank[ $i ] = ( $t && ! empty( $t['available'] ) ) ? 0 : ( $t ? 2 : 1 );
+			}
+			$order = array_keys( $out );
+			usort( $order, function ( $a, $b ) use ( $rank ) {
+				$c = $rank[ $a ] <=> $rank[ $b ];
+				return 0 !== $c ? $c : ( $a <=> $b );
+			} );
+			$sorted = array();
+			foreach ( $order as $i ) {
+				$sorted[] = $out[ $i ];
+			}
+			$out = $sorted;
+		}
+		return array_slice( array_column( $out, 'key' ), 0, 3 );
+	}
+
 
 	
 	/**
@@ -5460,72 +6232,262 @@ class Scraper_Auto_Shop_Plugin {
 	 * @param string $site_name
 	 * @return string
 	 */
-	public static function call_ai_api_http( $endpoint, $api_key, $model_id, $payload, $site_name = '' ) {
-		if ( ! function_exists( 'wp_remote_post' ) ) {
-			return '';
-		}
+	/**
+	 * One chat completion through the WordPress HTTP API.
+	 *
+	 * Speaks the three shapes the scraper stores: OpenAI-compatible
+	 * (OpenRouter, Groq, Mistral, Cohere compatibility, Together, Gemini /openai),
+	 * Cloudflare Workers AI (/ai/run/<model>) and Gemini native (:generateContent).
+	 *
+	 * @param string $endpoint
+	 * @param string $api_key
+	 * @param string $model_id
+	 * @param array  $payload    OpenAI-style messages/max_tokens/temperature.
+	 * @param string $site_name
+	 * @param bool   $record     Remember the outcome for the diagnostics endpoint.
+	 * @param int    $timeout    Seconds.
+	 * @return array ok, text, http, stage (ok|transport|bad_body|provider|empty), error, latency_ms, endpoint, model, shape.
+	 */
+	public static function ai_http_request( $endpoint, $api_key, $model_id, $payload, $site_name = '', $record = true, $timeout = 28 ) {
+		$t0 = microtime( true );
+		$model_id = (string) $model_id;
 		$endpoint = trim( (string) $endpoint );
-		if ( $endpoint === '' ) {
-			$endpoint = 'https://openrouter.ai/api/v1/chat/completions';
+		$host = (string) ( parse_url( $endpoint, PHP_URL_HOST ) ?: '' );
+		$path = (string) ( parse_url( $endpoint, PHP_URL_PATH ) ?: '' );
+		$shape = 'openai';
+		if ( strpos( $endpoint, ':generateContent' ) !== false || strpos( $endpoint, ':streamGenerateContent' ) !== false ) {
+			$shape = 'gemini';
+		} elseif ( stripos( $path, '/ai/run' ) !== false || ( 'api.cloudflare.com' === $host && stripos( $path, '/ai/' ) !== false ) ) {
+			$shape = 'cloudflare';
+		} elseif ( 'generativelanguage.googleapis.com' === $host && ! preg_match( '~/openai/~i', $path ) ) {
+			// A Gemini base URL (.../v1beta or .../v1beta/models): use Google's OpenAI-compatible route.
+			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+			$path = '/v1beta/openai/chat/completions';
 		}
-		// If base URL without /chat/completions, append it (except Cloudflare native).
-		if ( ! preg_match( '~/chat/completions/?$~i', $endpoint )
-			&& ! preg_match( '~/ai/run~i', $endpoint )
-			&& ! preg_match( '~:generateContent~i', $endpoint ) ) {
-			$path = (string) ( parse_url( $endpoint, PHP_URL_PATH ) ?: '' );
-			if ( $path === '' || $path === '/' || preg_match( '~/v\d+(\.\d+)?/?$~i', $path ) ) {
+		if ( '' === $endpoint ) {
+			$endpoint = 'https://openrouter.ai/api/v1/chat/completions';
+			$path = '/api/v1/chat/completions';
+		}
+		if ( 'openai' === $shape && ! preg_match( '~/chat/completions/?$~i', $endpoint ) ) {
+			if ( '' === $path || '/' === $path || preg_match( '~/v\d+(\.\d+)?/?$~i', $path ) ) {
 				$endpoint = rtrim( $endpoint, '/' ) . '/chat/completions';
 			}
 		}
-		if ( empty( $payload['model'] ) && $model_id !== '' ) {
-			$payload['model'] = $model_id;
+		if ( 'cloudflare' === $shape ) {
+			// .../ai/run/ carries the model in the path.
+			$after = (string) preg_replace( '~^.*?/ai/run/?~i', '', $path );
+			if ( '' === $after && '' !== $model_id ) {
+				$endpoint = rtrim( $endpoint, '/' ) . '/' . ltrim( $model_id, '/' );
+			}
 		}
+		$done = function ( $ok, $stage, $text, $http, $error ) use ( $t0, $endpoint, $model_id, $record, $shape ) {
+			$result = array(
+				'ok'         => (bool) $ok,
+				'text'       => (string) $text,
+				'http'       => (int) $http,
+				'stage'      => (string) $stage,
+				'error'      => self::ai_scrub( $error ),
+				'latency_ms' => (int) round( ( microtime( true ) - $t0 ) * 1000 ),
+				'endpoint'   => self::ai_redact_url( $endpoint ),
+				'model'      => (string) $model_id,
+				'shape'      => (string) $shape,
+			);
+			if ( $record ) {
+				self::record_ai_call( $result['ok'], $result['stage'], $result['error'], $result['latency_ms'], $result['model'] );
+			}
+			return $result;
+		};
+		if ( ! function_exists( 'wp_remote_post' ) ) {
+			return $done( false, 'transport', '', 0, 'wp_remote_post is not available' );
+		}
+		if ( ! is_array( $payload ) ) {
+			$payload = array();
+		}
+		$api_key = trim( (string) $api_key );
 		$headers = array(
 			'Content-Type' => 'application/json; charset=utf-8',
 			'Accept'       => 'application/json',
 		);
-		$api_key = trim( (string) $api_key );
-		if ( $api_key !== '' && strtolower( $api_key ) !== 'ollama' ) {
-			$headers['Authorization'] = 'Bearer ' . $api_key;
+		if ( 'gemini' === $shape ) {
+			$system = array();
+			$contents = array();
+			foreach ( (array) ( $payload['messages'] ?? array() ) as $m ) {
+				if ( ! is_array( $m ) ) {
+					continue;
+				}
+				$role = (string) ( $m['role'] ?? 'user' );
+				$text = (string) ( $m['content'] ?? '' );
+				if ( '' === $text ) {
+					continue;
+				}
+				if ( 'system' === $role ) {
+					$system[] = $text;
+					continue;
+				}
+				$contents[] = array(
+					'role'  => ( 'assistant' === $role ? 'model' : 'user' ),
+					'parts' => array( array( 'text' => $text ) ),
+				);
+			}
+			if ( ! $contents ) {
+				$contents[] = array( 'role' => 'user', 'parts' => array( array( 'text' => 'سلام' ) ) );
+			}
+			$body = array( 'contents' => $contents );
+			if ( $system ) {
+				$body['systemInstruction'] = array( 'parts' => array( array( 'text' => implode( "\n", $system ) ) ) );
+			}
+			$generation = array();
+			if ( isset( $payload['max_tokens'] ) ) {
+				$generation['maxOutputTokens'] = (int) $payload['max_tokens'];
+			}
+			if ( isset( $payload['temperature'] ) ) {
+				$generation['temperature'] = (float) $payload['temperature'];
+			}
+			if ( $generation ) {
+				$body['generationConfig'] = $generation;
+			}
+			if ( '' !== $api_key ) {
+				$headers['x-goog-api-key'] = $api_key;
+			}
+		} else {
+			$body = $payload;
+			if ( '' !== $model_id ) {
+				$body['model'] = $model_id;
+			}
+			if ( 'cloudflare' === $shape ) {
+				unset( $body['model'] );
+			}
+			if ( '' !== $api_key && 'ollama' !== strtolower( $api_key ) ) {
+				$headers['Authorization'] = 'Bearer ' . $api_key;
+			}
+			if ( strpos( $endpoint, 'openrouter.ai' ) !== false ) {
+				$headers['HTTP-Referer'] = function_exists( 'home_url' ) ? home_url() : '';
+				$headers['X-Title']      = '' !== $site_name ? $site_name : 'Storefront Chat';
+			}
 		}
-		if ( strpos( $endpoint, 'openrouter.ai' ) !== false ) {
-			$headers['HTTP-Referer'] = function_exists( 'home_url' ) ? home_url() : '';
-			$headers['X-Title']      = $site_name !== '' ? $site_name : 'Storefront Chat';
+		$timeout = (int) $timeout;
+		if ( $timeout < 3 ) {
+			$timeout = 3;
 		}
+		if ( $timeout > 120 ) {
+			$timeout = 120;
+		}
+		$sslverify = function_exists( 'apply_filters' ) ? (bool) apply_filters( 'amphp_ai_sslverify', true ) : true;
 		$response = wp_remote_post( $endpoint, array(
 			'method'    => 'POST',
-			'timeout'   => 28,
+			'timeout'   => $timeout,
 			'headers'   => $headers,
-			'body'      => function_exists( 'wp_json_encode' ) ? wp_json_encode( $payload ) : json_encode( $payload ),
-			'sslverify' => false,
+			'body'      => function_exists( 'wp_json_encode' ) ? wp_json_encode( $body ) : json_encode( $body ),
+			'sslverify' => $sslverify,
 		) );
 		if ( is_wp_error( $response ) ) {
-			error_log( 'AMPHP call_ai_api_http: ' . $response->get_error_message() );
-			return '';
+			$result = $done( false, 'transport', '', 0, $response->get_error_message() );
+			error_log( 'AMPHP ai_http_request: ' . $result['error'] );
+			return $result;
 		}
 		$code = (int) wp_remote_retrieve_response_code( $response );
-		$body = wp_remote_retrieve_body( $response );
-		$json = @json_decode( $body, true );
+		$raw = (string) wp_remote_retrieve_body( $response );
+		$json = @json_decode( $raw, true );
 		if ( ! is_array( $json ) ) {
-			error_log( 'AMPHP call_ai_api_http bad body HTTP ' . $code . ': ' . substr( (string) $body, 0, 200 ) );
-			return '';
+			$result = $done( false, 'bad_body', '', $code, 'HTTP ' . $code . ': ' . substr( $raw, 0, 200 ) );
+			error_log( 'AMPHP ai_http_request bad body ' . $result['error'] );
+			return $result;
 		}
+		$node = ( isset( $json['result'] ) && is_array( $json['result'] ) ) ? $json['result'] : $json;
 		$text = '';
-		if ( ! empty( $json['choices'][0]['message']['content'] ) ) {
-			$text = trim( (string) $json['choices'][0]['message']['content'] );
-		} elseif ( ! empty( $json['choices'][0]['text'] ) ) {
-			$text = trim( (string) $json['choices'][0]['text'] );
-		} elseif ( ! empty( $json['response'] ) ) {
-			$text = trim( (string) $json['response'] );
-		} elseif ( ! empty( $json['error']['message'] ) ) {
-			error_log( 'AMPHP AI provider error: ' . $json['error']['message'] );
+		if ( ! empty( $node['choices'][0]['message']['content'] ) && is_string( $node['choices'][0]['message']['content'] ) ) {
+			$text = $node['choices'][0]['message']['content'];
+		} elseif ( ! empty( $node['choices'][0]['text'] ) && is_string( $node['choices'][0]['text'] ) ) {
+			$text = $node['choices'][0]['text'];
+		} elseif ( ! empty( $node['response'] ) && is_string( $node['response'] ) ) {
+			$text = $node['response'];
+		} elseif ( ! empty( $node['candidates'][0]['content']['parts'] ) && is_array( $node['candidates'][0]['content']['parts'] ) ) {
+			$parts = array();
+			foreach ( $node['candidates'][0]['content']['parts'] as $part ) {
+				if ( is_array( $part ) && isset( $part['text'] ) && is_string( $part['text'] ) ) {
+					$parts[] = $part['text'];
+				}
+			}
+			$text = implode( '', $parts );
+		} elseif ( ! empty( $node['content'] ) && is_string( $node['content'] ) ) {
+			$text = $node['content'];
+		}
+		$text = trim( $text );
+		if ( '' !== $text ) {
+			$text = trim( (string) preg_replace( '/<think>.*?<\/think>/si', '', $text ) );
+			return $done( true, 'ok', $text, $code, '' );
+		}
+		$provider_error = '';
+		foreach ( array( $json, $node ) as $src ) {
+			if ( ! empty( $src['error']['message'] ) && is_string( $src['error']['message'] ) ) {
+				$provider_error = $src['error']['message'];
+				break;
+			}
+			if ( ! empty( $src['errors'][0]['message'] ) && is_string( $src['errors'][0]['message'] ) ) {
+				$provider_error = $src['errors'][0]['message'];
+				break;
+			}
+			if ( ! empty( $src['error'] ) && is_string( $src['error'] ) ) {
+				$provider_error = $src['error'];
+				break;
+			}
+		}
+		if ( '' === $provider_error && ! empty( $json['promptFeedback']['blockReason'] ) ) {
+			$provider_error = 'blocked: ' . (string) $json['promptFeedback']['blockReason'];
+		}
+		if ( '' !== $provider_error ) {
+			$result = $done( false, 'provider', '', $code, $provider_error );
+			error_log( 'AMPHP AI provider error: ' . $result['error'] );
+			return $result;
+		}
+		if ( $code >= 400 ) {
+			$result = $done( false, 'provider', '', $code, 'HTTP ' . $code . ': ' . substr( $raw, 0, 200 ) );
+			error_log( 'AMPHP AI provider error: ' . $result['error'] );
+			return $result;
+		}
+		return $done( false, 'empty', '', $code, 'HTTP ' . $code . ': empty completion' );
+	}
+
+	/** Chat callers only need the text; failures stay silent for the customer. */
+	public static function call_ai_api_http( $endpoint, $api_key, $model_id, $payload, $site_name = '' ) {
+		$result = self::ai_http_request( $endpoint, $api_key, $model_id, $payload, $site_name );
+		return $result['ok'] ? $result['text'] : '';
+	}
+
+	/** Remember the last AI call outcome so the diagnostics endpoint can explain a silent failure. */
+	public static function record_ai_call( $ok, $context, $detail = '', $latency_ms = 0, $model = '' ) {
+		$record = array(
+			'at'         => time(),
+			'context'    => (string) $context,
+			'detail'     => self::ai_scrub( $detail ),
+			'latency_ms' => (int) $latency_ms,
+			'model'      => (string) $model,
+			'user_id'    => function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0,
+		);
+		update_option( $ok ? 'amphp_ai_last_ok' : 'amphp_ai_last_error', $record, false );
+		return $record;
+	}
+
+	/** Shorten a message for storage and remove anything that looks like a credential. */
+	private static function ai_scrub( $text ) {
+		$text = (string) $text;
+		$text = preg_replace( '/\b(?:sk|rk|pk|key)[-_][A-Za-z0-9_\-]{12,}\b/', '[redacted]', $text );
+		$text = preg_replace( '/\bAIza[0-9A-Za-z_\-]{20,}\b/', '[redacted]', $text );
+		$text = preg_replace( '/\bBearer\s+[A-Za-z0-9._\-]{12,}/i', 'Bearer [redacted]', $text );
+		return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 400 ) : substr( $text, 0, 400 );
+	}
+
+	/** scheme://host[:port]/path of an endpoint; query strings and credentials are dropped. */
+	private static function ai_redact_url( $url ) {
+		$parts = @parse_url( (string) $url );
+		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
 			return '';
 		}
-		if ( $text === '' ) {
-			return '';
+		$out = ( isset( $parts['scheme'] ) ? $parts['scheme'] . '://' : '' ) . $parts['host'] . ( isset( $parts['port'] ) ? ':' . (int) $parts['port'] : '' );
+		if ( ! empty( $parts['path'] ) ) {
+			$out .= $parts['path'];
 		}
-		$text = preg_replace( '/<think>.*?<\/think>/si', '', $text );
-		return trim( $text );
+		return $out;
 	}
 
 /**
@@ -5536,9 +6498,10 @@ class Scraper_Auto_Shop_Plugin {
 	 * @param string $message
 	 * @param string $customer_name
 	 * @param array  $settings
-	 * @return string
+	 * @return string|array Plain text, or (v13.3.49, when $diagnose is true) an array with
+	 *                     ok, text, stage, http, error, latency_ms, attempts and attempt_log.
 	 */
-	public static function call_ai_api( $master_ai, $message, $customer_name, $settings ) {
+	public static function call_ai_api( $master_ai, $message, $customer_name, $settings, $diagnose = false ) {
 		$endpoint = (string) ( $master_ai['endpoint'] ?? '' );
 		$api_key  = (string) ( $master_ai['api_key'] ?? '' );
 		$model_id = (string) ( $master_ai['model_id'] ?? '' );
@@ -5585,53 +6548,158 @@ class Scraper_Auto_Shop_Plugin {
 			'temperature' => 0.7,
 		);
 
-		// v13.3.9: FAST PATH first — wp_remote_post with resolved key (no 4MB scraper4 include).
-		// Scraper engine is heavy and can timeout shared-host AJAX before JSON returns.
-		$fast = self::call_ai_api_http( $endpoint, $api_key, $model_id, $payload, $site_name );
-		if ( $fast !== '' ) {
-			return $fast;
-		}
-
-		// Optional scraper4 engine — only if already loaded (never require 4MB scraper4 mid-AJAX).
-		if ( function_exists( 'aiProviderCall' ) && is_array( $prov_cfg ) && ! empty( $prov_cfg ) ) {
-			if ( empty( $prov_cfg['id'] ) && ! empty( $master_ai['provider_id'] ) ) {
-				$prov_cfg['id'] = $master_ai['provider_id'];
+		// v13.3.49: a customer message must get an answer quickly. The master model
+		// first (unless the scraper's own recent test says it is down), then at most
+		// two fallback models, inside a total time budget; the caller falls back to
+		// the local reply when the budget is used up.
+		$timeout = self::ai_chat_timeout( $master_ai );
+		$budget  = self::ai_total_budget();
+		$started = microtime( true );
+		$left = function () use ( $started, $budget ) {
+			return $budget - ( microtime( true ) - $started );
+		};
+		$attempts = array();
+		$note = function ( $path, $key, $r ) use ( &$attempts ) {
+			$attempts[] = array(
+				'path'       => $path,
+				'model'      => (string) $key,
+				'ok'         => ! empty( $r['ok'] ),
+				'stage'      => (string) ( $r['stage'] ?? '' ),
+				'http'       => (int) ( $r['http'] ?? 0 ),
+				'error'      => (string) ( $r['error'] ?? '' ),
+				'latency_ms' => (int) ( $r['latency_ms'] ?? 0 ),
+				'endpoint'   => (string) ( $r['endpoint'] ?? '' ),
+			);
+			return $r;
+		};
+		$finish = function ( $text, $r ) use ( $diagnose, &$attempts, $timeout, $budget ) {
+			if ( ! $diagnose ) {
+				return $text;
 			}
-			if ( $api_key !== '' && trim( (string) ( $prov_cfg['apiKey'] ?? '' ) ) === '' ) {
-				$prov_cfg['apiKey'] = $api_key;
+			return array(
+				'ok'          => '' !== $text,
+				'text'        => $text,
+				'stage'       => (string) ( $r['stage'] ?? '' ),
+				'http'        => (int) ( $r['http'] ?? 0 ),
+				'error'       => (string) ( $r['error'] ?? '' ),
+				'latency_ms'  => (int) ( $r['latency_ms'] ?? 0 ),
+				'attempts'    => count( $attempts ),
+				'attempt_log' => $attempts,
+				'timeout_s'   => $timeout,
+				'budget_s'    => $budget,
+			);
+		};
+		// One model with up to two of its keys; only a key-specific rejection (401/403/429) tries the next key.
+		$attempt = function ( $path, $key, $endpoint, $keys, $model, $seconds ) use ( $note, $left, $payload, $site_name ) {
+			$keys = array_values( array_filter( array_slice( (array) $keys, 0, 2 ), function ( $k ) {
+				return '' !== trim( (string) $k );
+			} ) );
+			if ( ! $keys ) {
+				$keys = array( '' );
 			}
-			if ( empty( $prov_cfg['url'] ) && ! empty( $prov_cfg['endpoint'] ) ) {
-				$prov_cfg['url'] = $prov_cfg['endpoint'];
-			}
-			try {
-				$r = aiProviderCall( $prov_cfg, $model_id, $payload );
-				$text = '';
-				if ( function_exists( 'aiExtractAnswer' ) ) {
-					$text = trim( (string) aiExtractAnswer( $r['body'] ?? null ) );
-				} elseif ( function_exists( 'aiExtractText' ) ) {
-					$text = trim( (string) aiExtractText( $r['body'] ?? null ) );
+			$result = null;
+			foreach ( $keys as $i => $one_key ) {
+				$result = $note( $path . ( $i ? '#key' . ( $i + 1 ) : '' ), $key, self::ai_http_request( $endpoint, $one_key, $model, $payload, $site_name, true, $seconds ) );
+				if ( $result['ok'] ) {
+					return $result;
 				}
-				if ( $text === '' && ! empty( $r['body'] ) && is_array( $r['body'] ) ) {
-					$b = $r['body'];
-					if ( ! empty( $b['choices'][0]['message']['content'] ) ) {
-						$text = trim( (string) $b['choices'][0]['message']['content'] );
-					} elseif ( ! empty( $b['choices'][0]['text'] ) ) {
-						$text = trim( (string) $b['choices'][0]['text'] );
-					} elseif ( ! empty( $b['response'] ) ) {
-						$text = trim( (string) $b['response'] );
+				if ( ! in_array( (int) $result['http'], array( 401, 403, 429 ), true ) || $left() < 2 ) {
+					break;
+				}
+				$seconds = (int) max( 3, min( $seconds, $left() ) );
+			}
+			return $result;
+		};
+
+		$master_key   = (string) ( $master_ai['key'] ?? '' );
+		$master_state = self::assistant_model_state( $master_key );
+		$last = array( 'ok' => false, 'text' => '', 'http' => 0, 'stage' => 'skipped', 'error' => '', 'latency_ms' => 0, 'endpoint' => self::ai_redact_url( $endpoint ) );
+		if ( 'unavailable' === $master_state ) {
+			$last = $note( 'master', $master_key, array(
+				'ok'         => false,
+				'stage'      => 'skipped',
+				'http'       => 0,
+				'error'      => 'skipped: the scraper test of this model failed recently',
+				'latency_ms' => 0,
+				'endpoint'   => self::ai_redact_url( $endpoint ),
+			) );
+		} else {
+			// 1) Master model, direct HTTP from the web host (no 4MB scraper4 include).
+			$master_keys = self::assistant_model_keys( $prov_cfg, $model_id, (string) ( $settings['ai_api_key'] ?? '' ) );
+			if ( ! $master_keys && '' !== $api_key ) {
+				$master_keys = array( $api_key );
+			}
+			$last = $attempt( 'master', $master_key, $endpoint, $master_keys, $model_id, $timeout );
+			if ( $last['ok'] ) {
+				return $finish( $last['text'], $last );
+			}
+
+			// 2) Scraper engine — only when it is already loaded (key rotation, worker proxy).
+			if ( function_exists( 'aiProviderCall' ) && is_array( $prov_cfg ) && ! empty( $prov_cfg ) && $left() > 2 ) {
+				if ( empty( $prov_cfg['id'] ) && ! empty( $master_ai['provider_id'] ) ) {
+					$prov_cfg['id'] = $master_ai['provider_id'];
+				}
+				if ( $api_key !== '' && trim( (string) ( $prov_cfg['apiKey'] ?? '' ) ) === '' ) {
+					$prov_cfg['apiKey'] = $api_key;
+				}
+				if ( empty( $prov_cfg['url'] ) && ! empty( $prov_cfg['endpoint'] ) ) {
+					$prov_cfg['url'] = $prov_cfg['endpoint'];
+				}
+				$t_engine = microtime( true );
+				try {
+					$r = aiProviderCall( $prov_cfg, $model_id, $payload );
+					$text = '';
+					if ( function_exists( 'aiExtractAnswer' ) ) {
+						$text = trim( (string) aiExtractAnswer( $r['body'] ?? null ) );
+					} elseif ( function_exists( 'aiExtractText' ) ) {
+						$text = trim( (string) aiExtractText( $r['body'] ?? null ) );
 					}
+					if ( $text === '' && ! empty( $r['body'] ) && is_array( $r['body'] ) ) {
+						$b = $r['body'];
+						if ( ! empty( $b['choices'][0]['message']['content'] ) ) {
+							$text = trim( (string) $b['choices'][0]['message']['content'] );
+						} elseif ( ! empty( $b['choices'][0]['text'] ) ) {
+							$text = trim( (string) $b['choices'][0]['text'] );
+						} elseif ( ! empty( $b['response'] ) ) {
+							$text = trim( (string) $b['response'] );
+						}
+					}
+					$engine_ms = (int) round( ( microtime( true ) - $t_engine ) * 1000 );
+					if ( $text !== '' ) {
+						$text = trim( (string) preg_replace( '/<think>.*?<\/think>/si', '', $text ) );
+						self::record_ai_call( true, 'scraper_engine', '', $engine_ms, $model_id );
+						return $finish( $text, $note( 'scraper_engine', $master_key, array( 'ok' => true, 'stage' => 'ok', 'http' => 200, 'error' => '', 'latency_ms' => $engine_ms, 'endpoint' => self::ai_redact_url( $endpoint ) ) ) );
+					}
+					self::record_ai_call( false, 'scraper_engine', 'empty completion', $engine_ms, $model_id );
+					$note( 'scraper_engine', $master_key, array( 'ok' => false, 'stage' => 'empty', 'http' => (int) ( $r['status'] ?? 0 ), 'error' => 'empty completion', 'latency_ms' => $engine_ms, 'endpoint' => self::ai_redact_url( $endpoint ) ) );
+				} catch ( \Throwable $e ) {
+					$engine_ms = (int) round( ( microtime( true ) - $t_engine ) * 1000 );
+					self::record_ai_call( false, 'scraper_engine', $e->getMessage(), $engine_ms, $model_id );
+					$note( 'scraper_engine', $master_key, array( 'ok' => false, 'stage' => 'transport', 'http' => 0, 'error' => self::ai_scrub( $e->getMessage() ), 'latency_ms' => $engine_ms, 'endpoint' => self::ai_redact_url( $endpoint ) ) );
 				}
-				if ( $text !== '' ) {
-					$text = preg_replace( '/<think>.*?<\/think>/si', '', $text );
-					return trim( $text );
-				}
-			} catch ( \Throwable $e ) {
-				error_log( 'AMPHP call_ai_api scraper engine: ' . $e->getMessage() );
 			}
 		}
 
-		// Final HTTP retry (same as fast path).
-		return self::call_ai_api_http( $endpoint, $api_key, $model_id, $payload, $site_name );
+		// 3) Fallback models from the scraper configuration, while the budget lasts.
+		$fallbacks = self::get_scraper_ai_fallback_models( $settings, $master_key );
+		$index = 0;
+		foreach ( $fallbacks as $fb ) {
+			$remaining = $left();
+			if ( $remaining < 2 ) {
+				break;
+			}
+			$index++;
+			$fb_timeout = (int) min( 25, $remaining );
+			$fb_keys = self::assistant_model_keys( $fb['provider'] ?? null, (string) ( $fb['model_id'] ?? '' ), '' );
+			if ( ! $fb_keys && '' !== (string) ( $fb['api_key'] ?? '' ) ) {
+				$fb_keys = array( (string) $fb['api_key'] );
+			}
+			$last = $attempt( 'fallback' . $index, (string) ( $fb['key'] ?? '' ), (string) ( $fb['endpoint'] ?? '' ), $fb_keys, (string) ( $fb['model_id'] ?? '' ), $fb_timeout );
+			if ( $last['ok'] ) {
+				return $finish( $last['text'], $last );
+			}
+		}
+		return $finish( '', $last );
 	}
 
 
@@ -14047,11 +15115,15 @@ public static function get_embedded_storefront_assets() {
 				<p>فقط برای مدیر: بررسی اجرای وردپرس و پاسخ HTTP صفحهٔ اصلی. این آزمایش جایگزین تست مرورگر یا پرداخت نیست.</p>
 				<button type="button" class="button" data-amphp-diagnostic="dashboard">بررسی داشبورد</button>
 				<button type="button" class="button" data-amphp-diagnostic="storefront">بررسی ویترین</button>
+				<button type="button" class="button" data-amphp-diagnostic="assistant">بررسی دستیار هوشمند</button>
+				<button type="button" class="button" data-amphp-diagnostic="assistant_probe">بررسی دستیار (تماس آزمایشی با مدل)</button>
+				<button type="button" class="button" data-amphp-diagnostic="security">بررسی دسترسی عمومی به فایل‌های داده</button>
+				<button type="button" class="button" data-amphp-ai-test="1">تست کامل مسیر چت (ارسال پیام آزمایشی)</button>
 				<pre id="amphp-diagnostic-result" dir="ltr" style="white-space:pre-wrap;overflow-wrap:anywhere;"></pre>
 			</section>
 			<script>
 			(function(){
-			  var endpoints = <?php echo wp_json_encode( array( 'dashboard' => rest_url( 'amphp/v1/diagnostics/dashboard' ), 'storefront' => rest_url( 'amphp/v1/diagnostics/storefront' ) ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ); ?>;
+			  var endpoints = <?php echo wp_json_encode( array( 'dashboard' => rest_url( 'amphp/v1/diagnostics/dashboard' ), 'storefront' => rest_url( 'amphp/v1/diagnostics/storefront' ), 'assistant' => rest_url( 'amphp/v1/diagnostics/assistant' ), 'assistant_probe' => rest_url( 'amphp/v1/diagnostics/assistant' ) . '?probe=1', 'security' => rest_url( 'amphp/v1/diagnostics/security' ) ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ); ?>;
 			  var nonce = <?php echo wp_json_encode( wp_create_nonce( 'wp_rest' ) ); ?>;
 			  var output = document.getElementById('amphp-diagnostic-result');
 			  document.querySelectorAll('[data-amphp-diagnostic]').forEach(function(button) {
@@ -14065,6 +15137,18 @@ public static function get_embedded_storefront_assets() {
 			      finally { button.disabled = false; }
 			    });
 			  });
+			  var testButton = document.querySelector('[data-amphp-ai-test]');
+			  if (testButton) {
+			    testButton.addEventListener('click', async function() {
+			      testButton.disabled = true; output.textContent = 'در حال ارسال پیام آزمایشی…';
+			      try {
+			        var response = await fetch(<?php echo wp_json_encode( rest_url( 'amphp/v1/ai/test' ) ); ?>, {method:'POST', credentials:'same-origin', headers:{'X-WP-Nonce':nonce,'Content-Type':'application/json'}, body: JSON.stringify({message:'سلام'})});
+			        var data = await response.json();
+			        output.textContent = 'HTTP ' + response.status + '\n' + JSON.stringify(data, null, 2);
+			      } catch (error) { output.textContent = 'خطا در ارتباط: ' + error.message; }
+			      finally { testButton.disabled = false; }
+			    });
+			  }
 			})();
 			</script>
 
