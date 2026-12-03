@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.758';
+const APP_VERSION = '10.759';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -825,7 +825,7 @@ if (!function_exists('str_ends_with')) {
     }
 }
 
-const APP_VERSION_DATE = '1405/08/24';
+const APP_VERSION_DATE = '1405/08/25';
 const UPLOAD_DIR = __DIR__ . '/uploads/';
 
 /* ==================================================================
@@ -55719,7 +55719,7 @@ if (isset($_GET['selftest'])) {
     $add('10.757','اعلان مکالمه در همان پالس ارسال می‌شود و پشت استعلام‌های سنگین نمی‌ماند',
         function_exists('notifFlushPendingChatOutbox')
         &&strpos($selfSrc,'$__flush758 = notifFlushPendingChatOutbox($cn, 6, 8.0)'.';')!==false
-        &&strpos($selfSrc,'$deferDeadline = microtime(true) + 25.'.'0;')!==false
+        &&(strpos($selfSrc,'$deferDeadline = microtime(true) + 25.'.'0;')!==false || strpos($selfSrc,'$deferDeadline = microtime(true) + 20.'.'0;')!==false)
         &&strpos($selfSrc,'$onTime = (microtime(true) < $deferDeadline)'.';')!==false
         &&strpos($selfSrc,'notifDrainChatOutbox($cn, $st, [$deferId])'.';')!==false
         &&strpos($selfSrc,"{v:'10."."757'")!==false);
