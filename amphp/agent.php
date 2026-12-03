@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.44
+ * Version: 13.3.45
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -23,6 +23,16 @@ class Scraper_Auto_Shop_Plugin {
 	 * Plugin options database key.
 	 */
 	const OPTION_NAME = 'scraper_auto_shop_settings';
+
+	/**
+	 * Plugin version (kept in sync with the file header).
+	 */
+	const VERSION = '13.3.45';
+
+	/**
+	 * Option that keeps the last settings changes made through the REST endpoint.
+	 */
+	const SETTINGS_AUDIT_OPTION = 'scraper_shop_settings_audit';
 
 	/**
 	 * Get default settings for the plugin.
@@ -252,6 +262,7 @@ class Scraper_Auto_Shop_Plugin {
 		add_action( 'rest_api_init', array( __CLASS__, 'register_diagnostic_routes' ) );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_torob_profile_route' ) );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_wc_cleanup_routes' ) );
+		add_action( 'rest_api_init', array( __CLASS__, 'register_settings_routes' ) );
 		add_action( 'init', array( __CLASS__, 'github_update_schedule' ) );
 		add_action( self::GITHUB_UPDATE_HOOK, array( __CLASS__, 'github_update_run' ) );
 		add_action( 'admin_post_amphp_github_update', array( __CLASS__, 'github_update_admin_save' ) );
@@ -10789,6 +10800,831 @@ class Scraper_Auto_Shop_Plugin {
 			}
 		}
 		return $merged;
+	}
+
+	/**
+	 * v13.3.45: REST endpoint that takes control of the plugin settings.
+	 *
+	 * Routes (all require the manage_options capability; cookie authentication
+	 * needs the wp_rest nonce, Application Passwords work over HTTPS):
+	 *
+	 *   GET    /wp-json/amphp/v1/settings          current settings (secrets masked)
+	 *   GET    /wp-json/amphp/v1/settings/schema   types, defaults and allowed values
+	 *   POST   /wp-json/amphp/v1/settings          partial update (only supplied keys)
+	 *   DELETE /wp-json/amphp/v1/settings          reset every setting to its default
+	 */
+	public static function register_settings_routes() {
+		$permission = array( __CLASS__, 'settings_route_permission' );
+		register_rest_route( 'amphp/v1', '/settings', array(
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => $permission,
+				'callback'            => array( __CLASS__, 'rest_get_settings' ),
+			),
+			array(
+				'methods'             => 'POST, PATCH, PUT',
+				'permission_callback' => $permission,
+				'callback'            => array( __CLASS__, 'rest_update_settings' ),
+			),
+			array(
+				'methods'             => 'DELETE',
+				'permission_callback' => $permission,
+				'callback'            => array( __CLASS__, 'rest_reset_settings' ),
+			),
+		) );
+		register_rest_route( 'amphp/v1', '/settings/schema', array(
+			'methods'             => 'GET',
+			'permission_callback' => $permission,
+			'callback'            => array( __CLASS__, 'rest_get_settings_schema' ),
+		) );
+	}
+
+	/**
+	 * Administrators only. WordPress core already rejects cookie-authenticated
+	 * REST requests without a valid wp_rest nonce and authenticates
+	 * Application Passwords before the permission callback runs.
+	 */
+	public static function settings_route_permission() {
+		return current_user_can( 'manage_options' );
+	}
+
+	/**
+	 * GET /amphp/v1/settings
+	 *
+	 * @param WP_REST_Request $request
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function rest_get_settings( $request ) {
+		$reveal = self::settings_request_flag( $request, 'reveal_secrets' );
+		$data   = self::settings_rest_payload( $reveal );
+
+		$keys = $request->get_param( 'keys' );
+		if ( is_string( $keys ) && '' !== trim( $keys ) ) {
+			$wanted  = array_values( array_filter( array_map( 'trim', explode( ',', $keys ) ) ) );
+			$schema  = self::get_settings_schema();
+			$unknown = array_values( array_diff( $wanted, array_keys( $schema ) ) );
+			if ( $unknown ) {
+				return new WP_Error(
+					'amphp_unknown_setting',
+					'Unknown setting key(s): ' . implode( ', ', $unknown ),
+					array( 'status' => 400, 'unknown_keys' => $unknown )
+				);
+			}
+			$data['settings'] = array_intersect_key( $data['settings'], array_flip( $wanted ) );
+		}
+
+		return self::settings_rest_response( $data );
+	}
+
+	/**
+	 * GET /amphp/v1/settings/schema
+	 *
+	 * @return WP_REST_Response
+	 */
+	public static function rest_get_settings_schema() {
+		$schema = self::get_settings_schema();
+		return self::settings_rest_response( array(
+			'ok'              => true,
+			'version'         => self::VERSION,
+			'option'          => self::OPTION_NAME,
+			'count'           => count( $schema ),
+			'keys'            => $schema,
+			'palette_accents' => self::settings_palette_accents(),
+			'rules'           => array(
+				'partial_update' => 'Only the keys present in the request body are changed.',
+				'null'           => 'null resets a key to its default; for secret keys null keeps the stored value (send an empty string to clear it).',
+				'boolean'        => 'true/false, 1/0, "1"/"0", "true"/"false", "yes"/"no", "on"/"off".',
+				'number'         => 'Numbers outside the documented range are clamped and reported in "clamped".',
+				'enum'           => 'A value outside the enum list is rejected with HTTP 400 and nothing is written.',
+				'secret'         => 'Secret values are returned as {"masked":true,"length":N} unless reveal_secrets=1.',
+				'derived'        => 'catalog_source implies enable_scraped_products; store_palette implies accent_color unless accent_color is supplied; enable_shop_takeover implies takeover_front_page.',
+				'atomic'         => 'If any key is unknown or invalid the whole request is rejected and no setting changes.',
+			),
+		) );
+	}
+
+	/**
+	 * POST|PATCH|PUT /amphp/v1/settings — partial update.
+	 *
+	 * @param WP_REST_Request $request
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function rest_update_settings( $request ) {
+		return self::rest_apply_settings( $request, false );
+	}
+
+	/**
+	 * DELETE /amphp/v1/settings — reset every setting to its default.
+	 *
+	 * @param WP_REST_Request $request
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function rest_reset_settings( $request ) {
+		return self::rest_apply_settings( $request, true );
+	}
+
+	/**
+	 * Shared write handler for the settings endpoint.
+	 *
+	 * @param WP_REST_Request $request
+	 * @param bool            $force_reset
+	 * @return WP_REST_Response|WP_Error
+	 */
+	private static function rest_apply_settings( $request, $force_reset ) {
+		$body = $request->get_json_params();
+		if ( null !== $body && ! is_array( $body ) ) {
+			return new WP_Error( 'amphp_invalid_body', 'The request body must be a JSON object.', array( 'status' => 400 ) );
+		}
+		if ( is_array( $body ) && $body && self::settings_is_list( $body ) ) {
+			return new WP_Error( 'amphp_invalid_body', 'The request body must be a JSON object of setting keys.', array( 'status' => 400 ) );
+		}
+		if ( ! is_array( $body ) || ! $body ) {
+			$body = $request->get_body_params();
+		}
+		if ( ! is_array( $body ) ) {
+			$body = array();
+		}
+
+		$reset  = $force_reset || self::settings_request_flag( $request, 'reset' );
+		$dry    = self::settings_request_flag( $request, 'dry_run' );
+		$reveal = self::settings_request_flag( $request, 'reveal_secrets' );
+
+		if ( array_key_exists( 'settings', $body ) && ! is_array( $body['settings'] ) ) {
+			return new WP_Error( 'amphp_invalid_body', 'The "settings" member must be an object of setting keys.', array( 'status' => 400 ) );
+		}
+		$input = ( isset( $body['settings'] ) && is_array( $body['settings'] ) ) ? $body['settings'] : $body;
+		unset( $input['settings'], $input['reset'], $input['dry_run'], $input['reveal_secrets'] );
+
+		if ( ! $input && ! $reset ) {
+			return new WP_Error( 'amphp_empty_payload', 'No setting was supplied. Send {"settings":{...}} or a flat object of setting keys.', array( 'status' => 400 ) );
+		}
+
+		$defaults = self::get_default_settings();
+		$base     = $reset ? $defaults : self::get_settings();
+		$check    = self::sanitize_settings_input( $input );
+		if ( $check['invalid'] ) {
+			return new WP_Error(
+				'amphp_invalid_settings',
+				'Nothing was written. Invalid setting(s): ' . implode( ', ', array_keys( $check['invalid'] ) ),
+				array( 'status' => 400, 'invalid' => $check['invalid'] )
+			);
+		}
+
+		$values  = $check['values'];
+		$derived = array();
+
+		// catalog_source is the source of truth; enable_scraped_products follows it.
+		if ( array_key_exists( 'catalog_source', $values ) ) {
+			$want = ( 'woocommerce' !== $values['catalog_source'] );
+			if ( ! array_key_exists( 'enable_scraped_products', $values ) || $values['enable_scraped_products'] !== $want ) {
+				$values['enable_scraped_products'] = $want;
+				$derived['enable_scraped_products'] = $want;
+			}
+		} elseif ( array_key_exists( 'enable_scraped_products', $values ) ) {
+			$current_source = (string) ( $base['catalog_source'] ?? 'scraper' );
+			if ( ! $values['enable_scraped_products'] ) {
+				$values['catalog_source'] = 'woocommerce';
+			} elseif ( 'woocommerce' === $current_source ) {
+				$values['catalog_source'] = 'scraper';
+			}
+			if ( array_key_exists( 'catalog_source', $values ) ) {
+				$derived['catalog_source'] = $values['catalog_source'];
+			}
+		}
+
+		// A palette carries its accent colour unless the caller sets one explicitly.
+		if ( array_key_exists( 'store_palette', $values ) && ! array_key_exists( 'accent_color', $values ) ) {
+			$accents = self::settings_palette_accents();
+			if ( isset( $accents[ $values['store_palette'] ] ) ) {
+				$values['accent_color']   = $accents[ $values['store_palette'] ];
+				$derived['accent_color'] = $values['accent_color'];
+			}
+		}
+
+		// The React storefront always owns the front page while takeover is on.
+		if ( ! empty( $values['enable_shop_takeover'] ) && empty( $values['takeover_front_page'] ) ) {
+			$values['takeover_front_page']   = true;
+			$derived['takeover_front_page'] = true;
+		}
+
+		$new       = array_merge( $base, $values );
+		$updated   = array();
+		$unchanged = array();
+		foreach ( $values as $key => $value ) {
+			if ( array_key_exists( $key, $base ) && $base[ $key ] == $value ) { // phpcs:ignore WordPress.PHP.StrictComparisons.LooseComparison
+				$unchanged[] = $key;
+			} else {
+				$updated[] = $key;
+			}
+		}
+
+		$result = array(
+			'updated'      => $updated,
+			'unchanged'    => $unchanged,
+			'clamped'      => $check['clamped'],
+			'derived'      => $derived,
+			'reset'        => (bool) $reset,
+			'dry_run'      => (bool) $dry,
+			'side_effects' => array(),
+			'saved_at'     => null,
+		);
+
+		if ( $dry ) {
+			$result['would_update'] = $updated;
+			return self::settings_rest_response( array_merge( self::settings_rest_payload( $reveal ), $result ) );
+		}
+
+		// Nothing to do: keep the stored option, caches and cron untouched.
+		if ( ! $reset && ! $updated ) {
+			$result['noop'] = true;
+			return self::settings_rest_response( array_merge( self::settings_rest_payload( $reveal ), $result ) );
+		}
+
+		$side_effects = array();
+
+		update_option( self::OPTION_NAME, $new );
+		delete_transient( 'scraper_shop_cached_products' );
+		$side_effects[] = 'product_cache_cleared';
+
+		// get_settings() reads the font from connections.json, so keep that file in sync.
+		if ( $reset || array_key_exists( 'shop_title_font', $values ) ) {
+			try {
+				self::sync_ui_font_to_connections( (string) ( $new['shop_title_font'] ?? 'vazirmatn' ) );
+				$side_effects[] = 'ui_font_synced';
+			} catch ( \Throwable $e ) {
+				$side_effects[] = 'ui_font_sync_failed';
+			}
+		}
+
+		$fallback_keys = array( 'enable_native_wp_template', 'auto_create_fallback_page', 'set_wc_shop_to_fallback', 'native_fallback_page_id' );
+		if ( $reset || array_intersect( array_keys( $values ), $fallback_keys ) ) {
+			if ( ! empty( $new['enable_native_wp_template'] ) || ! empty( $new['auto_create_fallback_page'] ) ) {
+				try {
+					$fb = self::ensure_fallback_shop_page( ! empty( $new['set_wc_shop_to_fallback'] ) );
+					if ( ! empty( $fb['id'] ) ) {
+						$new['native_fallback_page_id']   = (int) $fb['id'];
+						$derived['native_fallback_page_id'] = (int) $fb['id'];
+						update_option( self::OPTION_NAME, $new );
+					}
+					self::maybe_detach_fallback_from_primary_shop();
+					$side_effects[] = 'fallback_page_ensured';
+				} catch ( \Throwable $e ) {
+					$side_effects[] = 'fallback_page_failed';
+				}
+			}
+		}
+
+		$primary_keys = array( 'enable_shop_takeover', 'store_template', 'native_fallback_page_id' );
+		if ( ! empty( $new['enable_shop_takeover'] ) && ( $reset || array_intersect( array_keys( $values ), $primary_keys ) ) ) {
+			try {
+				$template = (string) ( $new['store_template'] ?? 'digikala' );
+				if ( 'native-wp' !== $template && 'native' !== $template ) {
+					// The React storefront owns the shop page; the fallback page must not replace it.
+					$new['set_wc_shop_to_fallback']   = false;
+					$derived['set_wc_shop_to_fallback'] = false;
+				}
+				$pid = self::ensure_primary_react_shop_page( $new, (int) ( $new['native_fallback_page_id'] ?? 0 ) );
+				if ( $pid > 0 ) {
+					$new['shop_page_id']     = (int) $pid;
+					$derived['shop_page_id'] = (int) $pid;
+					update_option( 'scraper_shop_page_id', (int) $pid, false );
+					if ( function_exists( 'wc_get_page_id' ) ) {
+						$wc_shop = (int) wc_get_page_id( 'shop' );
+						$fb_id   = (int) ( $new['native_fallback_page_id'] ?? 0 );
+						if ( $wc_shop <= 0 || $wc_shop === $fb_id ) {
+							update_option( 'woocommerce_shop_page_id', (int) $pid );
+						}
+					}
+				}
+				update_option( self::OPTION_NAME, $new );
+				self::maybe_detach_fallback_from_primary_shop();
+				$side_effects[] = 'primary_shop_page_ensured';
+			} catch ( \Throwable $e ) {
+				$side_effects[] = 'primary_shop_page_failed';
+			}
+		}
+
+		try {
+			self::sync_wp_cron_schedule( $new );
+			self::sync_ai_image_cron_schedule( $new );
+			$side_effects[] = 'cron_synced';
+		} catch ( \Throwable $e ) {
+			$side_effects[] = 'cron_sync_failed';
+		}
+
+		self::record_settings_audit( array(
+			'at'      => current_time( 'mysql' ),
+			'user_id' => (int) get_current_user_id(),
+			'source'  => 'rest',
+			'reset'   => (bool) $reset,
+			'keys'    => array_values( $updated ),
+		) );
+
+		// Report the final state: side effects may have overridden a supplied value.
+		$final_updated   = array();
+		$final_unchanged = array();
+		foreach ( $values as $key => $value ) {
+			$final = array_key_exists( $key, $new ) ? $new[ $key ] : null;
+			if ( array_key_exists( $key, $base ) && $base[ $key ] == $final ) { // phpcs:ignore WordPress.PHP.StrictComparisons.LooseComparison
+				$final_unchanged[] = $key;
+			} else {
+				$final_updated[] = $key;
+			}
+		}
+		$result['updated']      = $final_updated;
+		$result['unchanged']    = $final_unchanged;
+		$result['derived']      = $derived;
+		$result['side_effects'] = $side_effects;
+		$result['saved_at']     = current_time( 'mysql' );
+
+		return self::settings_rest_response( array_merge( self::settings_rest_payload( $reveal ), $result ) );
+	}
+
+	/**
+	 * Validate and normalise the keys supplied by a client.
+	 *
+	 * @param array $input Raw key => value pairs.
+	 * @return array { values: array, invalid: array, clamped: array }
+	 */
+	private static function sanitize_settings_input( $input ) {
+		$defaults = self::get_default_settings();
+		$schema   = self::get_settings_schema();
+		$values   = array();
+		$invalid  = array();
+		$clamped  = array();
+
+		foreach ( $input as $key => $value ) {
+			$key = (string) $key;
+			if ( ! isset( $schema[ $key ] ) ) {
+				$invalid[ $key ] = array(
+					'reason'  => 'unknown_key',
+					'message' => 'This key is not a plugin setting. Fetch /amphp/v1/settings/schema for the writable keys.',
+				);
+				continue;
+			}
+			$spec = $schema[ $key ];
+			$type = $spec['type'];
+
+			if ( null === $value ) {
+				if ( ! empty( $spec['secret'] ) ) {
+					continue; // null keeps the stored secret.
+				}
+				$values[ $key ] = $defaults[ $key ];
+				continue;
+			}
+			if ( is_array( $value ) || is_object( $value ) ) {
+				$invalid[ $key ] = array(
+					'reason'  => 'invalid_type',
+					'message' => 'Expected a ' . $type . ' value.',
+				);
+				continue;
+			}
+
+			if ( 'boolean' === $type ) {
+				$bool = self::settings_to_bool( $value );
+				if ( null === $bool ) {
+					$invalid[ $key ] = array(
+						'reason'  => 'invalid_boolean',
+						'message' => 'Expected true/false, 1/0, "true"/"false", "yes"/"no" or "on"/"off".',
+					);
+					continue;
+				}
+				$values[ $key ] = $bool;
+				continue;
+			}
+
+			if ( 'integer' === $type || 'number' === $type ) {
+				if ( is_bool( $value ) || ! is_numeric( $value ) ) {
+					$invalid[ $key ] = array(
+						'reason'  => 'invalid_number',
+						'message' => 'Expected a numeric value.',
+					);
+					continue;
+				}
+				$number = (float) $value;
+				if ( ! is_finite( $number ) ) {
+					$invalid[ $key ] = array(
+						'reason'  => 'invalid_number',
+						'message' => 'Expected a finite numeric value.',
+					);
+					continue;
+				}
+				if ( 'integer' === $type ) {
+					// Convert inside the integer range; casting a larger float is undefined.
+					if ( $number >= (float) PHP_INT_MAX ) {
+						$number = PHP_INT_MAX;
+					} elseif ( $number <= (float) PHP_INT_MIN ) {
+						$number = PHP_INT_MIN;
+					} else {
+						$number = (int) $number;
+					}
+				} elseif ( floor( $number ) === $number && abs( $number ) < (float) PHP_INT_MAX ) {
+					$number = (int) $number;
+				}
+				$min = isset( $spec['minimum'] ) ? $spec['minimum'] : null;
+				$max = isset( $spec['maximum'] ) ? $spec['maximum'] : null;
+				if ( null !== $min && $number < $min ) {
+					$clamped[ $key ] = array( 'requested' => $value, 'stored' => $min );
+					$number         = $min;
+				} elseif ( null !== $max && $number > $max ) {
+					$clamped[ $key ] = array( 'requested' => $value, 'stored' => $max );
+					$number         = $max;
+				}
+				$values[ $key ] = $number;
+				continue;
+			}
+
+			// Strings.
+			if ( is_bool( $value ) ) {
+				$invalid[ $key ] = array(
+					'reason'  => 'invalid_type',
+					'message' => 'Expected a string value.',
+				);
+				continue;
+			}
+			$raw     = (string) $value;
+			$max_len = ! empty( $spec['multiline'] ) ? 20000 : ( ! empty( $spec['secret'] ) ? 500 : 1000 );
+			if ( strlen( $raw ) > $max_len ) {
+				$invalid[ $key ] = array(
+					'reason'  => 'too_long',
+					'message' => 'The value is longer than ' . $max_len . ' bytes.',
+				);
+				continue;
+			}
+			$clean = ! empty( $spec['multiline'] )
+				? sanitize_textarea_field( wp_unslash( $raw ) )
+				: sanitize_text_field( wp_unslash( $raw ) );
+			if ( ! empty( $spec['secret'] ) ) {
+				$clean = trim( $clean );
+			}
+
+			if ( isset( $spec['enum'] ) ) {
+				$clean = trim( $clean );
+				if ( ! in_array( $clean, $spec['enum'], true ) ) {
+					$invalid[ $key ] = array(
+						'reason'  => 'not_allowed',
+						'message' => 'Allowed values: ' . implode( ', ', $spec['enum'] ),
+						'allowed' => array_values( $spec['enum'] ),
+					);
+					continue;
+				}
+			}
+
+			switch ( $key ) {
+				case 'accent_color':
+					if ( ! preg_match( '/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/', $clean ) ) {
+						$invalid[ $key ] = array(
+							'reason'  => 'invalid_color',
+							'message' => 'Expected a hex colour such as #2563eb.',
+						);
+						continue 2;
+					}
+					$clean = strtolower( $clean );
+					break;
+				case 'shipping_origin_lat':
+				case 'shipping_origin_lng':
+					$limit = ( 'shipping_origin_lat' === $key ) ? 90.0 : 180.0;
+					if ( '' === $clean || ! is_numeric( $clean ) || abs( (float) $clean ) > $limit ) {
+						$invalid[ $key ] = array(
+							'reason'  => 'invalid_coordinate',
+							'message' => 'Expected a number between -' . $limit . ' and ' . $limit . '.',
+						);
+						continue 2;
+					}
+					break;
+				case 'ai_image_search_lang':
+					if ( ! preg_match( '/^[a-zA-Z]{2}(-[a-zA-Z]{2,4})?$/', $clean ) ) {
+						$invalid[ $key ] = array(
+							'reason'  => 'invalid_language',
+							'message' => 'Expected a language code such as fa or en-US.',
+						);
+						continue 2;
+					}
+					break;
+			}
+
+			$values[ $key ] = $clean;
+		}
+
+		return array(
+			'values'  => $values,
+			'invalid' => $invalid,
+			'clamped' => $clamped,
+		);
+	}
+
+	/**
+	 * Describe every writable setting: type, default, allowed values and limits.
+	 *
+	 * @return array
+	 */
+	public static function get_settings_schema() {
+		$defaults  = self::get_default_settings();
+		$enums     = self::settings_enum_options();
+		$decimals  = self::settings_decimal_keys();
+		$multiline = self::settings_multiline_keys();
+		$ranges    = self::settings_number_ranges();
+		$schema    = array();
+
+		foreach ( $defaults as $key => $default ) {
+			if ( is_bool( $default ) ) {
+				$type = 'boolean';
+			} elseif ( in_array( $key, $decimals, true ) ) {
+				$type = 'number';
+			} elseif ( is_int( $default ) ) {
+				$type = 'integer';
+			} else {
+				$type = 'string';
+			}
+			$entry = array(
+				'type'    => $type,
+				'default' => $default,
+			);
+			if ( isset( $enums[ $key ] ) ) {
+				$entry['enum'] = array_values( $enums[ $key ] );
+			}
+			if ( isset( $ranges[ $key ] ) ) {
+				$entry['minimum'] = $ranges[ $key ][0];
+				if ( PHP_INT_MAX !== $ranges[ $key ][1] ) {
+					$entry['maximum'] = $ranges[ $key ][1];
+				}
+			}
+			if ( in_array( $key, $multiline, true ) ) {
+				$entry['multiline'] = true;
+			}
+			if ( self::is_secret_setting( $key ) ) {
+				$entry['secret'] = true;
+			}
+			$schema[ $key ] = $entry;
+		}
+
+		return $schema;
+	}
+
+	/**
+	 * Keys whose values are credentials and must not be echoed back by default.
+	 *
+	 * @param string $key Setting key.
+	 * @return bool
+	 */
+	public static function is_secret_setting( $key ) {
+		return (bool) preg_match( '/(?:^|_)(api_key|token|secret|password)$/i', (string) $key );
+	}
+
+	/**
+	 * @return array Allowed values for the settings that accept a fixed list.
+	 */
+	private static function settings_enum_options() {
+		return array(
+			'catalog_source'          => array( 'scraper', 'woocommerce', 'merge' ),
+			'catalog_merge_prefer'    => array( 'scraper', 'woocommerce', 'keep_both' ),
+			'default_column_layout'   => array( '1', '2' ),
+			'store_template'          => array( 'digikala', 'snappshop', 'basalam', 'torob', 'digistyle', 'technolife', 'modern', 'midnight', 'minimal', 'bazaar', 'boutique', 'native-wp', 'native' ),
+			'store_palette'           => array_keys( self::settings_palette_accents() ),
+			'price_rounding'          => array( 'none', '1000', '10000' ),
+			'fallback_price_behavior' => array( 'use_fallback', 'call_for_price' ),
+			'chat_theme'              => array( 'royal-blue', 'cyberpunk-dark', 'emerald-whatsapp', 'magenta-rose', 'gold-vip', 'minimal-slate', 'aurora-gradient', 'sunset-coral', 'telegram-ocean', 'warm-caramel', 'mint-pastel', 'frosted-glass' ),
+			'chat_button_style'       => array( 'pill-label', 'circle-glow', 'avatar-ring', 'frosted-glass', 'edge-tab', 'radar-pulse' ),
+			'chat_button_position'    => array( 'left', 'right' ),
+			'ai_coordination_mode'    => array( 'ai_first', 'ai_copilot', 'human_only', 'ai_only' ),
+			'ai_provider'             => array( 'auto', 'openai', 'gemini' ),
+			'analytics_source'        => array( 'internal', 'wordpress', 'hybrid' ),
+			'wp_cron_interval'        => array( 'every_minute', 'every_5_mins', 'every_15_mins', 'every_30_mins', 'hourly', 'every_2_hours', 'every_6_hours', 'twicedaily', 'daily' ),
+			'shop_title_font'         => array( 'vazirmatn', 'iranyekan', 'dana', 'yekanbakh', 'shabnam', 'sahel', 'iransans', 'morabba', 'parastoo', 'system', 'custom' ),
+			'shop_title_font_size'    => array( 'small', 'normal', 'large', 'xlarge' ),
+			'shop_title_font_weight'  => array( '500', '700', '800', '900' ),
+		);
+	}
+
+	/**
+	 * Accent colour shown by the admin panel for each store palette.
+	 *
+	 * @return array
+	 */
+	private static function settings_palette_accents() {
+		return array(
+			'digikala-red'      => '#ef394e',
+			'snapp-green'       => '#00c073',
+			'basalam-coral'     => '#df3826',
+			'torob-red'         => '#d32f2f',
+			'digistyle-rose'    => '#e11d48',
+			'technolife-blue'   => '#0284c7',
+			'royal-blue'        => '#2563eb',
+			'luxury-purple'     => '#7c3aed',
+			'amber-gold'        => '#d97706',
+			'persian-turquoise' => '#0d9488',
+			'midnight-ink'      => '#6366f1',
+			'forest'            => '#16a34a',
+			'sunset'            => '#f97316',
+		);
+	}
+
+	/**
+	 * @return array Numeric keys that accept decimals.
+	 */
+	private static function settings_decimal_keys() {
+		return array(
+			'free_shipping_threshold',
+			'shipping_base_post',
+			'shipping_base_chapar',
+			'shipping_base_tipax',
+			'shipping_per_kg',
+			'price_markup_percent',
+			'price_fixed_add',
+			'default_fallback_price',
+		);
+	}
+
+	/**
+	 * @return array Keys that keep line breaks.
+	 */
+	private static function settings_multiline_keys() {
+		return array( 'chat_welcome_message', 'ai_system_prompt', 'checkout_note', 'checkout_success_msg' );
+	}
+
+	/**
+	 * @return array key => array( minimum, maximum )
+	 */
+	private static function settings_number_ranges() {
+		return array(
+			'products_per_page'       => array( 1, 200 ),
+			'ai_image_batch_size'     => array( 1, 30 ),
+			'native_fallback_page_id' => array( 0, PHP_INT_MAX ),
+			'free_shipping_threshold' => array( 0, 1000000000000 ),
+			'shipping_base_post'      => array( 0, 1000000000000 ),
+			'shipping_base_chapar'    => array( 0, 1000000000000 ),
+			'shipping_base_tipax'     => array( 0, 1000000000000 ),
+			'shipping_per_kg'         => array( 0, 1000000000000 ),
+			'price_markup_percent'    => array( -100, 100000 ),
+			'price_fixed_add'         => array( -1000000000, 1000000000 ),
+			'default_fallback_price'  => array( 0, 1000000000000 ),
+		);
+	}
+
+	/**
+	 * @param mixed $value Raw value.
+	 * @return bool|null Normalised boolean, or null when the value is not a boolean.
+	 */
+	private static function settings_to_bool( $value ) {
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+		if ( is_int( $value ) || is_float( $value ) ) {
+			if ( 1.0 === (float) $value ) {
+				return true;
+			}
+			if ( 0.0 === (float) $value ) {
+				return false;
+			}
+			return null;
+		}
+		if ( is_string( $value ) ) {
+			$normalised = strtolower( trim( $value ) );
+			if ( in_array( $normalised, array( '1', 'true', 'yes', 'on' ), true ) ) {
+				return true;
+			}
+			if ( in_array( $normalised, array( '', '0', 'false', 'no', 'off' ), true ) ) {
+				return false;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * @param array $array Decoded JSON body.
+	 * @return bool True when the array came from a JSON list instead of an object.
+	 */
+	private static function settings_is_list( $array ) {
+		return array_keys( $array ) === range( 0, count( $array ) - 1 );
+	}
+
+	/**
+	 * Read a boolean flag from the query string or the request body.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @param string          $name    Flag name.
+	 * @return bool
+	 */
+	private static function settings_request_flag( $request, $name ) {
+		$value = $request->get_param( $name );
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+		if ( is_string( $value ) ) {
+			return in_array( strtolower( trim( $value ) ), array( '1', 'true', 'yes', 'on' ), true );
+		}
+		return ! empty( $value );
+	}
+
+	/**
+	 * Build the body of a settings response from the current state.
+	 *
+	 * @param bool $reveal Return secret values in clear text.
+	 * @return array
+	 */
+	private static function settings_rest_payload( $reveal = false ) {
+		$defaults  = self::get_default_settings();
+		$effective = self::get_settings();
+		$stored    = get_option( self::OPTION_NAME, array() );
+		if ( ! is_array( $stored ) ) {
+			$stored = array();
+		}
+
+		$settings  = array();
+		$changed   = array();
+		$overrides = array();
+		foreach ( $defaults as $key => $default ) {
+			$value  = array_key_exists( $key, $effective ) ? $effective[ $key ] : $default;
+			$secret = self::is_secret_setting( $key );
+			if ( $secret && ! $reveal && is_scalar( $value ) ) {
+				$value = ( '' === (string) $value ) ? '' : array(
+					'masked' => true,
+					'length' => strlen( (string) $value ),
+				);
+			}
+			$settings[ $key ] = $value;
+
+			if ( array_key_exists( $key, $stored ) && $stored[ $key ] != $default ) { // phpcs:ignore WordPress.PHP.StrictComparisons.LooseComparison
+				$changed[] = $key;
+			}
+			if ( ! $secret && array_key_exists( $key, $stored ) && $stored[ $key ] != ( array_key_exists( $key, $effective ) ? $effective[ $key ] : $default ) ) { // phpcs:ignore WordPress.PHP.StrictComparisons.LooseComparison
+				$overrides[ $key ] = array(
+					'stored'    => $stored[ $key ],
+					'effective' => array_key_exists( $key, $effective ) ? $effective[ $key ] : $default,
+				);
+			}
+		}
+
+		$extra = array();
+		foreach ( $effective as $key => $value ) {
+			if ( array_key_exists( $key, $defaults ) ) {
+				continue;
+			}
+			if ( ! $reveal && self::is_secret_setting( $key ) && is_scalar( $value ) && '' !== (string) $value ) {
+				$value = array(
+					'masked' => true,
+					'length' => strlen( (string) $value ),
+				);
+			}
+			$extra[ $key ] = $value;
+		}
+
+		$next_sync = wp_next_scheduled( 'scraper_auto_shop_cron_sync' );
+
+		return array(
+			'ok'                   => true,
+			'version'              => self::VERSION,
+			'option'               => self::OPTION_NAME,
+			'secrets'              => $reveal ? 'revealed' : 'masked',
+			'settings'             => $settings,
+			'extra'                => $extra,
+			'overrides'            => $overrides,
+			'changed_from_defaults' => $changed,
+			'state'                => array(
+				'takeover'                => ! empty( $effective['enable_shop_takeover'] ),
+				'template'                => (string) ( $effective['store_template'] ?? '' ),
+				'catalog_source'          => self::resolve_catalog_source( $effective ),
+				'shop_page_id'            => (int) ( $effective['shop_page_id'] ?? get_option( 'scraper_shop_page_id', 0 ) ),
+				'native_fallback_page_id' => (int) ( $effective['native_fallback_page_id'] ?? 0 ),
+				'wp_cron_interval'        => (string) ( $effective['wp_cron_interval'] ?? '' ),
+				'cron_next_sync'          => $next_sync ? (int) $next_sync : null,
+			),
+			'audit'                => self::get_settings_audit(),
+			'schema_url'           => rest_url( 'amphp/v1/settings/schema' ),
+		);
+	}
+
+	/**
+	 * @param array $data Response body.
+	 * @return WP_REST_Response
+	 */
+	private static function settings_rest_response( $data ) {
+		$response = rest_ensure_response( $data );
+		if ( is_object( $response ) && method_exists( $response, 'header' ) ) {
+			$response->header( 'Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0' );
+		}
+		return $response;
+	}
+
+	/**
+	 * @return array Last settings changes made through the REST endpoint.
+	 */
+	private static function get_settings_audit() {
+		$log = get_option( self::SETTINGS_AUDIT_OPTION, array() );
+		return is_array( $log ) ? array_slice( $log, 0, 10 ) : array();
+	}
+
+	/**
+	 * @param array $entry Audit entry without any setting value.
+	 * @return void
+	 */
+	private static function record_settings_audit( $entry ) {
+		$log = get_option( self::SETTINGS_AUDIT_OPTION, array() );
+		if ( ! is_array( $log ) ) {
+			$log = array();
+		}
+		array_unshift( $log, $entry );
+		update_option( self::SETTINGS_AUDIT_OPTION, array_slice( $log, 0, 20 ), false );
 	}
 
 	public static function ajax_ensure_fallback_shop() {
