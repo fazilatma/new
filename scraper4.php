@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.757';
+const APP_VERSION = '10.758';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -437,7 +437,7 @@ function s4AccessCurrent(?array $d=null):?array{$d=$d??s4AccessLoad();if(empty($
 function s4AccessIssueSession(array &$d,string $key):string{try{$token=bin2hex(random_bytes(32));}catch(Throwable $e){$token=hash('sha256',uniqid('',true).'|'.microtime(true).'|'.mt_rand());}$d['sessions'][hash('sha256',$token)]=['user_key'=>$key,'created_at'=>time(),'last_seen_at'=>time()];return$token;}
 function s4AccessJson(array $out,int $code=200):void{http_response_code($code);header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
 function s4AccessSameOrigin():bool{$origin=(string)($_SERVER['HTTP_ORIGIN']??$_SERVER['HTTP_REFERER']??'');if($origin==='')return true;$oh=strtolower((string)(parse_url($origin,PHP_URL_HOST)?:''));$rh=strtolower(preg_replace('~:\d+$~','',(string)($_SERVER['HTTP_HOST']??'')));return$oh!==''&&hash_equals($rh,$oh);}
-function s4AccessPublicAutomation():bool{if(isset($_GET['s4wt'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['s4wt']))return true;if(isset($_GET['web_worker'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;if(isset($_GET['web_extract_lane'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;foreach(['code_auto_update','code_update_status','ops_feedback','cron_run','worker_status','sync_matrix_fix_status','matrix_execution_status','matrix_status','selftest']as$k)if(isset($_GET[$k])||isset($_POST[$k]))return true;if(isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']))return true;if((string)($_POST['action']??'')==='cron_run')return true;return false;}
+function s4AccessPublicAutomation():bool{if(isset($_GET['s4wt'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['s4wt']))return true;if(isset($_GET['web_worker'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;if(isset($_GET['web_extract_lane'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;foreach(['code_auto_update','code_update_status','ops_feedback','cron_run','worker_status','sync_matrix_fix_status','matrix_execution_status','matrix_status','selftest','basalam_webhook']as$k)if(isset($_GET[$k])||isset($_POST[$k]))return true;if(isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']))return true;if((string)($_POST['action']??'')==='cron_run')return true;return false;}
 function s4AccessPublicUser(array $u):array{return['username'=>(string)($u['username']??''),'display_name'=>(string)($u['display_name']??''),'role'=>(string)($u['role']??'user'),'disabled'=>!empty($u['disabled']),'created_at'=>(int)($u['created_at']??0),'updated_at'=>(int)($u['updated_at']??0),'password_set'=>(string)($u['password_hash']??'')!==''];}
 function s4AccessLoginPage(string $error=''):void{if(!headers_sent()){header('Content-Type: text/html; charset=UTF-8');header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');header('Pragma: no-cache');header('Expires: 0');}$err=htmlspecialchars($error,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');$fontBoot=function_exists('app_font_boot')?app_font_boot():'';echo '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ورود به سامانه</title>'.$fontBoot.'<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#164e63,#07111f 55%);font-family:var(--app-font,\'Vazirmatn\',Vazir,Tahoma,system-ui,sans-serif);color:#e2e8f0}.card{width:min(92vw,420px);background:#0f172aeF;border:1px solid #334155;border-radius:18px;padding:25px;box-shadow:0 24px 70px #0008}.logo{font-size:40px;text-align:center}.card h1{text-align:center;font-size:20px}.card p{color:#94a3b8;text-align:center;font-size:12px;line-height:1.8}label{display:block;margin:12px 0 4px;font-size:12px}input,button{font-family:inherit}input{width:100%;padding:11px;border-radius:9px;border:1px solid #475569;background:#111827;color:#fff}button{width:100%;margin-top:16px;padding:12px;border:0;border-radius:9px;background:linear-gradient(90deg,#0891b2,#2563eb);color:#fff;font-weight:800;cursor:pointer}.msg{min-height:22px;color:#fca5a5;text-align:center;font-size:12px}</style></head><body><form class="card" id="login"><div class="logo">🔐</div><h1>ورود به فضای کاری</h1><p>نام کاربری و کلمه عبور خود را وارد کنید. نشست شما تا زمان خروج فعال می‌ماند.</p><div class="msg" id="msg">'.$err.'</div><label>نام کاربری</label><input name="username" autocomplete="username" autofocus required><label>کلمه عبور</label><input name="password" type="password" autocomplete="current-password"><button>ورود</button></form><script>document.getElementById("login").onsubmit=async e=>{e.preventDefault();const m=document.getElementById("msg"),f=new FormData(e.target);f.append("s4_access_action","login");m.textContent="در حال ورود…";try{const r=await fetch(location.pathname,{method:"POST",body:f,cache:"no-store",credentials:"same-origin"}),d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"ورود ناموفق");const u=new URL(location.href);u.searchParams.set("_v",Date.now());location.replace(u.toString())}catch(x){m.textContent=x.message}};</script></body></html>';exit;}
 /** v10.743: dedicated workspace for the «غرفه داران» role — exactly two tabs. */
@@ -768,6 +768,39 @@ function s4AccessHandle():void{if(!isset($_REQUEST['s4_access_action']))return;$
         s4AccessJson(['ok'=>false,'error'=>'عملیات ناشناخته'],400);
     }finally{@flock($lock,LOCK_UN);@fclose($lock);}}
 s4AccessHandle();
+/* v10.758: Basalam webhook receiver. Websocket is not offered by Basalam;
+   this endpoint is the opt-in real-time trigger. The webhook remains idempotent:
+   the regular notification state decides what is new before anything is sent. */
+if (isset($_GET['basalam_webhook']) || isset($_POST['basalam_webhook'])) {
+    $cnWh = loadConnections();
+    $bWh = is_array($cnWh['basalam'] ?? null) ? $cnWh['basalam'] : [];
+    $secretWh = trim((string)($bWh['webhook_secret'] ?? ''));
+    $givenWh = trim((string)($_SERVER['HTTP_AUTHORIZATION'] ?? ''));
+    if (stripos($givenWh, 'Bearer ') === 0) $givenWh = trim(substr($givenWh, 7));
+    if ($secretWh === '' || $givenWh === '' || !hash_equals($secretWh, $givenWh)) {
+        s4AccessJson(['ok'=>false,'error'=>'webhook_unauthorized'], 401);
+    }
+    $rawWh = file_get_contents('php://input') ?: '';
+    $payloadWh = json_decode($rawWh, true);
+    if (!is_array($payloadWh)) $payloadWh = [];
+    $eventWh = strtoupper(trim((string)($payloadWh['event'] ?? $payloadWh['event_name'] ?? $payloadWh['type'] ?? ($payloadWh['data']['event'] ?? ''))));
+    $allowedWh = ['CHAT_RECEIVED_MESSAGE','CHAT_SEND_MESSAGE','NEW_ORDER','VENDOR_NEW_ORDER','ORDER_ITEM_CHANGES','VENDOR_ORDER_ITEM_CHANGES','VENDOR_PARCEL_CHANGES'];
+    /* Some Basalam deliveries omit the friendly event name; authenticated webhook
+       traffic is still a valid trigger, while named unrelated events are ignored. */
+    $acceptedWh = $eventWh === '' || in_array($eventWh,$allowedWh,true);
+    $resultWh = ['ok'=>true,'accepted'=>$acceptedWh,'event'=>$eventWh];
+    if (!empty($bWh['webhook_enabled']) && $resultWh['accepted']) {
+        try {
+            $resultWh['notifications'] = bslCheckNotifications($cnWh);
+        } catch (Throwable $eWh) {
+            $resultWh['notifications_error'] = mb_substr($eWh->getMessage(),0,200);
+        }
+    } else {
+        $resultWh['skipped'] = empty($bWh['webhook_enabled']) ? 'disabled' : 'event_not_selected';
+    }
+    s4AccessJson($resultWh, 200);
+}
+
 if(PHP_SAPI!=='cli'){$__s4Access=s4AccessLoad();if(!empty($__s4Access['enabled'])&&!s4AccessPublicAutomation()){$__s4User=s4AccessCurrent($__s4Access);$GLOBALS['_s4CurrentUser']=is_array($__s4User)?$__s4User:null;if(!$__s4User){$isMain=empty($_POST)&&!array_diff(array_keys($_GET),['_v','s4_shell_cache','_']);if($isMain)s4AccessLoginPage();s4AccessJson(['ok'=>false,'error'=>'login_required'],401);}if(($__s4User['role']??'user')!=='admin'){$isEligibility=isset($_GET['procurement_eligibility_api'])||isset($_POST['procurement_eligibility_api']);$isMemberApi=isset($_POST['s4_access_action'])&&$_POST['s4_access_action']==='member_api';$isSw=isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']);$isShell=empty($_POST)&&!array_diff(array_keys($_GET),['_v','s4_shell_cache','_']);if($isEligibility||$isMemberApi||$isSw){/* authenticated member endpoint */}elseif($isShell){if(($__s4User['role']??'')==='vendor')s4AccessVendorWorkspace($__s4User);s4AccessMemberWorkspace($__s4User);}else s4AccessJson(['ok'=>false,'error'=>'workspace_restricted'],403);}}unset($__s4Access,$__s4User);}
 
 
@@ -792,7 +825,7 @@ if (!function_exists('str_ends_with')) {
     }
 }
 
-const APP_VERSION_DATE = '1405/08/23';
+const APP_VERSION_DATE = '1405/08/24';
 const UPLOAD_DIR = __DIR__ . '/uploads/';
 
 /* ==================================================================
@@ -31328,6 +31361,12 @@ if (isset($_POST['basalam'])) {
     $conn['basalam'] = ['enabled'=>!empty($b['enabled']),'token'=>trim($b['token']??''),'vendor_id'=>(int)($b['vendor_id']??0),'preparation_days'=>(int)($b['preparation_days']??3),'weight'=>(int)($b['weight']??500),'package_weight'=>(int)($b['package_weight']??0),'stock'=>(int)($b['stock']??10),'net_indirect'=>!empty($b['net_indirect']),'category_id'=>(int)($b['category_id']??0),'auto_category'=>!empty($b['auto_category']),'send_all_shops'=>!empty($b['send_all_shops']),'send_shop_ids'=>$_newSendShopIds,'send_shop_ids_at'=>$_sendShopIdsAt,'shop_send_mode'=>$_shopSendMode,'delay_ms'=>max(0,(int)($b['delay_ms']??500)),'retry_delay_ms'=>max(0,(int)($b['retry_delay_ms']??1000)),'product_timeout_sec'=>max(30,min(1800,(int)($b['product_timeout_sec']??180))),'send_parallel_n'=>max(1,min(8,(int)($b['send_parallel_n']??4))),'send_parallel_auto'=>!array_key_exists('send_parallel_auto',$b)||!empty($b['send_parallel_auto']),'fallback_cat_ids'=>$fallbackCats,'vendors'=>$vendors,'price_mode'=>in_array(($b['price_mode']??'none'),['none','percent','multiplier'],true)?(string)$b['price_mode']:'none','price_val'=>(float)($b['price_val']??0),'price_round'=>max(0,(int)($b['price_round']??0))];
 }
 
+/* v10.758: تنظیمات تریگر وب‌هوک باسلام. */
+if (isset($_POST['basalam_webhook_enabled'])) $conn['basalam']['webhook_enabled'] = !empty($_POST['basalam_webhook_enabled']);
+if (isset($_POST['basalam_webhook_secret'])) {
+    $ws = trim((string)$_POST['basalam_webhook_secret']);
+    $conn['basalam']['webhook_secret'] = mb_substr($ws, 0, 180);
+}
 
 if (isset($_POST['ai'])) { $a = json_decode($_POST['ai'], true) ?: []; $conn['ai'] = ['enabled'=>!empty($a['enabled']),'api_key'=>trim($a['api_key']??''),'base_url'=>trim($a['base_url']??'https://dashscope.aliyuncs.com/compatible-mode/v1'),'model'=>trim($a['model']??'qwen-plus'),'temperature'=>(float)($a['temperature']??0.1)]; }
 // v8.61: تنظیمات روش عبور برای سرویس‌های هوش مصنوعی
@@ -55679,11 +55718,20 @@ if (isset($_GET['selftest'])) {
         &&substr_count($selfSrc,'in_stock:(Number(v?.stock||0)>0||v?.in_'.'stock===true)')===2);
     $add('10.757','اعلان مکالمه در همان پالس ارسال می‌شود و پشت استعلام‌های سنگین نمی‌ماند',
         function_exists('notifFlushPendingChatOutbox')
-        &&strpos($selfSrc,'$__flushed757 = notifFlushPendingChatOutbox($cn)'.';')!==false
+        &&strpos($selfSrc,'$__flush758 = notifFlushPendingChatOutbox($cn, 6, 8.0)'.';')!==false
         &&strpos($selfSrc,'$deferDeadline = microtime(true) + 25.'.'0;')!==false
         &&strpos($selfSrc,'$onTime = (microtime(true) < $deferDeadline)'.';')!==false
         &&strpos($selfSrc,'notifDrainChatOutbox($cn, $st, [$deferId])'.';')!==false
         &&strpos($selfSrc,"{v:'10."."757'")!==false);
+    $add('10.758','بازگشت ارسال اعلان‌ها و تریگر فوری وب‌هوک باسلام',
+        version_compare(APP_VERSION,'10.758','>=')
+        &&function_exists('notifPruneChatOutbox')
+        &&function_exists('notifFlushPendingChatOutbox')
+        &&strpos($selfSrc,'$stageErr = []'.';')!==false
+        &&strpos($selfSrc,"'basalam_webhook'" )!==false
+        &&strpos($selfSrc,"'webhook_enabled'")!==false
+        &&strpos($selfSrc,'webhook_unauthorized')!==false
+        &&strpos($selfSrc,'CHAT_RECEIVED_MESSAGE')!==false);
     /* v10.754: ۱) ردیف‌های غرفهٔ خودی (پسوند «(کد:ایکس)») از فهرست نتایج حذف می‌شوند،
        ۲) هر ردیف همان لحظهٔ پیدا شدن به‌صورت NDJSON استریم و رسم می‌شود،
        ۳) مسیر جستجوی ایمالز و نام فروشندهٔ ترب اصلاح شد. */
@@ -73642,15 +73690,62 @@ function notifDeliveryErrors(array $delivery): array {
  * پیامی که در پالس قبل ساخته شده اما ارسال نشده، دیگر منتظر پایان مرحلهٔ
  * سفارش‌ها و اسکن گفتگوها نمی‌ماند.
  */
-function notifFlushPendingChatOutbox(array $cn): int {
+function notifFlushPendingChatOutbox(array $cn, int $maxJobs = 6, float $maxSeconds = 8.0): array {
     $st = notifLoadState();
-    $ids = array_keys((array)($st['chat_outbox'] ?? []));
-    if (!$ids) return 0;
-    $before = count($ids);
-    notifDrainChatOutbox($cn, $st, $ids);
+    $box = (array)($st['chat_outbox'] ?? []);
+    if (!$box) return ['flushed' => 0, 'remaining' => 0, 'dropped' => 0, 'errors' => []];
+    /* v10.758: صفِ مسموم (پیامی که مسیرش خاموش است یا پیوسته خطا می‌دهد) دیگر
+       هر پالس تکرار نمی‌شود و بودجهٔ اجرای کران را نمی‌بلعد. */
+    $dropped = notifPruneChatOutbox($st);
+    $box = (array)($st['chat_outbox'] ?? []);
+    uasort($box, static fn($a, $b) => ((int)($a['created_at'] ?? 0)) <=> ((int)($b['created_at'] ?? 0)));
+    $ids = array_slice(array_keys($box), 0, max(1, $maxJobs));
+    $before = count((array)($st['chat_outbox'] ?? []));
+    $deadline = microtime(true) + max(1.0, $maxSeconds);
+    $errors = [];
+    foreach ($ids as $id) {
+        if (microtime(true) >= $deadline) break;
+        try {
+            $one = notifDrainChatOutbox($cn, $st, [$id]);
+            if (!empty($one['errors'])) $errors = array_merge($errors, (array)$one['errors']);
+        } catch (Throwable $e) {
+            $errors[] = 'تخلیهٔ صف گفتگو: ' . mb_substr($e->getMessage(), 0, 120);
+        }
+    }
     notifSaveState($st);
     $after = count((array)($st['chat_outbox'] ?? []));
-    return max(0, $before - $after);
+    return [
+        'flushed'   => max(0, $before - $after),
+        'remaining' => $after,
+        'dropped'   => $dropped,
+        'errors'    => array_values(array_unique($errors)),
+    ];
+}
+
+/**
+ * v10.758: پاک‌سازی صف پیام‌های گفتگو. پیامی که بیش از ۲۴ ساعت یا بیش از ۲۰ تلاش
+ * در صف مانده، تحویل‌دادنی نیست؛ نگه داشتنش فقط هر پالس را کند می‌کند.
+ */
+function notifPruneChatOutbox(array &$st, int $maxAge = 86400, int $maxAttempts = 20, int $cap = 120): int {
+    $box = (array)($st['chat_outbox'] ?? []);
+    if (!$box) return 0;
+    $now = time();
+    $dropped = 0;
+    foreach ($box as $id => $job) {
+        if (!is_array($job)) { unset($box[$id]); $dropped++; continue; }
+        $age = $now - (int)($job['created_at'] ?? $now);
+        if ($age > $maxAge || (int)($job['attempts'] ?? 0) > $maxAttempts) {
+            unset($box[$id]);
+            $dropped++;
+        }
+    }
+    if (count($box) > $cap) {
+        uasort($box, static fn($a, $b) => ((int)($b['created_at'] ?? 0)) <=> ((int)($a['created_at'] ?? 0)));
+        $dropped += count($box) - $cap;
+        $box = array_slice($box, 0, $cap, true);
+    }
+    $st['chat_outbox'] = $box;
+    return $dropped;
 }
 
 function notifDrainChatOutbox(array $cn, array &$st, array $ids): array {
@@ -73658,6 +73753,8 @@ function notifDrainChatOutbox(array $cn, array &$st, array $ids): array {
     foreach ($ids as $id) {
         if (!is_array($st['chat_outbox'][$id] ?? null)) continue;
         $job = $st['chat_outbox'][$id];
+        /* v10.758: هر تلاش شمرده می‌شود تا پیامِ تحویل‌ناپذیر بی‌نهایت تکرار نشود. */
+        $st['chat_outbox'][$id]['attempts'] = ((int)($job['attempts'] ?? 0)) + 1;
         $nc = (array)($job['nc'] ?? []);
         $route = (string)($job['route'] ?? 'chat_customer');
         $shopRoute = bslChatRouteForShop($cn, (int)($nc['vendor_id'] ?? 0));
@@ -74046,7 +74143,7 @@ function notifCheckChats(array $cn, bool $test = false, bool $send = true): arra
         $viewRefreshBudget = 6;
         /* v10.757: مهلتِ سخت برای مرحلهٔ سنگین. پس از آن، پیام مکالمه بدون
            استعلام تأمین ارسال می‌شود تا اعلان گفتگو دیر نرسد. */
-        $deferDeadline = microtime(true) + 25.0;
+        $deferDeadline = microtime(true) + 20.0;
         foreach ([$singleDigestBucket, $productCustomerBucket] as $deferredBucket) {
             foreach ($deferredBucket as $conv) {
                 $refreshKind = s4ChatProductRefreshKind($conv);
@@ -81561,10 +81658,19 @@ function bslCheckNotifications(array $cn): array {
        تخلیه می‌شود؛ پیش از این پیامِ آمادهٔ پالسِ قبل تا پایان همین اسکن معطل می‌ماند
        و اعلان مکالمه خیلی دیرتر از اعلان سفارش می‌رسید. */
     $out = [];
-    $__flushed757 = notifFlushPendingChatOutbox($cn);
-    if ($__flushed757 > 0) $out['flushed_chat_queue'] = $__flushed757;
-    $GLOBALS['_s4DeferredOrderEligibility']=[];
+    /* v10.758: تخلیهٔ ابتدایی هرگز نباید مرحلهٔ سفارش‌ها را گرسنه بگذارد؛
+       سقف تعداد و زمان دارد و هر خطایش فقط گزارش می‌شود. */
     $errors = [];
+    try {
+        $__flush758 = notifFlushPendingChatOutbox($cn, 6, 8.0);
+        if ((int)($__flush758['flushed'] ?? 0) > 0) $out['flushed_chat_queue'] = (int)$__flush758['flushed'];
+        if ((int)($__flush758['remaining'] ?? 0) > 0) $out['chat_queue_remaining'] = (int)$__flush758['remaining'];
+        if ((int)($__flush758['dropped'] ?? 0) > 0) $out['chat_queue_dropped'] = (int)$__flush758['dropped'];
+        if (!empty($__flush758['errors'])) $errors = array_merge($errors, (array)$__flush758['errors']);
+    } catch (Throwable $__eFlush758) {
+        $out['flush_error'] = mb_substr($__eFlush758->getMessage(), 0, 160);
+    }
+    $GLOBALS['_s4DeferredOrderEligibility']=[];
     $seen = ['orders' => 0, 'chats' => 0, 'products' => 0];
     $found = ['orders' => 0, 'chats' => 0, 'products' => 0];
     $pending = 0;
@@ -81575,32 +81681,63 @@ function bslCheckNotifications(array $cn): array {
         || notifEventOn($ne, 'product_view') || bslAnyChatRouteOn($cn);
     $wantProd = notifEventOn($ne, 'product_status') || notifEventOn($ne, 'product_new');
     if (!$wantOrd && !$wantChat && !$wantProd) $out['events_off'] = true;
+    /* v10.758: هر مرحله جداگانه محافظت می‌شود. ریشهٔ «هیچ اعلانی نمی‌آید» همین بود:
+       یک استثنا یا مهلت تمام‌شده در مرحلهٔ گفتگوها، مرحلهٔ سفارش‌ها را هم با خود
+       می‌برد و کل پالس بی‌صدا می‌مرد. حالا شکستِ یکی، بقیه را زمین نمی‌زند. */
+    $stageErr = [];
     if ($wantOrd) {
-        $r = notifCheckOrders($cn);
-        $seen['orders'] += (int)($r['total_seen'] ?? 0);
-        $found['orders'] += (int)($r['found'] ?? 0) + (int)($r['reminded'] ?? 0);
-        if ($found['orders'] > 0) $out['orders'] = $found['orders'];
-        if (!empty($r['errors'])) $errors = array_merge($errors, (array)$r['errors']);
+        try {
+            $r = notifCheckOrders($cn);
+            $seen['orders'] += (int)($r['total_seen'] ?? 0);
+            $found['orders'] += (int)($r['found'] ?? 0) + (int)($r['reminded'] ?? 0);
+            if ($found['orders'] > 0) $out['orders'] = $found['orders'];
+            if (!empty($r['errors'])) $errors = array_merge($errors, (array)$r['errors']);
+        } catch (Throwable $__eOrd758) {
+            $stageErr['orders'] = mb_substr($__eOrd758->getMessage(), 0, 160);
+        }
     }
     if ($wantChat) {
-        $r = notifCheckChats($cn);
-        $seen['chats'] += (int)($r['total_seen'] ?? 0);
-        $found['chats'] += (int)($r['found'] ?? 0) + (int)($r['reminded'] ?? 0);
-        $pending += (int)($r['pending'] ?? 0);
-        if ($found['chats'] > 0) $out['chats'] = $found['chats'];
-        if (!empty($r['errors'])) $errors = array_merge($errors, (array)$r['errors']);
-        $out['queued_chats'] = (int)($r['queued'] ?? 0);
+        try {
+            $r = notifCheckChats($cn);
+            $seen['chats'] += (int)($r['total_seen'] ?? 0);
+            $found['chats'] += (int)($r['found'] ?? 0) + (int)($r['reminded'] ?? 0);
+            $pending += (int)($r['pending'] ?? 0);
+            if ($found['chats'] > 0) $out['chats'] = $found['chats'];
+            if (!empty($r['errors'])) $errors = array_merge($errors, (array)$r['errors']);
+            $out['queued_chats'] = (int)($r['queued'] ?? 0);
+        } catch (Throwable $__eChat758) {
+            $stageErr['chats'] = mb_substr($__eChat758->getMessage(), 0, 160);
+        }
     }
     // Fallback when there were no chat notifications to deliver.
-    if (!empty($GLOBALS['_s4DeferredOrderEligibility'])) s4NotifDrainDeferredOrderEligibility($cn);
+    try {
+        if (!empty($GLOBALS['_s4DeferredOrderEligibility'])) s4NotifDrainDeferredOrderEligibility($cn);
+    } catch (Throwable $__eDef758) {
+        $stageErr['order_eligibility'] = mb_substr($__eDef758->getMessage(), 0, 160);
+    }
     unset($GLOBALS['_s4DeferredOrderEligibility']);
     if ($wantProd) {
-        $r = notifCheckProducts($cn);
-        $seen['products'] += (int)($r['total_seen'] ?? 0);
-        $found['products'] += (int)($r['found'] ?? 0) + (int)($r['reminded'] ?? 0);
-        if ($found['products'] > 0) $out['products'] = $found['products'];
-        if (!empty($r['errors'])) $errors = array_merge($errors, (array)$r['errors']);
+        try {
+            $r = notifCheckProducts($cn);
+            $seen['products'] += (int)($r['total_seen'] ?? 0);
+            $found['products'] += (int)($r['found'] ?? 0) + (int)($r['reminded'] ?? 0);
+            if ($found['products'] > 0) $out['products'] = $found['products'];
+            if (!empty($r['errors'])) $errors = array_merge($errors, (array)$r['errors']);
+        } catch (Throwable $__eProd758) {
+            $stageErr['products'] = mb_substr($__eProd758->getMessage(), 0, 160);
+        }
     }
+    /* پس از مراحل، باقی‌ماندهٔ صف دوباره تلاش می‌شود (بودجهٔ کوتاه). */
+    try {
+        $__flushEnd758 = notifFlushPendingChatOutbox($cn, 4, 6.0);
+        if ((int)($__flushEnd758['flushed'] ?? 0) > 0) {
+            $out['flushed_chat_queue'] = (int)($out['flushed_chat_queue'] ?? 0) + (int)$__flushEnd758['flushed'];
+        }
+        $out['chat_queue_remaining'] = (int)($__flushEnd758['remaining'] ?? 0);
+    } catch (Throwable $__eFlushEnd758) {
+        $stageErr['flush_tail'] = mb_substr($__eFlushEnd758->getMessage(), 0, 160);
+    }
+    if ($stageErr) $out['stage_errors'] = $stageErr;
     if ($errors) $out['errors'] = array_values(array_unique($errors));
     /* v10.47 (۶۱): پینگ (که کاربر هر بار آن را می‌بیند) همین اعداد را
        نمایش می‌دهد؛ پس «چرا اعلانی نیامد» از همان پینگ خوانده می‌شود. */
@@ -106960,7 +107097,12 @@ title="چند درخواست هم‌زمان فرستاده شود (۱ تا ۱۶
 <textarea id="notifOrderCancelMsgTemplate" rows="3" maxlength="1500" placeholder="سلام {مشتری} عزیز 🌱&#10;متأسفانه سفارش شماره {شماره_سفارش} ({محصول}) به دلیل {دلیل} قابل تأمین نیست.&#10;لطفاً در صورت تمایل درخواست لغو سفارش را ثبت بفرمایید تا بلافاصله تایید شود." style="width:100%;background:#111c31;border:1px solid #475569;border-radius:6px;color:#e2e8f0;font-size:11px;padding:6px 8px;resize:vertical;line-height:1.6"></textarea>
 <div style="font-size:9.5px;color:#94a3b8;line-height:1.6;margin-top:3px">متغیرهای مجاز: <code>{مشتری}</code> · <code>{شماره_سفارش}</code> · <code>{محصول}</code> · <code>{دلیل}</code> · <code>{غرفه}</code> (خالی = استفاده از متن پیش‌فرض).</div>
 </div>
-<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#e2e8f0;cursor:pointer"><input type="checkbox" id="notifChatMsg" checked style="width:15px;height:15px"><span>💬 پیام مشتری</span></label>
+<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#e2e8f0;cursor:pointer"><input type="checkbox" id="notifChatMsg" checked style="width:15px;height:15px"><span>💬 پیام مشتری</span></label><div style="margin:8px 21px 4px 0;padding:9px 10px;border:1px solid #164e63;border-radius:8px;background:#082f4933">
+<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#bae6fd;cursor:pointer"><input type="checkbox" id="basalamWebhookEnabled" style="width:15px;height:15px"><span>⚡ تریگر فوری وب‌هوک باسلام برای پیام‌ها و سفارش‌ها</span></label>
+<div style="font-size:9.5px;color:#94a3b8;line-height:1.6;margin-top:4px">پس از ثبت آدرس این صفحه در پنل وب‌هوک باسلام، اعلان بدون انتظار کران ارسال می‌شود. وب‌سوکت باسلام ارائه نشده است. هدر احراز هویت: <code>Authorization: Bearer ...</code></div>
+<label style="display:block;font-size:10px;color:#94a3b8;margin-top:5px">رمز وب‌هوک
+<input id="basalamWebhookSecret" type="password" maxlength="180" placeholder="یک رمز تصادفی طولانی" style="width:100%;margin-top:3px;background:#111c31;border:1px solid #475569;border-radius:6px;color:#e2e8f0;padding:5px;font-size:11px"></label>
+<div id="basalamWebhookUrl" style="font-size:9px;color:#67e8f9;direction:ltr;word-break:break-all;margin-top:4px"></div></div>
 <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#a7f3d0;cursor:pointer"><input type="checkbox" id="notifQuotedReply" style="width:15px;height:15px"><span>💬 پاسخ خودکار به پیامِ نقل‌قول‌شدهٔ محصول</span></label><textarea id="notifQuotedTemplate" rows="3" maxlength="1000" placeholder="سلام 🌿 قیمت محصول به‌روز است و موجودی فعلی آن ثبت شده؛ همکارانمان پس از بررسی انبار، موجودی نهایی را تأیید می‌کنند. سپاس از شکیبایی شما 🙏" style="width:calc(100% - 24px);margin-right:24px;background:#111c31;border:1px solid #475569;border-radius:6px;color:#e2e8f0;font-size:11px;padding:6px"></textarea><div style="font-size:9.5px;color:#94a3b8;padding-right:24px">جای‌نگهدارها: {price_state} و {stock_state}. پاسخ فقط شامل وضعیت قیمت/موجودی و تأیید نهایی همکاران پس از بررسی انبار باشد.</div>
 <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#fde68a;cursor:pointer"><input type="checkbox" id="notifChatDigestSingle" style="width:15px;height:15px"><span>🔗 ادغام پیام‌های ارسالی و دریافتی هر غرفه‌دار و مشتری در یک مکالمه</span></label>
 <div style="font-size:10px;color:#94a3b8;padding-right:21px;line-height:1.6">با زدن این تیک، برای هر غرفه‌دار و هر مشتری منحصربه‌فرد به‌طور جداگانه، پیام‌های دریافتی مشتری و پاسخ‌های ارسالی غرفه‌دار به ترتیب زمانی (قدیم ← جدید) در یک پیام واحد کنار هم ادغام می‌شوند تا سیر پیشرفت مکالمه به‌سادگی دیده شود (مشتری‌های مختلف با هم قاطی نمی‌شوند).</div>
@@ -128632,7 +128774,7 @@ const applyMessenger=(prefix,cfg)=>{cfg=cfg||{};const ids=cfg.chat_ids||{};if($(
 const bl=cn.baleh||{};applyMessenger('baleh',bl);if($('balehS')&&bl.token){$('balehS').textContent='فعال';$('balehS').className='cst on';}
 const rb=cn.rubika||{};applyMessenger('rubika',rb);
 const tgm=cn.telegram||{};applyMessenger('telegram',tgm);
-const ne=cn.notif_events||{};/* v10.45: نبودِ کلید = روشن، صریحِ 0 = خاموش — دقیقاً همان قاعدهٔ سروری (notifEventOn). تا حالا 0 هم «روشن» نشان داده می‌شد. */const neOn=k=>ne[k]===undefined?true:!!ne[k];if($('notifOrderNew'))$('notifOrderNew').checked=neOn('order_new');if($('notifOrderStatus'))$('notifOrderStatus').checked=neOn('order_status');if($('notifOrderEligibility'))$('notifOrderEligibility').checked=neOn('order_eligibility');if($('notifOrderCancelCustomerMsg'))$('notifOrderCancelCustomerMsg').checked=!!ne.order_cancel_customer_msg;if($('notifOrderCancelMsgTemplate'))$('notifOrderCancelMsgTemplate').value=String(cn.notif_order_cancel_template||'');if($('notifChatMsg'))$('notifChatMsg').checked=neOn('chat_msg');if($('notifQuotedReply'))$('notifQuotedReply').checked=!!ne.quoted_product_reply;if($('notifQuotedTemplate'))$('notifQuotedTemplate').value=String(cn.notif_quoted_product_template||'سلام 🌿 قیمت محصول به‌روز است و موجودی فعلی آن ثبت شده؛ همکارانمان پس از بررسی انبار، موجودی نهایی را تأیید می‌کنند. سپاس از شکیبایی شما 🙏');if($('notifChatDigestSingle'))$('notifChatDigestSingle').checked=!!ne.chat_digest_single;/* v10.46 (۶۰): غرفهٔ «پیام مشتری» — گزینه‌ها از غرفهٔ پیش‌فرض + غرفه‌های اضافی می‌سازند */if($('notifChatShop')){const ncs=$('notifChatShop');const ncsCur=String(cn.notif_chat_shop||0);let ncsOpts='<option value="0">همهٔ غرفه‌ها</option>';const ncsDefVid=parseInt(b.vendor_id)||0;if(ncsDefVid>0&&b.token)ncsOpts+='<option value="'+ncsDefVid+'">غرفهٔ پیش‌فرض (#'+ncsDefVid+')</option>';(Array.isArray(bslExtraVendors)?bslExtraVendors:[]).forEach(v=>{const ncsVid=parseInt(v&&v.vendor_id)||0,ncsTok=String(v&&(v.token||''));if(ncsVid>0&&ncsTok)ncsOpts+='<option value="'+ncsVid+'">'+esc((v.shop_name||v.name)||('غرفه '+ncsVid))+' (#'+ncsVid+')</option>';});ncs.innerHTML=ncsOpts;ncs.value=(ncsCur!=='0'&&ncsOpts.indexOf('value="'+ncsCur+'"')>-1)?ncsCur:'0';}if($('notifProductView'))$('notifProductView').checked=neOn('product_view');if($('notifProductStatus'))$('notifProductStatus').checked=neOn('product_status');if($('notifProductNew'))$('notifProductNew').checked=neOn('product_new');if($('notifOrderRefund'))$('notifOrderRefund').checked=neOn('order_refund');if($('notifSrcPrice'))$('notifSrcPrice').checked=neOn('src_price');if($('notifSrcStock'))$('notifSrcStock').checked=neOn('src_stock');if($('notifRunFail'))$('notifRunFail').checked=neOn('run_fail');if($('notifRetire'))$('notifRetire').checked=neOn('retire');if($('notifSyncReport'))$('notifSyncReport').checked=neOn('sync_report');if($('notifCronPing'))$('notifCronPing').checked=!!ne.cron_ping;if($('pingEvery'))$('pingEvery').value=(cn.ping_every!==undefined?cn.ping_every:360);if($('notifScanLimit'))$('notifScanLimit').value=(cn.notif_scan_limit!==undefined?cn.notif_scan_limit:20); /* v10.86 (100) */
+const ne=cn.notif_events||{};/* v10.45: نبودِ کلید = روشن، صریحِ 0 = خاموش — دقیقاً همان قاعدهٔ سروری (notifEventOn). تا حالا 0 هم «روشن» نشان داده می‌شد. */const neOn=k=>ne[k]===undefined?true:!!ne[k];if($('notifOrderNew'))$('notifOrderNew').checked=neOn('order_new');if($('notifOrderStatus'))$('notifOrderStatus').checked=neOn('order_status');if($('notifOrderEligibility'))$('notifOrderEligibility').checked=neOn('order_eligibility');if($('notifOrderCancelCustomerMsg'))$('notifOrderCancelCustomerMsg').checked=!!ne.order_cancel_customer_msg;if($('notifOrderCancelMsgTemplate'))$('notifOrderCancelMsgTemplate').value=String(cn.notif_order_cancel_template||'');if($('notifChatMsg'))$('notifChatMsg').checked=neOn('chat_msg');if($('basalamWebhookEnabled'))$('basalamWebhookEnabled').checked=!!(b.webhook_enabled);if($('basalamWebhookSecret'))$('basalamWebhookSecret').value=String(b.webhook_secret||'');if($('basalamWebhookUrl'))$('basalamWebhookUrl').textContent=location.origin+location.pathname+'?basalam_webhook=1';if($('notifQuotedReply'))$('notifQuotedReply').checked=!!ne.quoted_product_reply;if($('notifQuotedTemplate'))$('notifQuotedTemplate').value=String(cn.notif_quoted_product_template||'سلام 🌿 قیمت محصول به‌روز است و موجودی فعلی آن ثبت شده؛ همکارانمان پس از بررسی انبار، موجودی نهایی را تأیید می‌کنند. سپاس از شکیبایی شما 🙏');if($('notifChatDigestSingle'))$('notifChatDigestSingle').checked=!!ne.chat_digest_single;/* v10.46 (۶۰): غرفهٔ «پیام مشتری» — گزینه‌ها از غرفهٔ پیش‌فرض + غرفه‌های اضافی می‌سازند */if($('notifChatShop')){const ncs=$('notifChatShop');const ncsCur=String(cn.notif_chat_shop||0);let ncsOpts='<option value="0">همهٔ غرفه‌ها</option>';const ncsDefVid=parseInt(b.vendor_id)||0;if(ncsDefVid>0&&b.token)ncsOpts+='<option value="'+ncsDefVid+'">غرفهٔ پیش‌فرض (#'+ncsDefVid+')</option>';(Array.isArray(bslExtraVendors)?bslExtraVendors:[]).forEach(v=>{const ncsVid=parseInt(v&&v.vendor_id)||0,ncsTok=String(v&&(v.token||''));if(ncsVid>0&&ncsTok)ncsOpts+='<option value="'+ncsVid+'">'+esc((v.shop_name||v.name)||('غرفه '+ncsVid))+' (#'+ncsVid+')</option>';});ncs.innerHTML=ncsOpts;ncs.value=(ncsCur!=='0'&&ncsOpts.indexOf('value="'+ncsCur+'"')>-1)?ncsCur:'0';}if($('notifProductView'))$('notifProductView').checked=neOn('product_view');if($('notifProductStatus'))$('notifProductStatus').checked=neOn('product_status');if($('notifProductNew'))$('notifProductNew').checked=neOn('product_new');if($('notifOrderRefund'))$('notifOrderRefund').checked=neOn('order_refund');if($('notifSrcPrice'))$('notifSrcPrice').checked=neOn('src_price');if($('notifSrcStock'))$('notifSrcStock').checked=neOn('src_stock');if($('notifRunFail'))$('notifRunFail').checked=neOn('run_fail');if($('notifRetire'))$('notifRetire').checked=neOn('retire');if($('notifSyncReport'))$('notifSyncReport').checked=neOn('sync_report');if($('notifCronPing'))$('notifCronPing').checked=!!ne.cron_ping;if($('pingEvery'))$('pingEvery').value=(cn.ping_every!==undefined?cn.ping_every:360);if($('notifScanLimit'))$('notifScanLimit').value=(cn.notif_scan_limit!==undefined?cn.notif_scan_limit:20); /* v10.86 (100) */
 if($('notifSourceText'))$('notifSourceText').value=String(cn.notif_source_text||'');if($('remindAfter'))$('remindAfter').value=(cn.notif_remind_after!==undefined?cn.notif_remind_after:30);if($('remindMax'))$('remindMax').value=(cn.notif_remind_max!==undefined?cn.notif_remind_max:0);if($('qDedup'))$('qDedup').checked=cn.queue_dedup!==false;if($('qDedupStale'))$('qDedupStale').value=Math.round((cn.queue_dedup_stale!==undefined?cn.queue_dedup_stale:7200)/60);if($('cronLockMin'))$('cronLockMin').value=(cn.cron_lock_min||30);if($('internalCronEnabled'))$('internalCronEnabled').checked=(cn.internal_cron_enabled!==false);if($('internalCronSec'))$('internalCronSec').value=(cn.internal_cron_sec||60);if($('keepReports'))$('keepReports').value=(cn.keep_reports||20);if($('contentSync'))$('contentSync').checked=(cn.content_sync!==false);if($('catLearnWords'))$('catLearnWords').value=String(cn.catlearn_words||1);catLearnWordsCfg=parseInt(cn.catlearn_words||1)||1;updateCatWordsBadge();if($('digestEnabled'))$('digestEnabled').checked=!!cn.digest_enabled;if($('digestHour')){if(!$('digestHour').options.length){let hh='';for(let i=0;i<24;i++)hh+='<option value="'+i+'">'+toFa(String(i).padStart(2,'0'))+':۰۰</option>';$('digestHour').innerHTML=hh;}$('digestHour').value=String(cn.digest_hour!==undefined?cn.digest_hour:23);}if($('digestHours'))$('digestHours').value=String(cn.digest_hours||24);updateDigestBadge();updateGenBadge();if($('retireMode'))$('retireMode').value=cn.retire_mode||'off';if($('retireWooAction'))$('retireWooAction').value=cn.retire_woo_action||'delete';if($('retireBslAction'))$('retireBslAction').value=cn.retire_bsl_action||'delete';if($('retireMaxPct'))$('retireMaxPct').value=cn.retire_max_pct||30;if($('retireMaxCount'))$('retireMaxCount').value=cn.retire_max_count||50;if($('stallWatchdog'))$('stallWatchdog').checked=cn.stall_watchdog!==false;if($('stallAfter'))$('stallAfter').value=cn.stall_after||300;if($('autoResume'))$('autoResume').checked=cn.auto_resume!==false;if($('autoResumeMax'))$('autoResumeMax').value=(cn.auto_resume_max||2);if($('detailBudget'))$('detailBudget').value=(cn.detail_budget_sec!==undefined?cn.detail_budget_sec:0);if($('listBudget'))$('listBudget').value=(cn.list_budget_sec!==undefined?cn.list_budget_sec:0);if($('extractPagePause'))$('extractPagePause').value=(cn.extract_page_pause_ms!==undefined?cn.extract_page_pause_ms:80);if($('proxyTimeout'))$('proxyTimeout').value=(cn.proxy_timeout_sec||45);srcNetApply(cn.src_net||{});renderApply(cn.render||{});updateRetireBadge();updateStallBadge();
 updN();syncMatrixRenderDestinations(b);
 const lazyCatInput=$('bsCatSearch');if(lazyCatInput&&!lazyCatInput.dataset.lazyBound){lazyCatInput.dataset.lazyBound='1';let catsRequested=false;const needCats=()=>{if(!catsRequested&&bslAllCats.length===0){catsRequested=true;loadBslCats();}};lazyCatInput.addEventListener('focus',needCats,{once:true});lazyCatInput.addEventListener('pointerdown',needCats,{once:true});}
@@ -129431,7 +129573,7 @@ function resetOrderCancelTemplate(){
 }
 function saveConn(){const fd=new FormData();fd.append('action','save_connections');fd.append('woocommerce',JSON.stringify({enabled:1,store_url:$('wcUrl').value.trim(),consumer_key:$('wcCK').value.trim(),consumer_secret:$('wcCS').value.trim(),default_status:$('wcSt').value,default_category:parseInt($('wcCat').value)||0,manage_stock:$('wcMS').checked,stock_quantity:parseInt($('wcSQ').value)||10,price_mode:($('wcPMode')||{}).value||'none',price_val:parseFloat(($('wcPVal')||{}).value)||0,price_round:parseInt(($('wcPRound')||{}).value)||0,sync_mode:(($('wcModeDirect')&&$('wcModeDirect').checked)?'direct':'api'),sync_fallback:(($('wcSyncFallback')||{}).value||'api_then_direct')}));bslFlushVendors(); /* v10.87: flush price fields before saving */
 
-fd.append('basalam',JSON.stringify({enabled:1,token:$('bsTk').value.trim(),vendor_id:parseInt($('bsVid').value)||0,preparation_days:parseInt($('bsPD').value)||3,weight:parseInt($('bsW').value)||500,package_weight:parseInt($('bsPW')?.value)||0,stock:parseInt($('bsSt').value)||10,net_indirect:$('bsIndirect')?.checked||false,category_id:parseInt($('bsCat').value)||0,auto_category:$('bsAutoCat')?.checked||false,send_all_shops:$('bsSendAllShops')?.checked||false,send_shop_ids:(typeof bslGetSelectedVids==='function'?bslGetSelectedVids():null),shop_send_mode:(typeof bslGetShopSendMode==='function'?bslGetShopSendMode():'serial'),delay_ms:parseInt($('bsDelayMs')?.value)||500,retry_delay_ms:parseInt($('bsRetryDelayMs')?.value)||1000,product_timeout_sec:Math.max(30,Math.min(1800,parseInt($('bsProductTimeout')?.value)||180)),send_parallel_n:Math.max(1,Math.min(8,parseInt($('bsParallelN')?.value)||4)),send_parallel_auto:($('bsParallelAuto')?$('bsParallelAuto').checked:true),parallel_profile_lanes:true,fallback_cat_ids:getBslFallbackCatIds(),vendors:bslExtraVendors,price_mode:($('bsPMode')||{}).value||'none',price_val:parseFloat(($('bsPVal')||{}).value)||0,price_round:parseInt(($('bsPRound')||{}).value)||0}));
+fd.append('basalam',JSON.stringify({enabled:1,token:$('bsTk').value.trim(),vendor_id:parseInt($('bsVid').value)||0,preparation_days:parseInt($('bsPD').value)||3,weight:parseInt($('bsW').value)||500,package_weight:parseInt($('bsPW')?.value)||0,stock:parseInt($('bsSt').value)||10,net_indirect:$('bsIndirect')?.checked||false,category_id:parseInt($('bsCat').value)||0,auto_category:$('bsAutoCat')?.checked||false,send_all_shops:$('bsSendAllShops')?.checked||false,send_shop_ids:(typeof bslGetSelectedVids==='function'?bslGetSelectedVids():null),shop_send_mode:(typeof bslGetShopSendMode==='function'?bslGetShopSendMode():'serial'),delay_ms:parseInt($('bsDelayMs')?.value)||500,retry_delay_ms:parseInt($('bsRetryDelayMs')?.value)||1000,product_timeout_sec:Math.max(30,Math.min(1800,parseInt($('bsProductTimeout')?.value)||180)),send_parallel_n:Math.max(1,Math.min(8,parseInt($('bsParallelN')?.value)||4)),send_parallel_auto:($('bsParallelAuto')?$('bsParallelAuto').checked:true),parallel_profile_lanes:true,fallback_cat_ids:getBslFallbackCatIds(),vendors:bslExtraVendors,price_mode:($('bsPMode')||{}).value||'none',price_val:parseFloat(($('bsPVal')||{}).value)||0,price_round:parseInt(($('bsPRound')||{}).value)||0}));;fd.append('basalam_webhook_enabled',$('basalamWebhookEnabled')?.checked?1:0);fd.append('basalam_webhook_secret',$('basalamWebhookSecret')?.value||'');
 
 // v8.06: Save AI settings
 fd.append('ai_net',JSON.stringify(getAiNet()));
