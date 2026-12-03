@@ -265,6 +265,7 @@ class Scraper_Auto_Shop_Plugin {
 		// Register page templates from plugin + 404 → fallback shop redirect
 		add_filter( 'theme_page_templates', array( __CLASS__, 'register_native_page_templates' ) );
 		add_filter( 'template_include', array( __CLASS__, 'maybe_load_native_page_template' ), 98 );
+		add_action( 'template_redirect', array( __CLASS__, 'maybe_recover_storefront_home_404' ), 4 );
 		add_action( 'template_redirect', array( __CLASS__, 'maybe_redirect_404_to_fallback_shop' ), 5 );
 		add_action( 'admin_init', array( __CLASS__, 'maybe_ensure_fallback_shop_page' ), 20 );
 		add_action( 'admin_init', array( __CLASS__, 'maybe_detach_fallback_from_primary_shop' ), 25 );
@@ -11252,9 +11253,55 @@ body.wp-admin{overflow-x:hidden!important;max-width:100vw!important}
 	 *
 	 * @return bool
 	 */
+	/** Only a plain request to the configured home path can recover a missing front page. */
+	public static function is_plain_home_path_request() {
+		$method = strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) );
+		if ( ! in_array( $method, array( 'GET', 'HEAD' ), true ) ) {
+			return false;
+		}
+		$uri = (string) ( $_SERVER['REQUEST_URI'] ?? '' );
+		if ( '' === $uri ) {
+			return false;
+		}
+		$path = untrailingslashit( (string) ( wp_parse_url( $uri, PHP_URL_PATH ) ?: '/' ) );
+		$home_path = untrailingslashit( (string) ( wp_parse_url( home_url( '/' ), PHP_URL_PATH ) ?: '/' ) );
+		if ( $path !== $home_path ) {
+			return false;
+		}
+		// Never turn content, REST, search, preview, pagination or asset requests into a homepage.
+		foreach ( array( 'p', 'page_id', 'pagename', 'name', 'product', 'product_cat', 'post_type', 's', 'rest_route', 'wc-ajax', 'preview', 'amphp_sf', 'paged', 'page', 'feed', 'attachment', 'attachment_id', 'error' ) as $key ) {
+			if ( isset( $_GET[ $key ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Recover only the configured storefront home when WordPress marked it missing. */
+	public static function maybe_recover_storefront_home_404() {
+		if ( is_admin() || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ! is_404() ) {
+			return;
+		}
+		$settings = self::get_settings();
+		if ( empty( $settings['enable_shop_takeover'] ) || ! self::is_plain_home_path_request() ) {
+			return;
+		}
+		global $wp_query;
+		if ( ! is_object( $wp_query ) ) {
+			return;
+		}
+		$wp_query->is_404 = false;
+		$GLOBALS['amphp_recovered_storefront_home'] = true;
+		status_header( 200 );
+		nocache_headers();
+	}
+
 	public static function is_site_home_request() {
 		if ( is_admin() ) {
 			return false;
+		}
+		if ( ! empty( $GLOBALS['amphp_recovered_storefront_home'] ) ) {
+			return self::is_plain_home_path_request();
 		}
 		// پرچم‌های کوئری اصلی وردپرس (پس از parse_query)
 		if ( function_exists( 'is_front_page' ) && is_front_page() ) {
