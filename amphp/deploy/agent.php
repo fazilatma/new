@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.43
+ * Version: 13.3.44
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -267,6 +267,9 @@ class Scraper_Auto_Shop_Plugin {
 		add_filter( 'template_include', array( __CLASS__, 'maybe_load_native_page_template' ), 98 );
 		add_action( 'template_redirect', array( __CLASS__, 'maybe_recover_storefront_home_404' ), 4 );
 		add_action( 'template_redirect', array( __CLASS__, 'maybe_redirect_404_to_fallback_shop' ), 5 );
+		// A missing front controller makes the web server answer before WordPress runs; repair it on any request.
+		add_action( 'init', array( __CLASS__, 'maybe_restore_front_controller' ), 1 );
+		add_action( 'admin_notices', array( __CLASS__, 'maybe_print_front_controller_notice' ) );
 		add_action( 'admin_init', array( __CLASS__, 'maybe_ensure_fallback_shop_page' ), 20 );
 		add_action( 'admin_init', array( __CLASS__, 'maybe_detach_fallback_from_primary_shop' ), 25 );
 		add_action( 'admin_head', array( __CLASS__, 'amphp_admin_sticky_assets' ) );
@@ -426,6 +429,7 @@ class Scraper_Auto_Shop_Plugin {
 				'dashboard_url' => admin_url( 'admin.php?page=scraper-auto-shop' ),
 				'wordpress_version' => get_bloginfo( 'version' ),
 				'php_version' => PHP_VERSION,
+				'front_controller' => self::front_controller_status(),
 				'note' => 'This verifies authenticated WordPress and plugin execution, not a browser interaction test.',
 			) );
 		}
@@ -441,6 +445,13 @@ class Scraper_Auto_Shop_Plugin {
 		$status = $http_error ? 0 : (int) wp_remote_retrieve_response_code( $response );
 		$body = $http_error ? '' : (string) wp_remote_retrieve_body( $response );
 		$marker = strpos( $body, 'amphp-storefront-root' ) !== false || strpos( $body, 'amphp-bare-root' ) !== false;
+		$front = self::front_controller_status();
+		$hint = null;
+		if ( ! $front['index_php'] ) {
+			$hint = 'The WordPress front controller (index.php) is missing from the site root; the web server answers before WordPress runs.';
+		} elseif ( '' !== $front['permalink_structure'] && ! $front['htaccess'] ) {
+			$hint = 'The rewrite file (.htaccess) is missing; pretty permalinks and the REST API cannot be routed.';
+		}
 		return rest_ensure_response( array(
 			'ok' => ! $http_error && $status >= 200 && $status < 300,
 			'check' => 'homepage_http_loopback',
@@ -450,6 +461,8 @@ class Scraper_Auto_Shop_Plugin {
 			'modern_storefront_marker' => $marker,
 			'takeover_enabled' => ! empty( $settings['enable_shop_takeover'] ),
 			'assets_available' => self::has_storefront_assets(),
+			'front_controller' => $front,
+			'hint' => $hint,
 			'note' => 'A loopback HTTP check only; it does not execute JavaScript or test checkout. Redirects are reported, not followed.',
 		) );
 	}
@@ -11296,6 +11309,126 @@ body.wp-admin{overflow-x:hidden!important;max-width:100vw!important}
 		nocache_headers();
 	}
 
+	/**
+	 * Standard WordPress front controller. The web server needs this file before any request reaches PHP,
+	 * so a missing index.php answers with the server's own 404 for every front-end and REST URL.
+	 *
+	 * @return string
+	 */
+	public static function front_controller_source() {
+		$lines = array(
+			'<?php',
+			'/**',
+			" * Front to the WordPress application. This file doesn't do anything, but loads",
+			' * wp-blog-header.php which does and tells WordPress to load the theme.',
+			' *',
+			' * @package WordPress',
+			' */',
+			'',
+			'/**',
+			' * Tells WordPress to load the WordPress theme and output it.',
+			' *',
+			' * @var bool',
+			' */',
+			"define( 'WP_USE_THEMES', true );",
+			'',
+			'/** Loads the WordPress Environment and Template */',
+			"require __DIR__ . '/wp-blog-header.php';",
+			'',
+		);
+		return implode( "\n", $lines );
+	}
+
+	/**
+	 * Read-only state of the files the web server needs before WordPress can answer a request.
+	 * Absolute paths are deliberately omitted from the result.
+	 *
+	 * @return array
+	 */
+	public static function front_controller_status() {
+		$root = defined( 'ABSPATH' ) ? (string) ABSPATH : '';
+		$htaccess_body = ( '' !== $root && is_file( $root . '.htaccess' ) && is_readable( $root . '.htaccess' ) ) ? (string) file_get_contents( $root . '.htaccess' ) : '';
+		return array(
+			'index_php'           => '' !== $root && is_file( $root . 'index.php' ),
+			'index_php_readable'  => '' !== $root && is_readable( $root . 'index.php' ),
+			'wp_blog_header'      => '' !== $root && is_file( $root . 'wp-blog-header.php' ),
+			'root_writable'       => '' !== $root && is_writable( $root ),
+			'htaccess'            => '' !== $root && is_file( $root . '.htaccess' ),
+			'htaccess_wordpress'  => false !== strpos( $htaccess_body, '# BEGIN WordPress' ),
+			'permalink_structure' => (string) get_option( 'permalink_structure', '' ),
+		);
+	}
+
+	/**
+	 * Recreate a missing front controller (and rewrite file) so the web server stops answering with its
+	 * own 404 before WordPress runs. Only fixed, standard content is written and only when it is absent.
+	 */
+	public static function maybe_restore_front_controller() {
+		if ( defined( 'AMPHP_DISABLE_FRONT_CONTROLLER_REPAIR' ) && AMPHP_DISABLE_FRONT_CONTROLLER_REPAIR ) {
+			return;
+		}
+		if ( ! apply_filters( 'amphp_auto_restore_front_controller', true ) ) {
+			return;
+		}
+		if ( ! defined( 'ABSPATH' ) || ! is_file( ABSPATH . 'wp-blog-header.php' ) ) {
+			return; // Never create a front controller that would fatal on the next request.
+		}
+		$index = ABSPATH . 'index.php';
+		if ( ! file_exists( $index ) && ! is_link( $index ) ) {
+			if ( ! is_writable( ABSPATH ) ) {
+				return;
+			}
+			$tmp = $index . '.amphp-' . wp_generate_password( 12, false, false );
+			if ( false === file_put_contents( $tmp, self::front_controller_source(), LOCK_EX ) ) {
+				return;
+			}
+			@chmod( $tmp, 0644 );
+			if ( ! @rename( $tmp, $index ) ) {
+				@unlink( $tmp );
+				return;
+			}
+			if ( function_exists( 'opcache_invalidate' ) ) {
+				@opcache_invalidate( $index, true );
+			}
+			error_log( 'AMPHP: restored the missing WordPress front controller (index.php).' );
+		}
+		// Pretty permalinks also need the rewrite file; regenerate it only when it is gone.
+		if ( file_exists( ABSPATH . '.htaccess' ) || (string) get_option( 'permalink_structure', '' ) === '' || ! is_writable( ABSPATH ) ) {
+			return;
+		}
+		if ( function_exists( 'get_transient' ) && get_transient( 'amphp_htaccess_repair' ) ) {
+			return;
+		}
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient( 'amphp_htaccess_repair', 1, 15 * MINUTE_IN_SECONDS );
+		}
+		if ( ! function_exists( 'save_mod_rewrite_rules' ) && file_exists( ABSPATH . 'wp-admin/includes/misc.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/misc.php';
+		}
+		if ( function_exists( 'flush_rewrite_rules' ) ) {
+			flush_rewrite_rules( true );
+		}
+	}
+
+	/** Administrators must know when the web server still cannot reach WordPress. */
+	public static function maybe_print_front_controller_notice() {
+		if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$status = self::front_controller_status();
+		$missing = array();
+		if ( ! $status['index_php'] ) {
+			$missing[] = 'index.php';
+		}
+		if ( '' !== $status['permalink_structure'] && ! $status['htaccess'] ) {
+			$missing[] = '.htaccess';
+		}
+		if ( empty( $missing ) ) {
+			return;
+		}
+		echo '<div class="notice notice-error"><p>' . esc_html( 'فایل ' . implode( ' و ', $missing ) . ' در ریشهٔ سایت وجود ندارد؛ وب‌سرور پیش از اجرای وردپرس پاسخ ۴۰۴ می‌دهد. افزونه نتوانست آن را بازسازی کند؛ فایل استاندارد وردپرس را از طریق هاست در ریشهٔ سایت قرار دهید.' ) . '</p></div>';
+	}
+
 	public static function is_site_home_request() {
 		if ( is_admin() ) {
 			return false;
@@ -11341,7 +11474,13 @@ body.wp-admin{overflow-x:hidden!important;max-width:100vw!important}
 
 	/** Site-name signals belong on the actual homepage, not shop or search pages. */
 	public static function is_site_name_homepage() {
-		return ! is_admin() && is_front_page() && ! is_paged() && ! is_search() && ! is_preview() && ! isset( $_GET['product'] );
+		if ( is_admin() ) {
+			return false;
+		}
+		if ( ! empty( $GLOBALS['amphp_recovered_storefront_home'] ) && self::is_plain_home_path_request() ) {
+			return true;
+		}
+		return is_front_page() && ! is_paged() && ! is_search() && ! is_preview() && ! isset( $_GET['product'] );
 	}
 
 	public static function filter_home_document_title( $title ) {
