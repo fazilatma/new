@@ -15,6 +15,58 @@ const formatMoney = (n, currency = 'تومان') => {
   return `${toFa(num.toLocaleString('en-US'))} ${currency}`;
 };
 
+/** "۳ ساعت پیش" for a Unix timestamp in seconds; '' when unknown or far in the future. */
+function formatTimeAgoFa(tsSeconds, nowMs = Date.now()) {
+  const ts = Number(tsSeconds) || 0;
+  if (ts <= 0) return '';
+  const diff = Math.floor((nowMs - ts * 1000) / 1000);
+  if (diff < -300) return ''; // more than five minutes ahead: never claim a relative time
+  const sec = Math.max(0, diff);
+  if (sec < 60) return 'لحظاتی پیش';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${toFa(min)} دقیقه پیش`;
+  const hour = Math.floor(min / 60);
+  if (hour < 24) return `${toFa(hour)} ساعت پیش`;
+  const day = Math.floor(hour / 24);
+  if (day < 30) return `${toFa(day)} روز پیش`;
+  const month = Math.floor(day / 30);
+  if (month < 12) return `${toFa(month)} ماه پیش`;
+  return `${toFa(Math.floor(day / 365))} سال پیش`;
+}
+
+/** Exact Jalali date and time of a Unix timestamp in seconds; '' when unknown. */
+function formatExactTimeFa(tsSeconds) {
+  const ts = Number(tsSeconds) || 0;
+  if (ts <= 0) return '';
+  const d = new Date(ts * 1000);
+  try {
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+      year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }).format(d);
+  } catch (e) {
+    return toFa(d.toISOString().slice(0, 16).replace('T', ' '));
+  }
+}
+
+/** Last update time of a product, shown on the storefront card when the setting is on. */
+function ProductUpdatedTime({ ts }) {
+  const n = Number(ts) || 0;
+  if (n <= 0) return null;
+  const ago = formatTimeAgoFa(n);
+  const exact = formatExactTimeFa(n);
+  const label = ago || exact;
+  if (!label) return null;
+  return (
+    <time
+      className="sf-card-updated"
+      dateTime={new Date(n * 1000).toISOString()}
+      title={exact ? `آخرین بروزرسانی: ${exact}` : undefined}
+    >
+      <span aria-hidden="true">🕒</span> بروزرسانی: {label}
+    </time>
+  );
+}
+
 /** v13.3.4: جزئیات نمایشی پایدار از id (بدون seed دموی آمار فروشگاه) */
 function productVisualMeta(p) {
   const id = String(p?.id ?? p?.title ?? 'x');
@@ -702,7 +754,7 @@ function ProductThumbImage({ p, ajax, onImageFix, aiImages = true }) {
   );
 }
 
-function ProductCard({ p, cols, currency, wish, onWish, onOpen, onAdd, onAsk, showSpecial, ajax, onImageFix, aiImages = true }) {
+function ProductCard({ p, cols, currency, wish, onWish, onOpen, onAdd, onAsk, showSpecial, showUpdated = false, ajax, onImageFix, aiImages = true }) {
   const inStock = p.in_stock !== false;
   const meta = productVisualMeta(p);
   const price = Number(p.price) || 0;
@@ -748,6 +800,7 @@ function ProductCard({ p, cols, currency, wish, onWish, onOpen, onAdd, onAsk, sh
           <span className="sf-rating-num">{toFa(meta.rating)}</span>
           <span className="sf-rating-cnt">({toFa(meta.reviews)})</span>
         </div>
+        {showUpdated ? <ProductUpdatedTime ts={p.updated_ts} /> : null}
         <div className="sf-price-row">
           <div className="sf-price-block">
             {p.has_discount && (p.old_price_formatted || p.old_price) ? (
@@ -3265,6 +3318,7 @@ function StoreApp({ boot }) {
                 onAdd={addToCart}
                 onAsk={askAboutProduct}
                 showSpecial={!!settings.show_special_badge}
+                showUpdated={settings.show_product_updated_time !== false}
                 ajax={ajax}
                 onImageFix={fixProductImage}
                 aiImages={settings.enable_ai_product_images !== false}

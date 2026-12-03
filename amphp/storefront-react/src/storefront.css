@@ -1685,6 +1685,11 @@
 }
 .sf-rating-num { font-size: .74rem; font-weight: 900; color: #b45309; }
 .sf-rating-cnt { font-size: .68rem; font-weight: 700; color: #94a3b8; }
+.sf-card-updated {
+  display: flex; align-items: center; gap: 4px; margin-top: 2px;
+  font-size: .66rem; font-weight: 700; color: #64748b;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 .sf-price-row {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 8px;
