@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.47
+ * Version: 13.3.48
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -27,7 +27,7 @@ class Scraper_Auto_Shop_Plugin {
 	/**
 	 * Plugin version (kept in sync with the file header).
 	 */
-	const VERSION = '13.3.47';
+	const VERSION = '13.3.48';
 
 	/**
 	 * Option that keeps the last settings changes made through the REST endpoint.
@@ -264,6 +264,7 @@ class Scraper_Auto_Shop_Plugin {
 		add_action( 'rest_api_init', array( __CLASS__, 'register_torob_profile_route' ) );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_wc_cleanup_routes' ) );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_settings_routes' ) );
+		add_action( 'rest_api_init', array( __CLASS__, 'register_update_routes' ) );
 		add_action( 'init', array( __CLASS__, 'github_update_schedule' ) );
 		add_action( self::GITHUB_UPDATE_HOOK, array( __CLASS__, 'github_update_run' ) );
 		add_action( 'admin_post_amphp_github_update', array( __CLASS__, 'github_update_admin_save' ) );
@@ -534,33 +535,79 @@ class Scraper_Auto_Shop_Plugin {
 		return (string) wp_remote_retrieve_body( $result );
 	}
 
-	public static function github_update_run( $manual = false ) {
+	/** GitHub API root of the configured repository; every request stays on this host. */
+	private static function github_update_api_base( $config ) {
+		return 'https://api.github.com/repos/' . implode( '/', array_map( 'rawurlencode', explode( '/', (string) $config['repo'] ) ) );
+	}
+
+	/** Head commit SHA of the configured branch; WP_Error when GitHub cannot be read. */
+	public static function github_update_head_sha( $config ) {
+		$head = self::github_update_fetch( self::github_update_api_base( $config ) . '/commits/' . rawurlencode( (string) $config['branch'] ) );
+		if ( is_wp_error( $head ) ) { return $head; }
+		$commit = json_decode( $head, true );
+		$sha = (string) ( $commit['sha'] ?? '' );
+		if ( ! preg_match( '/^[a-f0-9]{40}$/D', $sha ) ) { return new WP_Error( 'amphp_github_sha', 'GitHub returned an invalid commit SHA.' ); }
+		return $sha;
+	}
+
+	/** Plugin code files the updater may replace; site data and settings are never touched. */
+	public static function github_update_files() {
+		return array( 'asset/js/storefront/storefront.js', 'asset/js/storefront/storefront.css', 'includes/storefront/storefront.js', 'includes/storefront/storefront.css', 'includes/storefront/embedded-assets.php', 'includes/geo/iran-cities.json', 'templates/native-shop.php', 'scraper4.php', 'agent.php' );
+	}
+
+	/**
+	 * Install the head of the configured branch when it differs from the installed SHA.
+	 *
+	 * @param bool $manual True for an explicit admin or REST request; runs even when the schedule is off.
+	 * @param bool $force  Reinstall even when the installed SHA already matches the branch head.
+	 * @return array status (updated|up_to_date|failed|busy|disabled|invalid_config), message,
+	 *               previous_sha, installed_sha, remote_sha, files, last_check.
+	 */
+	public static function github_update_run( $manual = false, $force = false ) {
 		$config = self::github_update_config();
-		if ( ! $manual && empty( $config['enabled'] ) ) { return; }
-		if ( ! self::github_update_valid_config( $config['repo'], $config['branch'], $config['path'] ) ) { return; }
+		$result = array(
+			'status'        => 'skipped',
+			'message'       => '',
+			'previous_sha'  => (string) $config['installed_sha'],
+			'installed_sha' => (string) $config['installed_sha'],
+			'remote_sha'    => '',
+			'files'         => array(),
+			'last_check'    => (string) $config['last_check'],
+		);
+		if ( ! $manual && empty( $config['enabled'] ) ) { $result['status'] = 'disabled'; return $result; }
+		if ( ! self::github_update_valid_config( $config['repo'], $config['branch'], $config['path'] ) ) {
+			$result['status'] = 'invalid_config';
+			$result['message'] = 'Invalid GitHub repository, branch, or plugin path.';
+			return $result;
+		}
 		// add_option is atomic; expired locks are reclaimed after ten minutes.
 		$lock_key = 'amphp_github_update_lock';
 		$now = time();
 		$lock = get_option( $lock_key, 0 );
 		if ( $lock && (int) $lock < $now - 600 ) { delete_option( $lock_key ); }
-		if ( ! add_option( $lock_key, $now, '', false ) ) { return; }
+		if ( ! add_option( $lock_key, $now, '', false ) ) {
+			$result['status'] = 'busy';
+			$result['message'] = 'Another update is already running.';
+			return $result;
+		}
+		$sha = '';
 		try {
-			$repo = implode( '/', array_map( 'rawurlencode', explode( '/', $config['repo'] ) ) );
-			$base = 'https://api.github.com/repos/' . $repo;
-			$head = self::github_update_fetch( $base . '/commits/' . rawurlencode( $config['branch'] ) );
+			$base = self::github_update_api_base( $config );
+			$head = self::github_update_head_sha( $config );
 			if ( is_wp_error( $head ) ) { throw new \RuntimeException( $head->get_error_message() ); }
-			$commit = json_decode( $head, true );
-			$sha = (string) ( $commit['sha'] ?? '' );
-			if ( ! preg_match( '/^[a-f0-9]{40}$/D', $sha ) ) { throw new \RuntimeException( 'GitHub returned an invalid commit SHA.' ); }
-			if ( hash_equals( (string) $config['installed_sha'], $sha ) ) {
+			$sha = $head;
+			if ( ! $force && hash_equals( (string) $config['installed_sha'], $sha ) ) {
 				$config['last_message'] = 'Already up to date: ' . substr( $sha, 0, 12 );
+				$result['status'] = 'up_to_date';
 			} else {
-				self::github_update_install( $base, $sha, $config['path'] );
+				$result['files'] = self::github_update_install( $base, $sha, $config['path'] );
 				$config['installed_sha'] = $sha;
 				$config['last_message'] = 'Updated successfully: ' . substr( $sha, 0, 12 );
+				$result['status'] = 'updated';
 			}
 		} catch ( \Throwable $e ) {
 			$config['last_message'] = 'Update failed: ' . $e->getMessage();
+			$result['status'] = 'failed';
 		} finally {
 			$config['last_check'] = gmdate( 'Y-m-d H:i:s' ) . ' UTC';
 			// Do not overwrite configuration changed during a long update.
@@ -570,12 +617,17 @@ class Scraper_Auto_Shop_Plugin {
 				$current['last_message'] = $config['last_message'];
 				$current['last_check'] = $config['last_check'];
 				update_option( self::GITHUB_UPDATE_OPTION, $current, false );
-				if ( isset( $sha ) && $current['installed_sha'] === $sha && strpos( $current['last_message'], 'Updated successfully:' ) === 0 ) {
+				if ( $sha !== '' && $current['installed_sha'] === $sha && strpos( $current['last_message'], 'Updated successfully:' ) === 0 ) {
 					self::purge_storefront_caches();
 				}
 			}
 			delete_option( $lock_key );
 		}
+		$result['message'] = (string) $config['last_message'];
+		$result['installed_sha'] = (string) $config['installed_sha'];
+		$result['remote_sha'] = $sha;
+		$result['last_check'] = (string) $config['last_check'];
+		return $result;
 	}
 
 	/** Best-effort cache purge after a successful install; never turn success into failure. */
@@ -587,12 +639,16 @@ class Scraper_Auto_Shop_Plugin {
 		}
 	}
 
-	/** Stage and validate every installed code asset before replacing any file. */
+	/**
+	 * Stage and validate every installed code asset before replacing any file.
+	 *
+	 * @return array Relative paths of the files that were replaced.
+	 */
 	public static function github_update_install( $base, $sha, $path ) {
 		$root = realpath( dirname( __FILE__ ) );
 		if ( ! $root || is_link( __FILE__ ) ) { throw new \RuntimeException( 'Plugin directory is not supported.' ); }
-		$files = array( 'asset/js/storefront/storefront.js', 'asset/js/storefront/storefront.css', 'includes/storefront/storefront.js', 'includes/storefront/storefront.css', 'includes/storefront/embedded-assets.php', 'includes/geo/iran-cities.json', 'templates/native-shop.php', 'scraper4.php', 'agent.php' );
-		$staged = array(); $backups = array(); $replaced = array();
+		$files = self::github_update_files();
+		$staged = array(); $backups = array(); $replaced = array(); $installed = array(); $names = array();
 		try {
 			foreach ( $files as $file ) {
 				$target = $root . '/' . $file;
@@ -609,6 +665,7 @@ class Scraper_Auto_Shop_Plugin {
 				$tmp = tempnam( $parent, '.amphp-stage-' );
 				if ( ! $tmp ) { throw new \RuntimeException( 'Cannot stage ' . $file ); }
 				$staged[ $target ] = $tmp;
+				$names[ $target ] = $file;
 				if ( file_put_contents( $tmp, $body, LOCK_EX ) !== strlen( $body ) ) { throw new \RuntimeException( 'Cannot write staged file: ' . $file ); }
 				@chmod( $tmp, fileperms( $target ) & 0777 );
 				$backup = tempnam( $parent, '.amphp-backup-' );
@@ -620,8 +677,10 @@ class Scraper_Auto_Shop_Plugin {
 			foreach ( $staged as $target => $tmp ) {
 				if ( ! rename( $tmp, $target ) ) { throw new \RuntimeException( 'Cannot replace ' . basename( $target ) ); }
 				$replaced[] = $target;
+				$installed[] = $names[ $target ];
 				if ( function_exists( 'opcache_invalidate' ) ) { @opcache_invalidate( $target, true ); }
 			}
+			return $installed;
 		} catch ( \Throwable $e ) {
 			foreach ( array_reverse( $replaced ) as $target ) {
 				if ( ! @rename( $backups[ $target ], $target ) ) { error_log( 'AMPHP update: rollback failed for ' . $target ); }
@@ -636,6 +695,148 @@ class Scraper_Auto_Shop_Plugin {
 				if ( ! in_array( $target, $replaced, true ) || ! isset( $e ) ) { if ( is_file( $backup ) ) { @unlink( $backup ); } }
 			}
 		}
+	}
+
+	/**
+	 * v13.3.48: REST endpoint that runs the GitHub update immediately.
+	 *
+	 * Routes (both require manage_options and update_plugins, like the admin form;
+	 * cookie authentication needs the wp_rest nonce, Application Passwords work over HTTPS):
+	 *
+	 *   GET  /wp-json/amphp/v1/update   updater status; ?check=1 also reads the branch head
+	 *   POST /wp-json/amphp/v1/update   run the update now; optional {"branch":"...","force":true}
+	 */
+	public static function register_update_routes() {
+		$permission = array( __CLASS__, 'update_route_permission' );
+		register_rest_route( 'amphp/v1', '/update', array(
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => $permission,
+				'callback'            => array( __CLASS__, 'rest_update_status' ),
+			),
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $permission,
+				'callback'            => array( __CLASS__, 'rest_run_update' ),
+			),
+		) );
+	}
+
+	/** Administrators who may also update plugins; the same gate as the admin form. */
+	public static function update_route_permission() {
+		return current_user_can( 'manage_options' ) && current_user_can( 'update_plugins' );
+	}
+
+	/**
+	 * GET /amphp/v1/update — configuration and last result; nothing is changed.
+	 *
+	 * @param WP_REST_Request $request
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function rest_update_status( $request ) {
+		$config = self::github_update_config();
+		$lock = (int) get_option( 'amphp_github_update_lock', 0 );
+		$next = wp_next_scheduled( self::GITHUB_UPDATE_HOOK );
+		$data = array(
+			'ok'             => true,
+			'version'        => self::VERSION,
+			'enabled'        => ! empty( $config['enabled'] ),
+			'repo'           => (string) $config['repo'],
+			'branch'         => (string) $config['branch'],
+			'path'           => (string) $config['path'],
+			'installed_sha'  => (string) $config['installed_sha'],
+			'last_check'     => (string) $config['last_check'],
+			'last_message'   => (string) $config['last_message'],
+			'update_running' => $lock > 0 && $lock >= time() - 600,
+			'next_scheduled' => $next ? (int) $next : null,
+			'files'          => self::github_update_files(),
+		);
+		if ( self::settings_request_flag( $request, 'check' ) ) {
+			if ( ! self::github_update_valid_config( $config['repo'], $config['branch'], $config['path'] ) ) {
+				return new WP_Error( 'amphp_invalid_update_config', 'Invalid GitHub repository, branch, or plugin path.', array( 'status' => 400 ) );
+			}
+			$head = self::github_update_head_sha( $config );
+			if ( is_wp_error( $head ) ) {
+				return new WP_Error( 'amphp_github_http', $head->get_error_message(), array( 'status' => 502 ) );
+			}
+			$data['remote_sha'] = $head;
+			$data['update_available'] = ! hash_equals( (string) $config['installed_sha'], $head );
+		}
+		return self::update_rest_response( $data );
+	}
+
+	/**
+	 * POST /amphp/v1/update — install the head of the configured branch now.
+	 *
+	 * "branch" switches the stored branch (checked against GitHub before it is
+	 * saved, exactly like the admin form); "force" reinstalls the same SHA.
+	 *
+	 * @param WP_REST_Request $request
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function rest_run_update( $request ) {
+		$branch = $request->get_param( 'branch' );
+		if ( null !== $branch && ! is_string( $branch ) ) {
+			return new WP_Error( 'amphp_invalid_branch', 'The branch must be a string.', array( 'status' => 400 ) );
+		}
+		if ( is_string( $branch ) && '' !== trim( $branch ) ) {
+			$branch = trim( sanitize_text_field( wp_unslash( $branch ) ) );
+			$config = self::github_update_config();
+			if ( $branch !== $config['branch'] ) {
+				if ( ! self::github_update_valid_config( $config['repo'], $branch, $config['path'] ) ) {
+					return new WP_Error( 'amphp_invalid_branch', 'Invalid GitHub repository, branch, or plugin path.', array( 'status' => 400 ) );
+				}
+				$head = self::github_update_head_sha( array_merge( $config, array( 'branch' => $branch ) ) );
+				if ( is_wp_error( $head ) ) {
+					return new WP_Error( 'amphp_github_http', 'Branch not found or unreachable: ' . $head->get_error_message(), array( 'status' => 502 ) );
+				}
+				$config['branch'] = $branch;
+				$config['installed_sha'] = '';
+				update_option( self::GITHUB_UPDATE_OPTION, $config, false );
+				self::github_update_schedule();
+			}
+		}
+		$started = microtime( true );
+		$result = self::github_update_run( true, self::settings_request_flag( $request, 'force' ) );
+		$config = self::github_update_config();
+		$codes = array( 'updated' => 200, 'up_to_date' => 200, 'busy' => 409, 'failed' => 502, 'invalid_config' => 400, 'disabled' => 200, 'skipped' => 200 );
+		$status = isset( $codes[ $result['status'] ] ) ? $codes[ $result['status'] ] : 500;
+		return self::update_rest_response( array(
+			'ok'                => in_array( $result['status'], array( 'updated', 'up_to_date' ), true ),
+			'status'            => $result['status'],
+			'message'           => $result['message'],
+			'repo'              => (string) $config['repo'],
+			'branch'            => (string) $config['branch'],
+			'path'              => (string) $config['path'],
+			'previous_sha'      => $result['previous_sha'],
+			'installed_sha'     => $result['installed_sha'],
+			'remote_sha'        => $result['remote_sha'],
+			'files'             => $result['files'],
+			'version'           => self::VERSION,
+			'installed_version' => self::github_update_installed_version(),
+			'last_check'        => $result['last_check'],
+			'duration_ms'       => (int) round( ( microtime( true ) - $started ) * 1000 ),
+		), $status );
+	}
+
+	/** Version header of the agent.php now on disk; differs from the running code right after an update. */
+	public static function github_update_installed_version() {
+		$file = dirname( __FILE__ ) . '/agent.php';
+		if ( ! is_file( $file ) || is_link( $file ) ) { return ''; }
+		$head = @file_get_contents( $file, false, null, 0, 8192 );
+		if ( ! is_string( $head ) ) { return ''; }
+		return preg_match( '~^[ \t]*\*[ \t]*Version:[ \t]*([0-9][0-9A-Za-z.\-]*)[ \t]*$~m', $head, $m ) ? $m[1] : '';
+	}
+
+	/**
+	 * @param array $data   Response body.
+	 * @param int   $status HTTP status.
+	 * @return WP_REST_Response
+	 */
+	private static function update_rest_response( $data, $status = 200 ) {
+		$response = new WP_REST_Response( $data, $status );
+		$response->header( 'Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0' );
+		return $response;
 	}
 
 	public static function register_admin_menus() {
@@ -13818,6 +14019,25 @@ public static function get_embedded_storefront_assets() {
 					<button type="submit" class="button button-primary">ذخیره تنظیمات</button>
 					<button type="submit" name="check_now" value="1" class="button">ذخیره و بررسی فوری</button>
 				</form>
+				<p><button type="button" class="button button-primary" id="amphp-update-now">⚡ بروزرسانی فوری از طریق اندپوینت</button></p>
+				<pre id="amphp-update-result" dir="ltr" style="white-space:pre-wrap;overflow-wrap:anywhere;"></pre>
+				<p>اندپوینت <code dir="ltr" style="display:inline-block;word-break:break-all">POST <?php echo esc_html( rest_url( 'amphp/v1/update' ) ); ?></code> همین کار را بدون پنل انجام می‌دهد (نشست مدیریتی یا Application Password)؛ وضعیت و مقایسه با برنچ: <code dir="ltr" style="display:inline-block;word-break:break-all">GET <?php echo esc_html( rest_url( 'amphp/v1/update' ) ); ?>?check=1</code>.</p>
+				<script>
+				(function(){
+				  var btn=document.getElementById('amphp-update-now'), out=document.getElementById('amphp-update-result');
+				  if(!btn||!out)return;
+				  var url=<?php echo wp_json_encode( rest_url( 'amphp/v1/update' ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ); ?>, nonce=<?php echo wp_json_encode( wp_create_nonce( 'wp_rest' ) ); ?>;
+				  btn.addEventListener('click', async function(){
+				    btn.disabled=true; out.textContent='در حال دریافت و نصب فایل‌ها از گیت‌هاب… ممکن است چند ده ثانیه طول بکشد.';
+				    try {
+				      var r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'X-WP-Nonce':nonce,'Content-Type':'application/json'},body:'{}'});
+				      var t=await r.text(), d; try{d=JSON.parse(t);}catch(e){d={raw:t};}
+				      out.textContent='HTTP '+r.status+'\n'+JSON.stringify(d,null,2);
+				    } catch(e){ out.textContent='خطا در ارتباط: '+e.message; }
+				    finally { btn.disabled=false; }
+				  });
+				})();
+				</script>
 				<p>بررسی تقریباً ساعتی با WP-Cron انجام می‌شود؛ روی سایت کم‌ترافیک ممکن است دیرتر اجرا شود. هاست باید به api.github.com دسترسی و اجازهٔ نوشتن فایل‌ها را داشته باشد.</p>
 				<p>آخرین بررسی: <?php echo esc_html( $update_config['last_check'] ?: 'هنوز انجام نشده' ); ?><br>نتیجه: <?php echo esc_html( $update_config['last_message'] ?: '—' ); ?></p>
 			</section>
