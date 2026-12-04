@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.759';
+const APP_VERSION = '10.760';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -47893,7 +47893,18 @@ function matrixNormalizeDestinations($raw, ?array $cn=null): array {
     foreach((function_exists('bslAllShops')?bslAllShops($cn):[]) as $sh){$vid=(int)($sh['vendor_id']??0);if($vid>0)$valid['bsl:'.$vid]=true;}
     if($raw===null)return array_keys($valid);
     if(is_string($raw)){$decoded=json_decode($raw,true);$raw=is_array($decoded)?$decoded:preg_split('/\s*,\s*/',trim($raw),-1,PREG_SPLIT_NO_EMPTY);}
-    $out=[];foreach((array)$raw as $key){$key=trim((string)$key);if(isset($valid[$key]))$out[$key]=true;}
+    $out=[];foreach((array)$raw as $key){
+        $key=trim((string)$key);
+        if(!isset($valid[$key]))continue;
+        /* v10.760: ماتریس و اصلاح مغایرت باید دقیقاً از همان تیکِ «غرفه‌های
+           ارسال» پیروی کنند؛ غرفهٔ برداشته‌شده حتی با checkpoint قدیمی یا
+           selected_destinations صریح نباید وارد واکشی/جدول شود. */
+        if(strpos($key,'bsl:')===0){
+            $vid=(int)substr($key,4);
+            if(!function_exists('bslShopSelectedForSend')||!bslShopSelectedForSend($cn,$vid))continue;
+        }
+        $out[$key]=true;
+    }
     return array_keys($out);
 }
 /** v10.264: checkpointهای نسخه‌های قبل raw و map را همزمان نگه می‌داشتند و
@@ -48531,6 +48542,7 @@ function matrixBuild(array $opts = []): array {
         $shopDone = !empty($matrixShopDone[(string)$vid]);
         $remote = is_array($matrixShopCp[(string)$vid] ?? null) ? $matrixShopCp[(string)$vid] : [];
         $shopMeta = [];
+        $shopErr = '';
         try {
             if (!$shopDone) {
                 /* v10.510: the reconciliation matrix owns its six-hour source data;
@@ -48538,12 +48550,13 @@ function matrixBuild(array $opts = []): array {
                 $remote = reconFetchResumable('bsl', [], $tok, $vid, $shopMeta, true, 'matrix');
             }
         } catch (Throwable $e) {
-            $bslErr .= $sname . ': ' . $e->getMessage() . '; ';
+            $shopErr = $sname . ': ' . $e->getMessage();
+            $bslErr .= $shopErr . '; ';
             $shopMeta = ['partial' => true, 'reason' => 'exception', 'page' => (int)($matrixShopPages[(string)$vid] ?? 0)];
         }
         $matrixShopCp[(string)$vid] = $remote;
         $matrixShopPages[(string)$vid] = (int)($shopMeta['page'] ?? ($matrixShopPages[(string)$vid] ?? 0));
-        $shopDone = $shopDone || (empty($shopMeta) || !empty($shopMeta['complete'])) && $bslErr === '';
+        $shopDone = $shopDone || (empty($shopMeta) || !empty($shopMeta['complete'])) && $shopErr === '';
         $matrixShopDone[(string)$vid] = $shopDone;
         matrixProgress(['checkpoint' => $matrixCp('bsl_' . ($shopDone ? 'map' : 'fetch'), $rowsByKey, $profilesDone,
             $matrixWooCp, $matrixShopCp, $startedAt, $matrixWooDone)]);
@@ -48553,7 +48566,7 @@ function matrixBuild(array $opts = []): array {
             /* v10.605: API hiccups and the bounded page window are continuation
                points, not completed failures. Persist rows/page and let cron retry. */
             $reason=(string)($shopMeta['reason']??'partial');
-            $why = $bslErr ?: ('برداشت غرفهٔ ' . $sname . ' موقتاً ناقص ماند');
+            $why = $shopErr ?: ('برداشت غرفهٔ ' . $sname . ' موقتاً ناقص ماند');
             $httpNote=$reason==='http'?(' · صفحه '.(int)($shopMeta['failed_page']??0).' · HTTP '.(int)($shopMeta['http_code']??0)
                 .(((string)($shopMeta['http_error']??''))!==''?(' · '.(string)$shopMeta['http_error']):'')):'';
             $httpCode=(int)($shopMeta['http_code']??0);$prevRate=matrixProgressRead(false);$rateAttempt=$httpCode===429?min(7,(int)($prevRate['rate_limit_attempts']??0)+1):0;$retryDelay=$httpCode===429?min(900,15*(2**max(0,$rateAttempt-1))):($reason==='http'?30:0);
@@ -55732,6 +55745,13 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"'webhook_enabled'")!==false
         &&strpos($selfSrc,'webhook_unauthorized')!==false
         &&strpos($selfSrc,'CHAT_RECEIVED_MESSAGE')!==false);
+    $add('10.760','ساخت جدول و مغایرت‌گیری فقط برای غرفه‌های تیک‌خورده انجام می‌شود',
+        version_compare(APP_VERSION,'10.760','>=')
+        &&function_exists('matrixNormalizeDestinations')
+        &&function_exists('bslShopSelectedForSend')
+        &&strpos($selfSrc,'bslShopSelectedForSend($cn,$vid)')!==false
+        &&strpos($selfSrc,'$shopErr =')!==false
+        &&strpos($selfSrc,"'selected_destinations'=>$selectedDestinations")!==false);
     /* v10.754: ۱) ردیف‌های غرفهٔ خودی (پسوند «(کد:ایکس)») از فهرست نتایج حذف می‌شوند،
        ۲) هر ردیف همان لحظهٔ پیدا شدن به‌صورت NDJSON استریم و رسم می‌شود،
        ۳) مسیر جستجوی ایمالز و نام فروشندهٔ ترب اصلاح شد. */
