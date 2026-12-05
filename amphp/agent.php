@@ -3573,26 +3573,10 @@ class Scraper_Auto_Shop_Plugin {
 	 *
 	 * @return bool
 	 */
-	/** Load the standalone scraper as a module, never dispatching its HTTP/CLI routes. */
+	/** The standalone scraper dispatches access and other routes before its
+	 * no-render guard. It is not safe to include in a WordPress request. */
 	public static function require_scraper_module( $scraper_file ) {
-		// The upstream scraper defaults to running cron in CLI before its no-render guard.
-		if ( PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg' ) return false;
-		if ( ! defined( 'SCRAPER4_NO_RENDER' ) ) define( 'SCRAPER4_NO_RENDER', true );
-		$get = $_GET; $post = $_POST; $request = $_REQUEST;
-		$ob = ob_get_level(); $errors = error_reporting();
-		$display = ini_get( 'display_errors' ); $execution = ini_get( 'max_execution_time' ); $memory = ini_get( 'memory_limit' );
-		$_GET = array(); $_POST = array(); $_REQUEST = array();
-		@ob_start();
-		try { require_once $scraper_file; return true; }
-		catch ( \Throwable $e ) { error_log( 'AMPHP scraper module: ' . $e->getMessage() ); return false; }
-		finally {
-			$_GET = $get; $_POST = $post; $_REQUEST = $request;
-			error_reporting( $errors );
-			@ini_set( 'display_errors', (string) $display );
-			@ini_set( 'max_execution_time', (string) $execution );
-			@ini_set( 'memory_limit', (string) $memory );
-			while ( ob_get_level() > $ob ) @ob_end_clean();
-		}
+		return false;
 	}
 
 	public static function load_scraper_matrix_engine() {
@@ -4601,7 +4585,7 @@ class Scraper_Auto_Shop_Plugin {
 	}
 
 	/**
-	 * Load scraper4.php AI subsystem as an in-memory module without rendering HTML.
+	 * Use the scraper AI subsystem only when a safe module becomes available.
 	 *
 	 * @return bool
 	 */
@@ -11841,8 +11825,7 @@ img{max-width:100%;height:auto}
 	 */
 
 	/**
-	 * Load scraper4.php font boot snippet (APP_FONTS + --app-font) if available.
-	 * Falls back to a self-contained registry matching scraper4 keys.
+	 * Use a self-contained font registry matching scraper4 keys, without loading its HTTP entry point.
 	 *
 	 * @return string HTML (style+script) safe for <head>
 	 */
@@ -11851,26 +11834,7 @@ img{max-width:100%;height:auto}
 		if ( null !== $html ) {
 			return $html;
 		}
-		$scraper = plugin_dir_path( __FILE__ ) . 'scraper4.php';
-		if ( is_readable( $scraper ) ) {
-			if ( ! defined( 'SCRAPER4_NO_RENDER' ) ) {
-				define( 'SCRAPER4_NO_RENDER', true );
-			}
-			$ob = ob_get_level();
-			@ob_start();
-			try {
-				require_once $scraper;
-			} catch ( \Throwable $e ) {
-				// ignore
-			}
-			while ( ob_get_level() > $ob ) {
-				@ob_end_clean();
-			}
-			if ( function_exists( 'app_font_boot' ) ) {
-				$html = (string) app_font_boot();
-				return $html;
-			}
-		}
+		// Never include the standalone scraper: it may dispatch login and exit.
 		// Inline fallback (same keys as scraper4 registry).
 		$fb = 'Tahoma,system-ui,sans-serif';
 		$reg = array(
