@@ -296,3 +296,46 @@ curl -sS -u "$WP_USER:$WP_APP_PASSWORD" 'https://sabashopping.ir/wp-json/amphp/v
 - **فایل‌های دادهٔ عمومی یک خطر امنیتی واقعی‌اند.** اگر `exposed` خالی نبود، همهٔ کلیدهایی که در آن فایل‌ها بوده‌اند (کلید هوش مصنوعی، کلیدهای ووکامرس، توکن ربات و توکن Worker) باید تعویض شوند و دسترسی عمومی به فایل‌های `json` پوشهٔ افزونه بسته شود.
 
 آزمون‌های این تغییر (`amphp/tests/ai-rest.php`) در محیط ایزولهٔ PHP و بدون هیچ درخواست واقعی اجرا شده‌اند و روی هاست واقعی تأیید نشده‌اند.
+
+
+### اندپوینت‌های عیب‌یابی و رفع صفحهٔ اصلی (نسخهٔ ۱۳.۳.۵۰)
+
+**مسئله:** وقتی «گیت دسترسی» خود اسکرپر فعال است (فایل `.s4-user-access.json` کنار `scraper4.php` با `enabled: true`)، هر بازدیدکنندهٔ ناشناس در ریشهٔ سایت (`/`) به جای ویترین، صفحهٔ ورود اسکرپر («ورود به سامانه» / «ورود به فضای کاری») را می‌بیند و پس از ورود با حساب غیرمدیر، صفحهٔ کاری اسکرپر (استعلام) به جای ویترین نمایش داده می‌شود.
+
+**علت:** ویترین در فیلتر `template_include` (اولویت ۹۹) با `maybe_takeover_shop_template()` و سپس `render_standalone_shop_page()` چاپ می‌شود. این تابع برای فونت، `get_storefront_font_boot_html()` را صدا می‌زند و آن هم `scraper4.php` را با `require_once` بارگذاری می‌کند. در `scraper4.php` (نسخهٔ ۱۰.۷۶۰، برنچ `arena/01a0ebf7-new`) خط ۸۰۴ گیت دسترسی برای هر درخواست غیر CLI اجرا می‌شود و به `SCRAPER4_NO_RENDER` توجهی ندارد؛ در نتیجه گیت به جای ویترین پاسخ می‌دهد (`s4AccessLoginPage()` و `exit`). همین گیت درخواست‌های AJAX افزونه را که موتور اسکرپر را بارگذاری می‌کنند نیز به صفحهٔ ورود یا خطای ۴۰۱ `login_required` تبدیل می‌کند.
+
+اندپوینت‌های جدید (هر دو نیازمند `manage_options`):
+
+1. `GET /wp-json/amphp/v1/diagnostics/root`: ریشهٔ سایت را از خود سرور و بدون کوکی می‌گیرد و گزارش می‌دهد بازدیدکنندهٔ ناشناس چه چیزی می‌بیند (`storefront`، `wordpress`، `scraper_login`، `scraper_member_workspace`، `scraper_vendor_workspace`)، نسخهٔ `scraper4.php` و وضعیت گیت آن (فعال، تعداد کاربران و نشست‌ها، محافظت‌شده یا نه)، منبع فونت ویترین، علت‌های احتمالی به فارسی و راه‌حل‌ها. هیچ نام کاربری، هش گذرواژه یا توکن نشست برگردانده نمی‌شود.
+2. `POST /wp-json/amphp/v1/root/repair`: تغییرات اختیاری در نحوهٔ بارگذاری `scraper4.php` در درخواست‌های وب. با `dry_run: true` چیزی ذخیره نمی‌شود.
+   - `{"action":"inline_font_boot"}`: ویترین دیگر `scraper4.php` را بارگذاری نمی‌کند و از فونت‌های خود افزونه استفاده می‌کند. گیت اسکرپر در آدرس خودش (`/wp-content/plugins/tst/scraper4.php`) همچنان فعال می‌ماند.
+   - `{"action":"guard_scraper_module"}`: تا وقتی گیت اسکرپر فعال است و درخواست نشست اسکرپر ندارد، `require_scraper_module()` اسکرپر را بارگذاری نمی‌کند؛ AJAXهای افزونه خطای تمیز می‌دهند و صفحهٔ ورود به جای JSON برگردانده نمی‌شود.
+   - `{"action":"restore"}`: بازگشت به حالت پیش‌فرض. `{"action":"status"}`: فقط وضعیت فعلی.
+
+در پنل مدیریت، در بخش عیب‌یابی، دکمهٔ «بررسی صفحهٔ اصلی (ریشه)» همین بررسی را نشان می‌دهد.
+
+راه‌حل اصلی در خود اسکرپر (برنچ `arena/01a0ebf7-new`) یک خط است: در `scraper4.php` خط ۸۰۴ شرط `if(PHP_SAPI!=='cli'){` به `if(PHP_SAPI!=='cli' && !defined('SCRAPER4_NO_RENDER')){` تغییر کند تا گیت در حالت کتابخانه‌ای (بارگذاری از داخل افزونه) اجرا نشود. افزونه پیش از هر بارگذاری این ثابت را تعریف می‌کند.
+
+نمونهٔ استفاده (نام کاربری و Application Password فرضی هستند):
+
+```bash
+# چه چیزی در ریشهٔ سایت به بازدیدکنندهٔ ناشناس نشان داده می‌شود و چرا
+curl -sS -u "$WP_USER:$WP_APP_PASSWORD" 'https://sabashopping.ir/wp-json/amphp/v1/diagnostics/root'
+
+# پیش‌نمایش تغییر بدون ذخیره
+curl -sS -u "$WP_USER:$WP_APP_PASSWORD" -X POST 'https://sabashopping.ir/wp-json/amphp/v1/root/repair' \
+  -H 'Content-Type: application/json' -d '{"action":"inline_font_boot","dry_run":true}'
+
+# اعمال: ویترین دیگر scraper4.php را بارگذاری نمی‌کند
+curl -sS -u "$WP_USER:$WP_APP_PASSWORD" -X POST 'https://sabashopping.ir/wp-json/amphp/v1/root/repair' \
+  -H 'Content-Type: application/json' -d '{"action":"inline_font_boot"}'
+```
+
+نکات و محدودیت‌ها:
+
+- **پیش‌فرض‌ها تغییر نکرده‌اند.** تا وقتی یکی از اندپوینت‌های بالا صدا زده نشود، رفتار افزونه مثل قبل است (گزینهٔ `amphp_root_guard` ذخیره نشده است).
+- **نصب اول دستی است.** این اندپوینت‌ها پس از نصب نسخهٔ ۱۳.۳.۵۰ روی سایت در دسترس‌اند.
+- **`inline_font_boot` گیت اسکرپر را غیرفعال نمی‌کند.** فقط بارگذاری `scraper4.php` در مسیر رندر ویترین را متوقف می‌کند؛ `guard_scraper_module` مسیر `require_scraper_module()` را. ورود به اسکرپر در آدرس مستقیم خودش همچنان نیازمند نام کاربری و گذرواژه است.
+- **بررسی `diagnostics/root` فقط یک درخواست HTTP بدون کوکی است** و جاوااسکریپت یا سبد خرید را آزمایش نمی‌کند. اندپوینت قبلی `diagnostics/storefront` همچنان وضعیت HTTP و نشانگر ویترین را گزارش می‌دهد.
+
+آزمون‌های این تغییر (`amphp/tests/root-gate.php` و `amphp/tests/root-gate-default-fontboot.php`) در محیط ایزولهٔ PHP و بدون هیچ درخواست واقعی اجرا شده‌اند و روی هاست واقعی تأیید نشده‌اند.

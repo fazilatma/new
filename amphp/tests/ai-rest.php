@@ -359,7 +359,7 @@ ck( strpos( json_encode( $data, JSON_UNESCAPED_UNICODE ), 'AIzaSy' ) === false, 
 // --- 9) GET /ai/status (and /diagnostics/assistant) --------------------------------------------
 $GLOBALS['post_handler'] = function ( $url, $args ) { return err_post( 403, 'Access denied by security policy.' ); };
 $d = $P::rest_diagnostic_assistant( new WP_REST_Request( null, array( 'probe' => '1' ) ) );
-ck( $d['ok'] === true && $d['check'] === 'assistant' && $d['version'] === '13.3.49', 'Status response' );
+ck( $d['ok'] === true && $d['check'] === 'assistant' && $d['version'] === $P::VERSION, 'Status response' );
 ck( $d['master']['model_id'] === 'gemini-3.5-flash-lite' && $d['master']['api_key_set'] === true && $d['master']['api_key_length'] === strlen( $gemini_key ), 'Status master' );
 ck( $d['master']['endpoint'] === 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions' && $d['master']['will_try_live'] === true && $d['master']['state'] === 'unavailable', 'Status endpoint and state' );
 ck( $d['provider_test']['found'] && $d['provider_test']['usable_key_slots'] === 1 && $d['provider_test']['key_slots'] === 1, 'Status key slots' );

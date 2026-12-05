@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.49
+ * Version: 13.3.50
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -27,10 +27,13 @@ class Scraper_Auto_Shop_Plugin {
 	/**
 	 * Plugin version (kept in sync with the file header).
 	 */
-	const VERSION = '13.3.49';
+	const VERSION = '13.3.50';
 
 	/** v13.3.49: decoded ai_providers.json of the current request (the file is about 1 MB). */
 	private static $ai_providers_cache = null;
+
+	/** v13.3.50: how the plugin may load scraper4.php in web requests (see root_guard_options()). */
+	const ROOT_GUARD_OPTION = 'amphp_root_guard';
 
 	/**
 	 * Option that keeps the last settings changes made through the REST endpoint.
@@ -451,6 +454,20 @@ class Scraper_Auto_Shop_Plugin {
 			'callback'            => array( __CLASS__, 'rest_ai_test' ),
 			'args'                => array(
 				'message' => array( 'type' => 'string', 'required' => false ),
+			),
+		) );
+		register_rest_route( 'amphp/v1', '/diagnostics/root', array(
+			'methods'             => 'GET',
+			'permission_callback' => function () { return current_user_can( 'manage_options' ); },
+			'callback'            => array( __CLASS__, 'rest_diagnostic_root' ),
+		) );
+		register_rest_route( 'amphp/v1', '/root/repair', array(
+			'methods'             => 'POST',
+			'permission_callback' => function () { return current_user_can( 'manage_options' ); },
+			'callback'            => array( __CLASS__, 'rest_root_repair' ),
+			'args'                => array(
+				'action'   => array( 'type' => 'string', 'required' => false ),
+				'dry_run'  => array( 'type' => 'boolean', 'required' => false ),
 			),
 		) );
 	}
@@ -1077,6 +1094,128 @@ class Scraper_Auto_Shop_Plugin {
 			'fix'      => $fix,
 			'note'     => 'The server requests its own plugin directory and keeps only the HTTP status. No secret value, customer name or message is returned.',
 		) );
+	}
+
+	/**
+	 * v13.3.50: what an anonymous visitor gets at the site root, and whether the
+	 * scraper's access gate is what answers. Read-only; no cookie is forwarded.
+	 */
+	public static function rest_diagnostic_root( $request = null ) {
+		$scraper_file = plugin_dir_path( __FILE__ ) . 'scraper4.php';
+		$guard  = self::root_guard_options();
+		$gate   = self::scraper_gate_info( $scraper_file );
+		$access = self::scraper_access_state( $scraper_file );
+		$response = wp_safe_remote_get( home_url( '/' ), array(
+			'timeout' => 15, 'redirection' => 0, 'limit_response_size' => 524288,
+			'headers' => array( 'Cache-Control' => 'no-cache' ),
+		) );
+		$http_error = is_wp_error( $response );
+		$status = $http_error ? 0 : (int) wp_remote_retrieve_response_code( $response );
+		$body   = $http_error ? '' : (string) wp_remote_retrieve_body( $response );
+		$kind = 'other';
+		if ( strpos( $body, 'amphp-storefront-root' ) !== false || strpos( $body, 'amphp-bare-root' ) !== false ) {
+			$kind = 'storefront';
+		} elseif ( strpos( $body, 'ورود به فضای کاری' ) !== false || strpos( $body, 'ورود به سامانه' ) !== false || strpos( $body, 's4_access_action' ) !== false ) {
+			$kind = 'scraper_login';
+		} elseif ( strpos( $body, 'بررسی واجد شرایط سفارش' ) !== false ) {
+			$kind = 'scraper_member_workspace';
+		} elseif ( strpos( $body, 'استعلام قیمت و موجودی' ) !== false ) {
+			$kind = 'scraper_vendor_workspace';
+		} elseif ( $status >= 200 && $status < 400 ) {
+			$kind = 'wordpress';
+		}
+		$loads_scraper = ( 'scraper' === $guard['font_boot_source'] );
+		$causes = array();
+		if ( 'scraper_login' === $kind && $loads_scraper && $gate['gate'] && ! $gate['gate_guarded'] && $access['enabled'] ) {
+			$causes[] = array( 'code' => 'scraper_gate_on_storefront_render', 'detail' => 'The storefront page loads scraper4.php for its font boot; the scraper access gate is enabled and not guarded for library use, so the gate answers with the login page and the storefront is never rendered.' );
+		}
+		if ( in_array( $kind, array( 'scraper_member_workspace', 'scraper_vendor_workspace' ), true ) ) {
+			$causes[] = array( 'code' => 'scraper_workspace_after_login', 'detail' => 'The visitor is logged in to the scraper with a non-admin account, so the gate answers with the scraper workspace instead of the storefront.' );
+		}
+		if ( 'scraper_login' === $kind && ! $loads_scraper ) {
+			$causes[] = array( 'code' => 'scraper_loaded_elsewhere', 'detail' => 'The storefront no longer loads scraper4.php for the font boot, so another plugin, theme or server rule loads it on this request.' );
+		}
+		if ( ! $causes ) {
+			$causes[] = array( 'code' => 'none_found', 'detail' => 'The root does not answer with the scraper login page or a scraper workspace.' );
+		}
+		$fa = array(
+			'scraper_gate_on_storefront_render' => 'صفحهٔ ویترین فایل scraper4.php را برای فونت بارگذاری می‌کند و گیت دسترسی اسکرپر (فعال و بدون محافظ برای استفادهٔ کتابخانه‌ای) به جای ویترین صفحهٔ ورود را نشان می‌دهد',
+			'scraper_workspace_after_login'     => 'بازدیدکننده با حساب غیرمدیر وارد اسکرپر شده و گیت، صفحهٔ کاری اسکرپر (استعلام) را به جای ویترین نشان می‌دهد',
+			'scraper_loaded_elsewhere'          => 'ویترین دیگر scraper4.php را بارگذاری نمی‌کند؛ افزونه، قالب یا قانون دیگری آن را در این درخواست بارگذاری می‌کند',
+			'none_found'                        => 'ریشهٔ سایت صفحهٔ ورود یا صفحهٔ کاری اسکرپر را نشان نمی‌دهد',
+		);
+		$summary = 'علت‌های احتمالی: ' . implode( ' | ', array_map( function ( $c ) use ( $fa ) {
+			return isset( $fa[ $c['code'] ] ) ? $fa[ $c['code'] ] : $c['code'];
+		}, $causes ) );
+		$fix = array(
+			'POST /wp-json/amphp/v1/root/repair {"action":"inline_font_boot"}: the storefront stops loading scraper4.php and uses the plugin font registry. The scraper workspace stays protected at its own address.',
+			'In scraper4.php, guard the access gate for library use: change if(PHP_SAPI!==\'cli\'){ to if(PHP_SAPI!==\'cli\' && !defined(\'SCRAPER4_NO_RENDER\')){',
+			'POST /wp-json/amphp/v1/root/repair {"action":"guard_scraper_module"}: plugin AJAX that needs the scraper engine gets a clean error instead of the login page while the gate is on and the request has no scraper session.',
+		);
+		return rest_ensure_response( array(
+			'ok'       => in_array( $kind, array( 'storefront', 'wordpress' ), true ),
+			'check'    => 'storefront_root',
+			'version'  => self::VERSION,
+			'root'     => array(
+				'url'         => home_url( '/' ),
+				'http_status' => $status,
+				'error'       => $http_error ? $response->get_error_message() : null,
+				'kind'        => $kind,
+				'body_bytes'  => strlen( $body ),
+			),
+			'scraper'  => array_merge( $gate, array( 'access' => $access ) ),
+			'plugin'   => array(
+				'font_boot_source'                   => $guard['font_boot_source'],
+				'loads_scraper_on_storefront_render' => $loads_scraper,
+				'scraper_module_web_guard'           => $guard['scraper_module_web_guard'],
+				'web_paths_loading_scraper'          => array( 'storefront font boot', 'require_scraper_module()' ),
+			),
+			'likely_causes' => $causes,
+			'summary'       => $summary,
+			'fix'           => $fix,
+			'note'          => 'Read-only. The root is requested without cookies, so the result is what an anonymous visitor gets. No user name, password hash or session hash is returned.',
+		) );
+	}
+
+	/**
+	 * v13.3.50: opt-in changes to how the plugin loads scraper4.php in web requests.
+	 * Actions: status, inline_font_boot, guard_scraper_module, restore. Nothing is
+	 * stored when dry_run is true.
+	 */
+	public static function rest_root_repair( $request = null ) {
+		$action = 'status';
+		$dry_run = false;
+		if ( is_object( $request ) && method_exists( $request, 'get_param' ) ) {
+			$action = (string) ( $request->get_param( 'action' ) ?: 'status' );
+			$dry_run = self::settings_request_flag( $request, 'dry_run' );
+		}
+		if ( ! in_array( $action, array( 'status', 'inline_font_boot', 'guard_scraper_module', 'restore' ), true ) ) {
+			return new WP_Error( 'amphp_invalid_action', 'Unknown action', array( 'status' => 400 ) );
+		}
+		$before = self::root_guard_options();
+		$after = $before;
+		if ( 'inline_font_boot' === $action ) {
+			$after['font_boot_source'] = 'inline';
+		} elseif ( 'guard_scraper_module' === $action ) {
+			$after['scraper_module_web_guard'] = true;
+		} elseif ( 'restore' === $action ) {
+			$after = array( 'font_boot_source' => 'scraper', 'scraper_module_web_guard' => false );
+		}
+		$changed = ( $after !== $before );
+		if ( $changed && ! $dry_run ) {
+			update_option( self::ROOT_GUARD_OPTION, $after, false );
+		}
+		return self::update_rest_response( array(
+			'ok'      => true,
+			'check'   => 'root_repair',
+			'version' => self::VERSION,
+			'action'  => $action,
+			'dry_run' => $dry_run,
+			'changed' => $changed,
+			'before'  => $before,
+			'after'   => $after,
+			'note'    => 'inline_font_boot: the storefront never loads scraper4.php. guard_scraper_module: plugin AJAX does not load scraper4.php while the scraper gate is on and the request has no scraper session. restore: back to the defaults.',
+		), 200 );
 	}
 
 	/** GitHub updates are opt-in and only available to users who may update plugins. */
@@ -4652,6 +4791,10 @@ class Scraper_Auto_Shop_Plugin {
 	public static function require_scraper_module( $scraper_file ) {
 		// The upstream scraper defaults to running cron in CLI before its no-render guard.
 		if ( PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg' ) return false;
+		if ( self::scraper_web_gate_blocks( $scraper_file ) ) {
+			error_log( 'AMPHP scraper module: not loaded, the scraper access gate is enabled and this request has no scraper session' );
+			return false;
+		}
 		if ( ! defined( 'SCRAPER4_NO_RENDER' ) ) define( 'SCRAPER4_NO_RENDER', true );
 		$get = $_GET; $post = $_POST; $request = $_REQUEST;
 		$ob = ob_get_level(); $errors = error_reporting();
@@ -4668,6 +4811,150 @@ class Scraper_Auto_Shop_Plugin {
 			@ini_set( 'memory_limit', (string) $memory );
 			while ( ob_get_level() > $ob ) @ob_end_clean();
 		}
+	}
+
+	/**
+	 * v13.3.50: how the plugin may load scraper4.php in web requests.
+	 *
+	 * font_boot_source:         'scraper' (default) loads scraper4.php to get its font
+	 *                           boot while a storefront page is printed; 'inline' uses
+	 *                           the plugin's own font registry and never loads the scraper.
+	 * scraper_module_web_guard: when true, require_scraper_module() does not load
+	 *                           scraper4.php in a web request that has no scraper session
+	 *                           while the scraper's own access gate is enabled.
+	 *
+	 * @return array font_boot_source, scraper_module_web_guard
+	 */
+	public static function root_guard_options() {
+		$defaults = array( 'font_boot_source' => 'scraper', 'scraper_module_web_guard' => false );
+		$opts = get_option( self::ROOT_GUARD_OPTION, array() );
+		if ( ! is_array( $opts ) ) {
+			$opts = array();
+		}
+		$opts = array_merge( $defaults, $opts );
+		$opts['font_boot_source'] = ( 'inline' === $opts['font_boot_source'] ) ? 'inline' : 'scraper';
+		$opts['scraper_module_web_guard'] = ! empty( $opts['scraper_module_web_guard'] );
+		return $opts;
+	}
+
+	/**
+	 * State of the scraper's own access gate (.s4-user-access.json next to scraper4.php).
+	 * Only flags and counts are returned: no user name, password hash or session hash.
+	 *
+	 * @param string $scraper_file Absolute path of scraper4.php.
+	 * @return array
+	 */
+	public static function scraper_access_state( $scraper_file = '' ) {
+		if ( '' === (string) $scraper_file ) {
+			$scraper_file = plugin_dir_path( __FILE__ ) . 'scraper4.php';
+		}
+		$file = dirname( (string) $scraper_file ) . '/.s4-user-access.json';
+		$out = array(
+			'file'        => '.s4-user-access.json',
+			'exists'      => file_exists( $file ),
+			'readable'    => is_readable( $file ),
+			'valid_json'  => false,
+			'enabled'     => false,
+			'users'       => 0,
+			'roles'       => array(),
+			'sessions'    => 0,
+			'updated_at'  => 0,
+			'has_session' => false,
+		);
+		if ( ! $out['readable'] ) {
+			return $out;
+		}
+		$data = @json_decode( (string) @file_get_contents( $file ), true );
+		if ( ! is_array( $data ) ) {
+			return $out;
+		}
+		$out['valid_json'] = true;
+		$out['enabled'] = ! empty( $data['enabled'] );
+		// Same normalisation as s4AccessLoad(): the admin account always exists.
+		$users = is_array( $data['users'] ?? null ) ? $data['users'] : array();
+		if ( ! $users ) {
+			$users = array( 'admin' => array( 'role' => 'admin' ) );
+		}
+		$has_admin = false;
+		foreach ( $users as $user ) {
+			if ( is_array( $user ) && 'admin' === ( $user['role'] ?? '' ) ) {
+				$has_admin = true;
+				break;
+			}
+		}
+		if ( ! isset( $users['admin'] ) && ! $has_admin ) {
+			$users['admin'] = array( 'role' => 'admin' );
+		}
+		$out['users'] = count( $users );
+		$roles = array();
+		foreach ( $users as $user ) {
+			if ( is_array( $user ) ) {
+				$role = (string) ( $user['role'] ?? 'user' );
+				$roles[ $role ] = ( $roles[ $role ] ?? 0 ) + 1;
+			}
+		}
+		$out['roles'] = $roles;
+		$sessions = is_array( $data['sessions'] ?? null ) ? $data['sessions'] : array();
+		$out['sessions'] = count( $sessions );
+		$out['updated_at'] = (int) ( $data['updated_at'] ?? 0 );
+		if ( $out['enabled'] ) {
+			// Same cookie name and session lookup as s4AccessCookieName() / s4AccessCurrent().
+			$real = realpath( (string) $scraper_file );
+			$cookie = 's4_access_' . substr( sha1( false !== $real ? $real : (string) $scraper_file ), 0, 10 );
+			$token = isset( $_COOKIE[ $cookie ] ) ? trim( (string) $_COOKIE[ $cookie ] ) : '';
+			if ( '' !== $token ) {
+				$session = $sessions[ hash( 'sha256', $token ) ] ?? null;
+				if ( is_array( $session ) ) {
+					$key = (string) ( $session['user_key'] ?? '' );
+					$user = $users[ $key ] ?? null;
+					$out['has_session'] = is_array( $user ) && empty( $user['disabled'] );
+				}
+			}
+		}
+		return $out;
+	}
+
+	/** True when require_scraper_module() must not load the scraper in this web request. */
+	public static function scraper_web_gate_blocks( $scraper_file ) {
+		$guard = self::root_guard_options();
+		if ( empty( $guard['scraper_module_web_guard'] ) ) {
+			return false;
+		}
+		$access = self::scraper_access_state( $scraper_file );
+		return ! empty( $access['enabled'] ) && empty( $access['has_session'] );
+	}
+
+	/** What the scraper file itself does on a web request: version and access gate. */
+	private static function scraper_gate_info( $scraper_file ) {
+		$out = array(
+			'file'         => 'scraper4.php',
+			'exists'       => is_file( $scraper_file ),
+			'version'      => '',
+			'gate'         => false,
+			'gate_guarded' => false,
+			'gate_line'    => 0,
+		);
+		if ( ! $out['exists'] || ! is_readable( $scraper_file ) ) {
+			return $out;
+		}
+		$fh = @fopen( $scraper_file, 'r' );
+		if ( ! $fh ) {
+			return $out;
+		}
+		$line_no = 0;
+		while ( $line_no < 3000 && false !== ( $line = fgets( $fh ) ) ) {
+			$line_no++;
+			if ( '' === $out['version'] && preg_match( "~const\\s+APP_VERSION\\s*=\\s*'([^']+)'~", $line, $m ) ) {
+				$out['version'] = $m[1];
+			}
+			if ( ! $out['gate'] && strpos( $line, 'PHP_SAPI' ) !== false && strpos( $line, 's4AccessCurrent(' ) !== false && strpos( $line, 's4AccessLoginPage(' ) !== false ) {
+				$out['gate'] = true;
+				$out['gate_line'] = $line_no;
+				$out['gate_guarded'] = ( strpos( $line, 'SCRAPER4_NO_RENDER' ) !== false || strpos( $line, 'ABSPATH' ) !== false );
+			}
+		}
+		fclose( $fh );
+		return $out;
 	}
 
 	public static function load_scraper_matrix_engine() {
@@ -14368,7 +14655,11 @@ img{max-width:100%;height:auto}
 			return $html;
 		}
 		$scraper = plugin_dir_path( __FILE__ ) . 'scraper4.php';
-		if ( is_readable( $scraper ) ) {
+		/* v13.3.50: scraper4.php is a standalone web app whose access gate answers any
+		   web request (login page, workspace, 401). Loading it while a storefront page is
+		   being printed hands the page to that gate, so the inline source never loads it. */
+		$font_boot_source = self::root_guard_options()['font_boot_source'];
+		if ( 'scraper' === $font_boot_source && is_readable( $scraper ) ) {
 			if ( ! defined( 'SCRAPER4_NO_RENDER' ) ) {
 				define( 'SCRAPER4_NO_RENDER', true );
 			}
@@ -15118,12 +15409,13 @@ public static function get_embedded_storefront_assets() {
 				<button type="button" class="button" data-amphp-diagnostic="assistant">بررسی دستیار هوشمند</button>
 				<button type="button" class="button" data-amphp-diagnostic="assistant_probe">بررسی دستیار (تماس آزمایشی با مدل)</button>
 				<button type="button" class="button" data-amphp-diagnostic="security">بررسی دسترسی عمومی به فایل‌های داده</button>
+				<button type="button" class="button" data-amphp-diagnostic="root">بررسی صفحهٔ اصلی (ریشه)</button>
 				<button type="button" class="button" data-amphp-ai-test="1">تست کامل مسیر چت (ارسال پیام آزمایشی)</button>
 				<pre id="amphp-diagnostic-result" dir="ltr" style="white-space:pre-wrap;overflow-wrap:anywhere;"></pre>
 			</section>
 			<script>
 			(function(){
-			  var endpoints = <?php echo wp_json_encode( array( 'dashboard' => rest_url( 'amphp/v1/diagnostics/dashboard' ), 'storefront' => rest_url( 'amphp/v1/diagnostics/storefront' ), 'assistant' => rest_url( 'amphp/v1/diagnostics/assistant' ), 'assistant_probe' => rest_url( 'amphp/v1/diagnostics/assistant' ) . '?probe=1', 'security' => rest_url( 'amphp/v1/diagnostics/security' ) ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ); ?>;
+			  var endpoints = <?php echo wp_json_encode( array( 'dashboard' => rest_url( 'amphp/v1/diagnostics/dashboard' ), 'storefront' => rest_url( 'amphp/v1/diagnostics/storefront' ), 'assistant' => rest_url( 'amphp/v1/diagnostics/assistant' ), 'assistant_probe' => rest_url( 'amphp/v1/diagnostics/assistant' ) . '?probe=1', 'security' => rest_url( 'amphp/v1/diagnostics/security' ), 'root' => rest_url( 'amphp/v1/diagnostics/root' ) ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ); ?>;
 			  var nonce = <?php echo wp_json_encode( wp_create_nonce( 'wp_rest' ) ); ?>;
 			  var output = document.getElementById('amphp-diagnostic-result');
 			  document.querySelectorAll('[data-amphp-diagnostic]').forEach(function(button) {
