@@ -1,6 +1,8 @@
 # آژانس املاک شرافت · سایت املاک Cloudflare Workers
 
-این مخزن یک نسخه‌ی مستقل و راست‌چین فارسی برای آگهی‌های خرید و اجاره‌ی ملک هم دارد: [`realty-worker/`](realty-worker/). برای پیش‌نمایش و راه‌اندازی Cloudflare D1/R2، به [راهنمای سایت املاک](realty-worker/README.md) مراجعه کنید.
+این مخزن یک نسخه‌ی مستقل و راست‌چین فارسی برای آگهی‌های خرید و اجاره‌ی ملک هم دارد: [`realty-worker/`](realty-worker/). پیکربندی پیش‌فرض ریشه‌ی مخزن اکنون همین سایت را روی Worker با نام `sherafat2` مستقر می‌کند؛ برای build دستی از ریشه اجرا کنید: `npx wrangler deploy --config wrangler.toml`. برای پیش‌نمایش و راه‌اندازی Cloudflare D1/R2، به [راهنمای سایت املاک](realty-worker/README.md) مراجعه کنید.
+
+فایل وب‌کنسول قدیمی همچنان در `webconsole.worker.js` موجود است و پیکربندی جداگانه‌ی آن `webconsole.wrangler.toml` است.
 
 ---
 
@@ -88,7 +90,7 @@ A dedicated single-file Edge WebConsole designed to run inside Cloudflare Worker
 ### 🚀 Deploying to Cloudflare Workers:
 ```bash
 # 1-Command Wrangler Deploy:
-npx wrangler deploy webconsole.worker.js --name my-webconsole
+npx wrangler deploy --config webconsole.wrangler.toml --name my-webconsole
 ```
 *Or copy `webconsole.worker.js` directly into the [Cloudflare Dashboard](https://dash.cloudflare.com) code editor.*
 

@@ -1,23 +1,20 @@
-name = "webconsole-worker"
-main = "webconsole.worker.js"
-compatibility_date = "2024-09-25"
-compatibility_flags = ["nodejs_compat"]
+# The repository's default Cloudflare deployment is the property-listing site.
+name = "sherafat2"
+main = "realty-worker/src/index.js"
+compatibility_date = "2026-12-06"
 
-# Worker Environment Variables (Optional):
-[vars]
-ADMIN_TOKEN = ""
+[assets]
+directory = "./realty-worker/public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/media/*"]
 
-# Cloudflare D1 Database Binding (Optional):
+# Optional: enable persistent property listings and global site settings with D1.
 # [[d1_databases]]
 # binding = "DB"
-# database_name = "webconsole-db"
-# database_id = "xxxx-xxxx-xxxx"
+# database_name = "khanehyar-db"
+# database_id = "YOUR_D1_DATABASE_ID"
 
-# Cloudflare KV Storage Binding (Optional):
-# [[kv_namespaces]]
-# binding = "KV"
-# id = "xxxx-xxxx-xxxx"
-
-# Cloudflare Workers AI Binding (Optional):
-# [ai]
-# binding = "AI"
+# Optional: enable admin image uploads with R2.
+# [[r2_buckets]]
+# binding = "MEDIA"
+# bucket_name = "khanehyar-media"

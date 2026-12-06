@@ -1,0 +1,20 @@
+name = "webconsole-worker"
+main = "webconsole.worker.js"
+compatibility_date = "2024-09-25"
+compatibility_flags = ["nodejs_compat"]
+
+# Optional WebConsole bindings:
+[vars]
+ADMIN_TOKEN = ""
+
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "webconsole-db"
+# database_id = "xxxx-xxxx-xxxx"
+
+# [[kv_namespaces]]
+# binding = "KV"
+# id = "xxxx-xxxx-xxxx"
+
+# [ai]
+# binding = "AI"
