@@ -1,3 +1,9 @@
+# آژانس املاک شرافت · سایت املاک Cloudflare Workers
+
+این مخزن یک نسخه‌ی مستقل و راست‌چین فارسی برای آگهی‌های خرید و اجاره‌ی ملک هم دارد: [`realty-worker/`](realty-worker/). برای پیش‌نمایش و راه‌اندازی Cloudflare D1/R2، به [راهنمای سایت املاک](realty-worker/README.md) مراجعه کنید.
+
+---
+
 # 🚀 WebConsole Pro & Cloudflare Workers Edge Suite
 
 > **All-in-One Multi-Runtime Management Console, Universal Forward Proxy, & VPS/Termux/Cloudflare Automation Platform**  
