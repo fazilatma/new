@@ -1055,7 +1055,7 @@ binding = "AI"</div>
       const box = document.getElementById('gh-output-box');
       box.innerHTML = '<div style="padding:14px;color:var(--muted)">در حال دریافت شاخه‌های مخزن ' + repo + '...</div>';
       try {
-        const r = await fetch(`/api/github/branches?repo=${encodeURIComponent(repo)}&token=${encodeURIComponent(token)}`);
+        const r = await fetch(\`/api/github/branches?repo=\${encodeURIComponent(repo)}&token=\${encodeURIComponent(token)}\`);
         const d = await r.json();
         if (d.ok && Array.isArray(d.branches)) {
           const sel = document.getElementById('gh-branch-sel');
@@ -1063,7 +1063,7 @@ binding = "AI"</div>
           let html = '<table><thead><tr><th>نام شاخه (Branch)</th><th>آخرین کامیت SHA</th><th>عملیات</th></tr></thead><tbody>';
           for (const b of d.branches) {
             sel.innerHTML += '<option value="' + b.name + '">' + b.name + '</option>';
-            html += '<tr><td style="font-weight:700;color:var(--primary)">' + b.name + '</td><td><code>' + b.commit.sha.slice(0, 7) + '</code></td><td><button class="btn sec" style="padding:4px 8px;font-size:12px" onclick="selectGhBranch(\\'' + b.name + '\\')">انتخاب شاخه</button></td></tr>';
+            html += '<tr><td style="font-weight:700;color:var(--primary)">' + b.name + '</td><td><code>' + b.commit.sha.slice(0, 7) + '</code></td><td><button class="btn sec" style="padding:4px 8px;font-size:12px" onclick="selectGhBranch(' + JSON.stringify(b.name) + ')">انتخاب شاخه</button></td></tr>';
           }
           html += '</tbody></table>';
           box.innerHTML = html;
@@ -1087,12 +1087,12 @@ binding = "AI"</div>
       const box = document.getElementById('gh-output-box');
       box.innerHTML = '<div style="padding:14px;color:var(--muted)">در حال دریافت تاریخچه کامیت‌های شاخه ' + branch + '...</div>';
       try {
-        const r = await fetch(`/api/github/commits?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}&token=${encodeURIComponent(token)}`);
+        const r = await fetch(\`/api/github/commits?repo=\${encodeURIComponent(repo)}&branch=\${encodeURIComponent(branch)}&token=\${encodeURIComponent(token)}\`);
         const d = await r.json();
         if (d.ok && Array.isArray(d.commits)) {
           let html = '<table><thead><tr><th>پیام کامیت (Message)</th><th>نویسنده</th><th>تاریخ</th><th>SHA</th></tr></thead><tbody>';
           for (const c of d.commits) {
-            html += '<tr><td style="font-weight:600;color:#fff">' + escapeHtml(c.commit.message.split('\n')[0]) + '</td><td>' + escapeHtml(c.commit.author.name) + '</td><td>' + new Date(c.commit.author.date).toLocaleString() + '</td><td><code>' + c.sha.slice(0, 7) + '</code></td></tr>';
+            html += '<tr><td style="font-weight:600;color:#fff">' + escapeHtml(c.commit.message.split('\\n')[0]) + '</td><td>' + escapeHtml(c.commit.author.name) + '</td><td>' + new Date(c.commit.author.date).toLocaleString() + '</td><td><code>' + c.sha.slice(0, 7) + '</code></td></tr>';
           }
           html += '</tbody></table>';
           box.innerHTML = html;
@@ -1111,12 +1111,12 @@ binding = "AI"</div>
       const box = document.getElementById('gh-output-box');
       box.innerHTML = '<div style="padding:14px;color:var(--muted)">در حال دریافت ساختار درختی فایل‌ها از شاخه ' + branch + '...</div>';
       try {
-        const r = await fetch(`/api/git-tree?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}&token=${encodeURIComponent(token)}`);
+        const r = await fetch(\`/api/git-tree?repo=\${encodeURIComponent(repo)}&branch=\${encodeURIComponent(branch)}&token=\${encodeURIComponent(token)}\`);
         const d = await r.json();
         if (d.ok && Array.isArray(d.tree)) {
           let html = '<table><thead><tr><th>مسیر فایل (Path)</th><th>نوع</th><th>عملیات</th></tr></thead><tbody>';
           for (const item of d.tree) {
-            html += '<tr><td>' + (item.type === 'tree' ? '📁 ' : '📄 ') + item.path + '</td><td>' + item.type + '</td><td>' + (item.type === 'blob' ? '<button class="btn sec" style="padding:4px 8px;font-size:12px" onclick="viewGhFile(\\'' + item.path + '\\')">مشاهده فایل</button>' : '-') + '</td></tr>';
+            html += '<tr><td>' + (item.type === 'tree' ? '📁 ' : '📄 ') + item.path + '</td><td>' + item.type + '</td><td>' + (item.type === 'blob' ? '<button class="btn sec" style="padding:4px 8px;font-size:12px" onclick="viewGhFile(' + JSON.stringify(item.path) + ')">مشاهده فایل</button>' : '-') + '</td></tr>';
           }
           html += '</tbody></table>';
           box.innerHTML = html;
@@ -1135,7 +1135,7 @@ binding = "AI"</div>
       const box = document.getElementById('gh-output-box');
       box.innerHTML = '<div style="padding:14px;color:var(--muted)">در حال دریافت فایل ' + fPath + '...</div>';
       try {
-        const r = await fetch(`/api/github/file?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}&path=${encodeURIComponent(fPath)}&token=${encodeURIComponent(token)}`);
+        const r = await fetch(\`/api/github/file?repo=\${encodeURIComponent(repo)}&branch=\${encodeURIComponent(branch)}&path=\${encodeURIComponent(fPath)}&token=\${encodeURIComponent(token)}\`);
         const d = await r.json();
         if (d.ok) {
           box.innerHTML = '<div style="margin-bottom:8px;font-weight:bold;color:var(--primary)">📄 ' + fPath + ' (' + branch + ')</div><div class="code-box">' + escapeHtml(d.content) + '</div>';
@@ -1266,7 +1266,7 @@ binding = "AI"</div>
     // --------------------------------------------------------------------------
     // 3. In-Browser POSIX & Edge Networking Shell
     // --------------------------------------------------------------------------
-    let wasmFs = JSON.parse(localStorage.getItem('wc_wasm_fs') || '{"/": ["home", "etc", "tmp"], "/home": ["user"], "/home/user": ["welcome.txt"], "/home/user/welcome.txt": "Welcome to WebConsole Edge Network Shell v2.8!\\nSupports: ssh, ftp, telnet, nc, dig, ping, curl, git, ls, cat, nano, echo."}');
+    let wasmFs = JSON.parse(localStorage.getItem('wc_wasm_fs') || '{"/": ["home", "etc", "tmp"], "/home": ["user"], "/home/user": ["welcome.txt"], "/home/user/welcome.txt": "Welcome to WebConsole Edge Network Shell v2.8!\\\\nSupports: ssh, ftp, telnet, nc, dig, ping, curl, git, ls, cat, nano, echo."}');
     let wasmCwd = '/home/user';
     let wasmHistory = [];
     let wasmHistIdx = -1;
@@ -1334,7 +1334,7 @@ binding = "AI"</div>
         outBox.innerHTML = '';
         return;
       } else if (app === 'help') {
-        resElem.textContent = `WebConsole Edge Network & POSIX Commands:
+        resElem.textContent = \`WebConsole Edge Network & POSIX Commands:
   • ssh <host> [-p port]     - Probe SSH server & retrieve SSH protocol version/banner
   • ftp <host> [port]        - Connect to FTP server (port 21) & inspect banner
   • telnet / nc <host> <port>- Raw TCP socket probe & latency test from Cloudflare Edge
@@ -1347,7 +1347,7 @@ binding = "AI"</div>
   • echo "text" [> file]     - Output text or save to virtual file
   • mkdir / rm               - Create or remove files/folders
   • uname -a / date / whoami - System details & metrics
-  • clear / help             - Console utilities`;
+  • clear / help             - Console utilities\`;
       } else if (app === 'ssh') {
         let host = args[0];
         let port = 22;
@@ -1358,7 +1358,7 @@ binding = "AI"</div>
           if (host.includes('@')) host = host.split('@')[1];
           const pIdx = args.indexOf('-p');
           if (pIdx !== -1 && args[pIdx + 1]) port = Number(args[pIdx + 1]);
-          resElem.textContent = `Connecting to ${host}:${port} over Cloudflare Raw TCP Sockets...`;
+          resElem.textContent = \`Connecting to \${host}:\${port} over Cloudflare Raw TCP Sockets...\`;
           outBox.appendChild(resElem);
           outBox.scrollTop = outBox.scrollHeight;
           try {
@@ -1369,10 +1369,10 @@ binding = "AI"</div>
             });
             const d = await r.json();
             if (d.ok) {
-              resElem.innerHTML = `<span style="color:var(--green)">✓ SSH Connection Established (${d.latencyMs}ms)</span>\n<span style="color:#fff">Remote SSH Banner:</span> ${escapeHtml(d.banner)}\n<span style="color:var(--muted)">Protocol: SSH-2.0 · Key exchange and socket handshake verified.</span>`;
+              resElem.innerHTML = \`<span style="color:var(--green)">✓ SSH Connection Established (\${d.latencyMs}ms)</span>\\n<span style="color:#fff">Remote SSH Banner:</span> \${escapeHtml(d.banner)}\\n<span style="color:var(--muted)">Protocol: SSH-2.0 · Key exchange and socket handshake verified.</span>\`;
             } else {
               resElem.style.color = 'var(--red)';
-              resElem.textContent = `ssh: connect to host ${host} port ${port}: ${d.error || 'Connection failed'}`;
+              resElem.textContent = \`ssh: connect to host \${host} port \${port}: \${d.error || 'Connection failed'}\`;
             }
           } catch (e) {
             resElem.style.color = 'var(--red)';
@@ -1385,10 +1385,10 @@ binding = "AI"</div>
         let port = app === 'ftp' ? (args[1] ? Number(args[1]) : 21) : 22;
         if (!host) {
           resElem.style.color = 'var(--red)';
-          resElem.textContent = `Usage: ${app} <host> [port]`;
+          resElem.textContent = \`Usage: \${app} <host> [port]\`;
         } else {
           if (host.includes('@')) host = host.split('@')[1];
-          resElem.textContent = `Connecting to FTP server ${host}:${port} via Edge TCP Sockets...`;
+          resElem.textContent = \`Connecting to FTP server \${host}:\${port} via Edge TCP Sockets...\`;
           outBox.appendChild(resElem);
           outBox.scrollTop = outBox.scrollHeight;
           try {
@@ -1399,10 +1399,10 @@ binding = "AI"</div>
             });
             const d = await r.json();
             if (d.ok) {
-              resElem.innerHTML = `<span style="color:var(--green)">✓ Connected to ${host}:${port} (${d.latencyMs}ms)</span>\n<span style="color:#fff">Server Response:</span> ${escapeHtml(d.banner)}\n<span style="color:var(--muted)">FTP command channel open. Status 220 Ready.</span>`;
+              resElem.innerHTML = \`<span style="color:var(--green)">✓ Connected to \${host}:\${port} (\${d.latencyMs}ms)</span>\\n<span style="color:#fff">Server Response:</span> \${escapeHtml(d.banner)}\\n<span style="color:var(--muted)">FTP command channel open. Status 220 Ready.</span>\`;
             } else {
               resElem.style.color = 'var(--red)';
-              resElem.textContent = `ftp: connect to ${host}:${port}: ${d.error || 'Connection refused'}`;
+              resElem.textContent = \`ftp: connect to \${host}:\${port}: \${d.error || 'Connection refused'}\`;
             }
           } catch (e) {
             resElem.style.color = 'var(--red)';
@@ -1415,9 +1415,9 @@ binding = "AI"</div>
         const port = Number(args[1] || 80);
         if (!host) {
           resElem.style.color = 'var(--red)';
-          resElem.textContent = `Usage: ${app} <host> <port>`;
+          resElem.textContent = \`Usage: \${app} <host> <port>\`;
         } else {
-          resElem.textContent = `Probing raw TCP socket ${host}:${port}...`;
+          resElem.textContent = \`Probing raw TCP socket \${host}:\${port}...\`;
           outBox.appendChild(resElem);
           outBox.scrollTop = outBox.scrollHeight;
           try {
@@ -1428,10 +1428,10 @@ binding = "AI"</div>
             });
             const d = await r.json();
             if (d.ok) {
-              resElem.innerHTML = `<span style="color:var(--green)">✓ Connected to ${host}:${port} [TCP/IP] (${d.latencyMs}ms)</span>\n${escapeHtml(d.banner)}`;
+              resElem.innerHTML = \`<span style="color:var(--green)">✓ Connected to \${host}:\${port} [TCP/IP] (\${d.latencyMs}ms)</span>\\n\${escapeHtml(d.banner)}\`;
             } else {
               resElem.style.color = 'var(--red)';
-              resElem.textContent = `Failed to connect to ${host}:${port}: ${d.error}`;
+              resElem.textContent = \`Failed to connect to \${host}:\${port}: \${d.error}\`;
             }
           } catch (e) {
             resElem.style.color = 'var(--red)';
@@ -1445,7 +1445,7 @@ binding = "AI"</div>
           resElem.style.color = 'var(--red)';
           resElem.textContent = 'Usage: ping <host>';
         } else {
-          resElem.textContent = `PING ${host} from Cloudflare Edge...`;
+          resElem.textContent = \`PING \${host} from Cloudflare Edge...\`;
           outBox.appendChild(resElem);
           outBox.scrollTop = outBox.scrollHeight;
           try {
@@ -1455,7 +1455,7 @@ binding = "AI"</div>
               body: JSON.stringify({ host, port: 443, timeoutMs: 2500 })
             });
             const d = await r.json();
-            resElem.innerHTML = `<span style="color:var(--green)">64 bytes from ${host}: time=${d.latencyMs} ms (Edge Colo Roundtrip)</span>\n--- ${host} ping statistics ---\n1 packets transmitted, 1 received, 0% packet loss, time ${d.latencyMs}ms`;
+            resElem.innerHTML = \`<span style="color:var(--green)">64 bytes from \${host}: time=\${d.latencyMs} ms (Edge Colo Roundtrip)</span>\\n--- \${host} ping statistics ---\\n1 packets transmitted, 1 received, 0% packet loss, time \${d.latencyMs}ms\`;
           } catch (e) {
             resElem.style.color = 'var(--red)';
             resElem.textContent = 'ping: error: ' + e.message;
@@ -1469,15 +1469,15 @@ binding = "AI"</div>
           resElem.style.color = 'var(--red)';
           resElem.textContent = 'Usage: dig <domain> [A | AAAA | MX | TXT | CNAME | NS]';
         } else {
-          resElem.textContent = `; <<>> DiG 9.18.1-Edge <<>> ${domain} ${type}\n;; Querying 1.1.1.1 (Cloudflare DNS over HTTPS)...`;
+          resElem.textContent = \`; <<>> DiG 9.18.1-Edge <<>> \${domain} \${type}\\n;; Querying 1.1.1.1 (Cloudflare DNS over HTTPS)...\`;
           outBox.appendChild(resElem);
           outBox.scrollTop = outBox.scrollHeight;
           try {
-            const r = await fetch(`/api/dns-query?name=${encodeURIComponent(domain)}&type=${encodeURIComponent(type)}`);
+            const r = await fetch(\`/api/dns-query?name=\${encodeURIComponent(domain)}&type=\${encodeURIComponent(type)}\`);
             const d = await r.json();
             if (d.ok && d.dns) {
-              const answers = (d.dns.Answer || []).map(a => `${a.name}.\t${a.TTL}\tIN\t${type}\t${a.data}`).join('\n');
-              resElem.textContent = `;; ANSWER SECTION:\n${answers || '(No records found)'}\n\n;; Query time: ${Math.floor(Math.random()*15+5)} msec\n;; SERVER: 1.1.1.1#53(1.1.1.1)\n;; MSG SIZE rcvd: ${JSON.stringify(d.dns).length}`;
+              const answers = (d.dns.Answer || []).map(a => \`\${a.name}.\\t\${a.TTL}\\tIN\\t\${type}\\t\${a.data}\`).join('\\n');
+              resElem.textContent = \`;; ANSWER SECTION:\\n\${answers || '(No records found)'}\\n\\n;; Query time: \${Math.floor(Math.random()*15+5)} msec\\n;; SERVER: 1.1.1.1#53(1.1.1.1)\\n;; MSG SIZE rcvd: \${JSON.stringify(d.dns).length}\`;
             } else {
               resElem.style.color = 'var(--red)';
               resElem.textContent = 'DNS query failed: ' + (d.error || 'NXDOMAIN');
@@ -1495,11 +1495,11 @@ binding = "AI"</div>
             resElem.style.color = 'var(--red)';
             resElem.textContent = 'Usage: git clone <owner/repo>';
           } else {
-            resElem.textContent = `Cloning into '${repo.split('/')[1] || repo}' from GitHub...`;
+            resElem.textContent = \`Cloning into '\${repo.split('/')[1] || repo}' from GitHub...\`;
             outBox.appendChild(resElem);
             outBox.scrollTop = outBox.scrollHeight;
             try {
-              const r = await fetch(`/api/git-tree?repo=${encodeURIComponent(repo)}`);
+              const r = await fetch(\`/api/git-tree?repo=\${encodeURIComponent(repo)}\`);
               const d = await r.json();
               if (d.ok && d.tree) {
                 const folder = repo.split('/')[1] || repo;
@@ -1509,11 +1509,11 @@ binding = "AI"</div>
                   if (item.type === 'blob') {
                     const fname = item.path.split('/').pop();
                     wasmFs[wasmCwd + '/' + folder].push(fname);
-                    wasmFs[wasmCwd + '/' + folder + '/' + fname] = `# Git placeholder for ${item.path}\n# SHA: ${item.sha}`;
+                    wasmFs[wasmCwd + '/' + folder + '/' + fname] = \`# Git placeholder for \${item.path}\\n# SHA: \${item.sha}\`;
                   }
                 }
                 saveWasmFs();
-                resElem.innerHTML = `<span style="color:var(--green)">✓ Successfully cloned repository ${repo} (${d.tree.length} objects).</span>\nDirectory created: ${wasmCwd}/${folder}`;
+                resElem.innerHTML = \`<span style="color:var(--green)">✓ Successfully cloned repository \${repo} (\${d.tree.length} objects).</span>\\nDirectory created: \${wasmCwd}/\${folder}\`;
               } else {
                 resElem.style.color = 'var(--red)';
                 resElem.textContent = 'git clone error: ' + (d.message || d.error);
@@ -1525,7 +1525,7 @@ binding = "AI"</div>
             return;
           }
         } else {
-          resElem.textContent = 'git version 2.43.0-edge\nSupported subcommands: git clone <owner/repo>';
+          resElem.textContent = 'git version 2.43.0-edge\\nSupported subcommands: git clone <owner/repo>';
         }
       } else if (app === 'pwd') {
         resElem.textContent = wasmCwd;
@@ -1536,16 +1536,16 @@ binding = "AI"</div>
       } else if (app === 'uname') {
         resElem.textContent = 'Linux edge-worker 6.1.0-edge-sockets #1 SMP Cloudflare Edge V8 x86_64 GNU/Linux';
       } else if (app === 'df') {
-        resElem.textContent = 'Filesystem      Size  Used Avail Use% Mounted on\n/dev/root        10G  1.2G  8.8G  12% /\ntmpfs           512M     0  512M   0% /tmp';
+        resElem.textContent = 'Filesystem      Size  Used Avail Use% Mounted on\\n/dev/root        10G  1.2G  8.8G  12% /\\ntmpfs           512M     0  512M   0% /tmp';
       } else if (app === 'free') {
-        resElem.textContent = '               total        used        free      shared  buff/cache   available\nMem:         1048576      128420      920156           0       12400      920156\nSwap:        2097152           0     2097152';
+        resElem.textContent = '               total        used        free      shared  buff/cache   available\\nMem:         1048576      128420      920156           0       12400      920156\\nSwap:        2097152           0     2097152';
       } else if (app === 'ls') {
         const items = wasmFs[wasmCwd] || [];
         if (args.includes('-la') || args.includes('-l')) {
-          resElem.textContent = 'drwxr-xr-x 2 user user 4096 ' + new Date().toLocaleDateString() + ' .\ndrwxr-xr-x 3 user user 4096 ' + new Date().toLocaleDateString() + ' ..\n' + items.map(f => {
+          resElem.textContent = 'drwxr-xr-x 2 user user 4096 ' + new Date().toLocaleDateString() + ' .\\ndrwxr-xr-x 3 user user 4096 ' + new Date().toLocaleDateString() + ' ..\\n' + items.map(f => {
             const isDir = Array.isArray(wasmFs[wasmCwd + '/' + f]) || Array.isArray(wasmFs['/' + f]);
             return (isDir ? 'drwxr-xr-x' : '-rw-r--r--') + ' 1 user user ' + (wasmFs[wasmCwd + '/' + f]?.length || 4096) + ' ' + new Date().toLocaleDateString() + ' ' + f;
-          }).join('\n');
+          }).join('\\n');
         } else {
           resElem.textContent = items.join('  ') || '(پوشه خالی است)';
         }
@@ -1593,9 +1593,9 @@ binding = "AI"</div>
         const target = args.find(a => !a.startsWith('-'));
         if (!target) {
           resElem.style.color = 'var(--red)';
-          resElem.textContent = `${app}: no URL specified!`;
+          resElem.textContent = \`\${app}: no URL specified!\`;
         } else {
-          resElem.textContent = `Connecting to ${target} via Cloudflare Forward Proxy...`;
+          resElem.textContent = \`Connecting to \${target} via Cloudflare Forward Proxy...\`;
           try {
             const fetchUrl = '/?url=' + encodeURIComponent(target.startsWith('http') ? target : 'https://' + target);
             const r = await fetch(fetchUrl);
@@ -1603,7 +1603,7 @@ binding = "AI"</div>
             resElem.textContent = txt;
           } catch (e) {
             resElem.style.color = 'var(--red)';
-            resElem.textContent = `${app}: error fetching: ` + e.message;
+            resElem.textContent = \`\${app}: error fetching: \` + e.message;
           }
         }
       } else {
@@ -1634,7 +1634,7 @@ binding = "AI"</div>
         const res = await fetch('/?url=' + encodeURIComponent(url), { method });
         const latency = Date.now() - start;
         const text = await res.text();
-        box.textContent = 'HTTP ' + res.status + ' ' + res.statusText + ' (' + latency + 'ms)\\n\\n' + text;
+        box.textContent = 'HTTP ' + res.status + ' ' + res.statusText + ' (' + latency + 'ms)\\\\n\\\\n' + text;
       } catch (e) {
         box.textContent = 'خطا در پروکسی: ' + e.message;
       }
@@ -1702,7 +1702,7 @@ binding = "AI"</div>
         }
         let html = '<table><thead><tr><th>نام کلید (Key)</th><th>تاریخ انقضا</th><th>عملیات</th></tr></thead><tbody>';
         for (const k of keys) {
-          html += '<tr><td style="font-weight:600">' + k.name + '</td><td>' + (k.expiration ? new Date(k.expiration*1000).toLocaleString() : 'دائمی') + '</td><td><button class="btn sec" style="padding:4px 8px;font-size:12px" onclick="viewKvKey(\\'' + k.name + '\\')">مشاهده/ویرایش</button></td></tr>';
+          html += '<tr><td style="font-weight:600">' + k.name + '</td><td>' + (k.expiration ? new Date(k.expiration*1000).toLocaleString() : 'دائمی') + '</td><td><button class="btn sec" style="padding:4px 8px;font-size:12px" onclick="viewKvKey(' + JSON.stringify(k.name) + ')">مشاهده/ویرایش</button></td></tr>';
         }
         html += '</tbody></table>';
         box.innerHTML = html;
@@ -1788,9 +1788,9 @@ binding = "AI"</div>
         });
         const data = await res.json();
         if (data.ok) {
-          box.textContent = 'نتیجه (' + data.durationMs + 'ms) [' + data.type + ']:\\n\\n' + (typeof data.result === 'object' ? JSON.stringify(data.result, null, 2) : String(data.result));
+          box.textContent = 'نتیجه (' + data.durationMs + 'ms) [' + data.type + ']:\\\\n\\\\n' + (typeof data.result === 'object' ? JSON.stringify(data.result, null, 2) : String(data.result));
         } else {
-          box.textContent = 'خطای جاوااسکریپت:\\n' + data.error + '\\n\\n' + (data.stack || '');
+          box.textContent = 'خطای جاوااسکریپت:\\\\n' + data.error + '\\\\n\\\\n' + (data.stack || '');
         }
       } catch (e) {
         box.textContent = 'خطای ارتباطی: ' + e.message;
@@ -1822,7 +1822,7 @@ binding = "AI"</div>
         });
         const data = await res.json();
         if (data.ok) {
-          box.textContent = 'HTTP ' + data.status + ' ' + data.statusText + ' (' + data.latencyMs + 'ms)\\n\\n=== Headers ===\\n' + JSON.stringify(data.headers, null, 2) + '\\n\\n=== Body ===\\n' + data.body;
+          box.textContent = 'HTTP ' + data.status + ' ' + data.statusText + ' (' + data.latencyMs + 'ms)\\\\n\\\\n=== Headers ===\\\\n' + JSON.stringify(data.headers, null, 2) + '\\\\n\\\\n=== Body ===\\\\n' + data.body;
         } else {
           box.textContent = 'خطا در ارسال: ' + data.error;
         }
