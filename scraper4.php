@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.761';
+const APP_VERSION = '10.762';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -55775,6 +55775,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"'webhook_enabled'")!==false
         &&strpos($selfSrc,'webhook_unauthorized')!==false
         &&strpos($selfSrc,'CHAT_RECEIVED_MESSAGE')!==false);
+    $add('10.762','آپدیت فوری همه غرفه‌ها با ضریب اختصاصی و گزارش روشنِ جلوگیری از کاهش قیمت',
+        version_compare(APP_VERSION,'10.762','>=')
+        &&strpos($selfSrc,'price_floor_applied')!==false
+        &&strpos($selfSrc,'جلوگیری از آپدیت ارزان‌کننده')!==false
+        &&strpos($selfSrc,'shop_adjustment')!==false
+        &&strpos($selfSrc,'حالت سری هم باید همهٔ غرفه‌های انتخاب‌شده')!==false);
     $add('10.760','ساخت جدول و مغایرت‌گیری فقط برای غرفه‌های تیک‌خورده انجام می‌شود',
         version_compare(APP_VERSION,'10.760','>=')
         &&function_exists('matrixNormalizeDestinations')
@@ -83687,6 +83693,21 @@ function s4UrgentFormatLane3ReportLine(array $rep): string {
     $inStock = !empty($rep['in_stock']);
     $stk = max(0, (int)($rep['stock'] ?? 0));
     $statusText = trim((string)($rep['status_text'] ?? ''));
+    $adj = is_array($rep['shop_adjustment'] ?? null) ? $rep['shop_adjustment'] : [];
+    $adjParts = [];
+    foreach ([['profile_pct','پروفایل'],['global_pct','باسلام'],['vendor_pct','غرفه']] as [$ak,$al]) {
+        if (array_key_exists($ak,$adj) && (float)$adj[$ak] != 0.0) {
+            $av=(float)$adj[$ak];$adjParts[]=$al.' '.($av>0?'+':'').rtrim(rtrim(number_format($av,1,'.',''),'0'),'.').'٪';
+        }
+    }
+    if ($adjParts === [] && array_key_exists('eff_pct',$adj)) {
+        $av=(float)$adj['eff_pct'];$adjParts[]='کل '.($av>0?'+':'').rtrim(rtrim(number_format($av,1,'.',''),'0'),'.').'٪';
+    }
+    $adjSeg = $adjParts ? (' | ضریب تعدیل این غرفه: '.implode(' + ',$adjParts)) : '';
+    if (!empty($rep['price_floor_applied'])) {
+        $statusText = 'به علت فعال بودن تیک «جلوگیری از آپدیت ارزان‌کننده» (اجرا شده در چت بالا)، آپدیت قیمت انجام نشد؛ قیمت فعلی حفظ شد'
+            . ($statusText !== '' ? ' · '.$statusText : '');
+    }
 
     $priceSeg = '';
     if ($cost > 0) $priceSeg .= 'خرید: ' . number_format($cost) . ' ت';
@@ -83701,6 +83722,7 @@ function s4UrgentFormatLane3ReportLine(array $rep): string {
         . ' · ' . $title
         . ' — ' . $srcLabel
         . ($priceSeg !== '' ? (' | ' . $priceSeg) : '')
+        . $adjSeg
         . ' | موجودی: ' . $stkSeg
         . ($statusText !== '' ? (' → ' . $statusText) : '')
     );
@@ -83758,6 +83780,8 @@ function s4UrgentRecordLane3Report(array $rep, ?string $queueId = null, bool $mi
                 'source_cost_toman' => (int)($savedRow['source_cost_toman'] ?? 0),
                 'before_price_toman' => (int)($savedRow['before_price_toman'] ?? 0),
                 'after_price_toman' => (int)($savedRow['after_price_toman'] ?? 0),
+                'price_floor_applied' => !empty($savedRow['price_floor_applied']),
+                'shop_adjustment' => is_array($savedRow['shop_adjustment'] ?? null) ? $savedRow['shop_adjustment'] : [],
                 'in_stock' => !empty($savedRow['in_stock']),
                 'stock' => (int)($savedRow['stock'] ?? 0),
                 'status_text' => (string)($savedRow['status_text'] ?? ''),
@@ -84429,7 +84453,14 @@ function s4UrgentSyncSingleProductToBasalam(string $profileKey, array $profile, 
     ): string {
         $stamp = s4TehranDate('Ymd_His') . '_' . substr(bin2hex(random_bytes(2)), 0, 4);
         $qFile = $qDir . '/bsl_urgent_' . $safeKey . '_' . $stamp . '.json';
-        $json = json_encode([$prepared], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        $queueProduct = $prepared;
+        if (!empty($queueProduct['forced_price_toman']) && is_array($extraRow['shop_adjustment'] ?? null)
+            && (int)($extraRow['shop_adjustment']['price'] ?? 0) > 0) {
+            $queueProduct['forced_price_toman'] = (int)$extraRow['shop_adjustment']['price'];
+            $queueProduct['price'] = (string)$queueProduct['forced_price_toman'];
+            $queueProduct['final_price'] = (string)$queueProduct['forced_price_toman'];
+        }
+        $json = json_encode([$queueProduct], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         if (!is_string($json) || @file_put_contents($qFile, $json, LOCK_EX) !== strlen($json)) return '';
         $queueId = 'bsl_urg_' . $safeKey . '_' . $now . '_' . substr(bin2hex(random_bytes(2)), 0, 4);
         $pTitle = mb_substr((string)($prepared['title'] ?? $productKey), 0, 56);
@@ -84550,11 +84581,15 @@ function s4UrgentSyncSingleProductToBasalam(string $profileKey, array $profile, 
                 'source_cost_toman' => $rawCost,
                 'before_price_toman' => (int)($upsertRes['before_price'] ?? 0),
                 'after_price_toman' => $afterBslPrice,
+                'price_floor_applied' => !empty($upsertRes['price_floor_applied']),
+                'shop_adjustment' => is_array($shopPriceInfo) ? $shopPriceInfo : [],
                 'in_stock' => !empty($prepared['in_stock']),
                 'stock' => (int)($prepared['stock'] ?? 0),
                 'synced' => $okImmediate,
                 'queued' => false,
-                'status_text' => $okImmediate ? 'آپدیت فوری باسلام انجام شد' : ('خطا: ' . (string)($upsertRes['error'] ?? 'نامشخص')),
+                'status_text' => !empty($upsertRes['price_floor_applied'])
+                    ? 'به علت فعال بودن تیک «جلوگیری از آپدیت ارزان‌کننده» (اجرا شده در چت بالا)، آپدیت قیمت انجام نشد؛ قیمت فعلی حفظ شد'
+                    : ($okImmediate ? 'آپدیت فوری باسلام انجام شد' : ('خطا: ' . (string)($upsertRes['error'] ?? 'نامشخص'))),
                 'error' => $okImmediate ? '' : (string)($upsertRes['error'] ?? ''),
             ], $doneQid, true);
         }
@@ -84601,13 +84636,25 @@ function s4UrgentSyncSingleProductToBasalam(string $profileKey, array $profile, 
             $qid = $enqueueUrgentRow([
                 'shop_vendor_id' => (int)($sh['vendor_id'] ?? 0),
                 'shop_name' => (string)($sh['shop_name'] ?? ''),
+                'shop_adjustment' => (function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0) ? bslShopPriceForProfile($profile, $prepared['price'], $sh, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [],
                 'shop_fanout_group' => $groupId,
             ], 'waiting');
             if ($qid !== '') $qids[] = $qid;
         }
     } else {
-        $qid = $enqueueUrgentRow([], 'waiting');
-        if ($qid !== '') $qids[] = $qid;
+        /* v10.762: حالت سری هم باید همهٔ غرفه‌های انتخاب‌شده را طی کند؛ ردیفِ
+           خالی قبلی فقط غرفهٔ پیش‌فرض را می‌فرستاد. هر ردیف ضریب همان غرفه را
+           همراه دارد تا در گزارش لین۳ نیز قابل مشاهده باشد. */
+        foreach ($allShops as $sh) {
+            $shopAdj = (function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0)
+                ? bslShopPriceForProfile($profile, $prepared['price'], $sh, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [];
+            $qid = $enqueueUrgentRow([
+                'shop_vendor_id' => (int)($sh['vendor_id'] ?? 0),
+                'shop_name' => (string)($sh['shop_name'] ?? ''),
+                'shop_adjustment' => $shopAdj,
+            ], 'waiting');
+            if ($qid !== '') $qids[] = $qid;
+        }
     }
 
     $kicked = [];
@@ -84627,6 +84674,7 @@ function s4UrgentSyncSingleProductToBasalam(string $profileKey, array $profile, 
             'source_url' => $srcUrl,
             'source_cost_toman' => $rawCost,
             'after_price_toman' => $estShopPrice,
+            'shop_adjustment' => (!empty($allShops) && function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0) ? bslShopPriceForProfile($profile, $prepared['price'], $allShops[0], (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [],
             'in_stock' => !empty($prepared['in_stock']),
             'stock' => (int)($prepared['stock'] ?? 0),
             'synced' => false,
@@ -85128,7 +85176,14 @@ function s4UrgentSyncProcurementCandidateToBasalam(array $bestOpt, array $itemHi
     ): string {
         $stamp = s4TehranDate('Ymd_His') . '_' . substr(bin2hex(random_bytes(2)), 0, 4);
         $qFile = $qDir . '/bsl_urgent_' . $safeKey . '_' . $stamp . '.json';
-        $json = json_encode([$prepared], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        $queueProduct = $prepared;
+        if (!empty($queueProduct['forced_price_toman']) && is_array($extraRow['shop_adjustment'] ?? null)
+            && (int)($extraRow['shop_adjustment']['price'] ?? 0) > 0) {
+            $queueProduct['forced_price_toman'] = (int)$extraRow['shop_adjustment']['price'];
+            $queueProduct['price'] = (string)$queueProduct['forced_price_toman'];
+            $queueProduct['final_price'] = (string)$queueProduct['forced_price_toman'];
+        }
+        $json = json_encode([$queueProduct], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         if (!is_string($json) || @file_put_contents($qFile, $json, LOCK_EX) !== strlen($json)) return '';
         $queueId = 'bsl_urg_' . $safeKey . '_' . $now . '_' . substr(bin2hex(random_bytes(2)), 0, 4);
         $pTitle = mb_substr((string)($prepared['title'] ?? $productKey), 0, 52);
@@ -85204,8 +85259,13 @@ function s4UrgentSyncProcurementCandidateToBasalam(array $bestOpt, array $itemHi
 
         $upsertRes = ['ok' => false, 'error' => 'غرفه باسلام در دسترس نیست'];
         if ($targetShop) {
+            $targetPriceForShop = $targetPrice;
+            if (function_exists('bslShopPriceFor') && $targetPrice > 0) {
+                $spTarget = bslShopPriceFor($targetPrice, $targetShop, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0));
+                $targetPriceForShop = max(0, (int)($spTarget['price'] ?? $targetPrice));
+            }
             $upsertOpts = [
-                'forced_price_toman' => $targetPrice,
+                'forced_price_toman' => $targetPriceForShop,
                 'force_all' => true,
                 'only_changed' => false,
                 'price_only_increase' => s4PriceOnlyIncreaseEnabled(),
@@ -85241,12 +85301,17 @@ function s4UrgentSyncProcurementCandidateToBasalam(array $bestOpt, array $itemHi
                 'source_url' => $srcUrl,
                 'source_cost_toman' => $srcCost,
                 'before_price_toman' => (int)($upsertRes['before_price'] ?? $bestOpt['own_shop_row']['price'] ?? 0),
-                'after_price_toman' => $targetPrice,
+                'after_price_toman' => (int)($targetPriceForShop ?? $targetPrice),
+                'price_floor_applied' => !empty($upsertRes['price_floor_applied']),
+                'shop_adjustment' => is_array($targetShop) && function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0
+                    ? bslShopPriceFor($targetPrice, $targetShop, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [],
                 'in_stock' => !empty($prepared['in_stock']),
                 'stock' => (int)($prepared['stock'] ?? 0),
-                'synced' => $okImmediate,
+                'synced' => $okImmediate && empty($upsertRes['price_floor_applied']),
                 'queued' => false,
-                'status_text' => $okImmediate ? 'آپدیت فوری باسلام (بررسی واجد شرایط) انجام شد' : ('خطا: ' . (string)($upsertRes['error'] ?? 'نامشخص')),
+                'status_text' => !empty($upsertRes['price_floor_applied'])
+                    ? 'به علت فعال بودن تیک «جلوگیری از آپدیت ارزان‌کننده» (اجرا شده در چت بالا)، آپدیت قیمت انجام نشد؛ قیمت فعلی حفظ شد'
+                    : ($okImmediate ? 'آپدیت فوری باسلام (بررسی واجد شرایط) انجام شد' : ('خطا: ' . (string)($upsertRes['error'] ?? 'نامشخص'))),
                 'error' => $okImmediate ? '' : (string)($upsertRes['error'] ?? ''),
             ], $doneQid, true);
         }
@@ -85287,13 +85352,24 @@ function s4UrgentSyncProcurementCandidateToBasalam(array $bestOpt, array $itemHi
             $qid = $enqueueRow([
                 'shop_vendor_id' => (int)($sh['vendor_id'] ?? 0),
                 'shop_name' => (string)($sh['shop_name'] ?? ''),
+                'shop_adjustment' => (function_exists('bslShopPriceFor') && $targetPrice > 0) ? bslShopPriceFor($targetPrice, $sh, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [],
                 'shop_fanout_group' => $groupId,
             ], 'waiting');
             if ($qid !== '') $qids[] = $qid;
         }
     } else {
-        $qid = $enqueueRow([], 'waiting');
-        if ($qid !== '') $qids[] = $qid;
+        /* v10.762: حتی در حالت سری، هر غرفه ردیف مستقل با ضریب خودش دارد؛
+           ردیف خالی قبلی فقط مقصد پیش‌فرض را پوشش می‌داد. */
+        foreach ($allShops as $sh) {
+            $shopAdj = (function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0)
+                ? bslShopPriceFor($targetPrice, $sh, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [];
+            $qid = $enqueueRow([
+                'shop_vendor_id' => (int)($sh['vendor_id'] ?? 0),
+                'shop_name' => (string)($sh['shop_name'] ?? ''),
+                'shop_adjustment' => $shopAdj,
+            ], 'waiting');
+            if ($qid !== '') $qids[] = $qid;
+        }
     }
 
     $kicked = [];
@@ -85311,6 +85387,8 @@ function s4UrgentSyncProcurementCandidateToBasalam(array $bestOpt, array $itemHi
             'source_cost_toman' => $srcCost,
             'before_price_toman' => (int)($bestOpt['own_shop_row']['price'] ?? 0),
             'after_price_toman' => $targetPrice,
+            'shop_adjustment' => (!empty($allShops) && function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0)
+                ? bslShopPriceFor($targetPrice, $allShops[0], (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [],
             'in_stock' => !empty($prepared['in_stock']),
             'stock' => (int)($prepared['stock'] ?? 0),
             'synced' => false,
@@ -97919,7 +97997,10 @@ if(($_bslLane==='urgent'||!empty($pd[0]['_urgent_meta'])||!empty($nextEntry['urg
     $uStk=(int)($uDet['after_stock']??$uMeta['stock']??(!empty($pd[0]['in_stock'])?max(1,(int)($pd[0]['stock']??1)):0));
     $uInStk=isset($uMeta['in_stock'])?!empty($uMeta['in_stock']):($uStk>0);
     $uKind=(string)($uMeta['kind']??(str_contains((string)($nextEntry['trigger']??''),'order')?'order':(str_contains((string)($nextEntry['trigger']??''),'chat')?'chat':'manual')));
-    $uStatusTxt=($sent+$updated)>0?'آپدیت در باسلام انجام شد':($skipped>0?'بدون تغییر در باسلام':'خطا: '.(string)($uDet['error']??$uDet['reason']??'ناموفق'));
+    $uFloorApplied=!empty($uDet['price_floor_applied']);
+    $uStatusTxt=$uFloorApplied
+        ? 'به علت فعال بودن تیک «جلوگیری از آپدیت ارزان‌کننده» (اجرا شده در چت بالا)، آپدیت قیمت انجام نشد؛ قیمت فعلی حفظ شد'
+        : (($sent+$updated)>0?'آپدیت در باسلام انجام شد':($skipped>0?'بدون تغییر در باسلام':'خطا: '.(string)($uDet['error']??$uDet['reason']??'ناموفق')));
     $urgRepPayload=[
         'kind'=>$uKind,
         'ref'=>(string)($uMeta['ref']??''),
@@ -97936,7 +98017,9 @@ if(($_bslLane==='urgent'||!empty($pd[0]['_urgent_meta'])||!empty($nextEntry['urg
         'after_price_toman'=>$uAft,
         'in_stock'=>$uInStk,
         'stock'=>$uStk,
-        'synced'=>($sent+$updated)>0,
+        'price_floor_applied'=>$uFloorApplied,
+        'shop_adjustment'=>is_array($nextEntry['shop_adjustment']??null)?$nextEntry['shop_adjustment']:[],
+        'synced'=>($sent+$updated)>0&&!$uFloorApplied,
         'queued'=>false,
         'status_text'=>$uStatusTxt,
         'error'=>$fail>0?(string)($uDet['error']??''):'',
