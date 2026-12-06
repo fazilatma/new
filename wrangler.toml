@@ -2,6 +2,7 @@
 name = "sherafat2"
 main = "realty-worker/src/index.js"
 compatibility_date = "2026-12-06"
+workers_dev = true
 
 [assets]
 directory = "./realty-worker/public"
