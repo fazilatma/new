@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.762';
+const APP_VERSION = '10.763';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -37386,13 +37386,20 @@ function bslParallelBatchWindow(array $products,int $baseIndex,array $shops,arra
             else{$base=(int)preg_replace('/[^0-9]/','',(string)($p['final_price']??0));if($base<=0)continue;$pf=bslShopPriceFor($base,$sh,$round);}
             $price=(int)($pf['price']??0);if($price<=0)continue;if((string)($p['price_unit']??'')!=='rial')$price*=10;
             if(!bslIsRealisticPriceRial($price))continue;
+            $priceFloorApplied=false;
+            if(function_exists('s4PriceOnlyIncreaseEnabled')&&s4PriceOnlyIncreaseEnabled()){
+                $oldRial=0;
+                foreach(['price_rial','primary_price','price'] as $__pk){$__pv=(int)($lr[$__pk]??0);if($__pv>0){$oldRial=$__pv;break;}}
+                if($oldRial<=0&&is_array($mxRow??null))foreach(['price_rial','primary_price','price'] as $__pk){$__pv=(int)($mxRow[$__pk]??0);if($__pv>0){$oldRial=$__pv;break;}}
+                if($oldRial>0&&$price<$oldRial){$price=$oldRial;$priceFloorApplied=true;}
+            }
             if($matchedByLedger&&bslSkipUnchanged($mk,$id,$price,$stock,$lr,$wantWeight,!empty($opts['force_all']),$title)){
-                bslSkipCount(1);$results[$abs][$vid]=['ok'=>true,'id'=>$id,'action'=>'unchanged','skipped'=>true,'batch_window'=>true];continue;
+                bslSkipCount(1);$results[$abs][$vid]=['ok'=>true,'id'=>$id,'action'=>'unchanged','skipped'=>true,'price_floor_applied'=>$priceFloorApplied,'batch_window'=>true];continue;
             }
             $row=['id'=>$id,'primary_price'=>$price,'stock'=>$stock,'status'=>$stock>0?2976:3790,'preparation_days'=>$prep,'weight'=>$weight,'package_weight'=>$pkg];
             bslApplyContent($row,$p);
             $_mv=bslBuildVariantsPayload($p,$price,$stock);
-            $metaItem=['abs'=>$abs,'vid'=>$vid,'tk'=>$tk,'id'=>$id,'mk'=>$mk,'title'=>$title,'price'=>$price,'stock'=>$stock,'weight'=>$wantWeight,'variants_repaired'=>0];
+            $metaItem=['abs'=>$abs,'vid'=>$vid,'tk'=>$tk,'id'=>$id,'mk'=>$mk,'title'=>$title,'price'=>$price,'stock'=>$stock,'weight'=>$wantWeight,'variants_repaired'=>0,'price_floor_applied'=>$priceFloorApplied];
             if($_mv){
                 $variantReads[$id]=['tk'=>$tk,'m'=>'GET','ep'=>'products/'.$id,'d'=>null];
                 $variantPending[]=['row'=>$row,'mv'=>$_mv,'meta'=>$metaItem];
@@ -37436,7 +37443,7 @@ function bslParallelBatchWindow(array $products,int $baseIndex,array $shops,arra
             'ok'=>true,'id'=>(int)$m['id'],'action'=>'updated',
             'update_reason'=>$repN>0?'آپدیت گروهی با تنوع':'آپدیت گروهی پنجره‌ای',
             'changes_detail'=>$repN>0?'batch-updates چندمحصولی ('.$repN.' تنوع)':'batch-updates چندمحصولی',
-            'variants_repaired'=>$repN,'batch_window'=>true,
+            'variants_repaired'=>$repN,'price_floor_applied'=>!empty($m['price_floor_applied']),'batch_window'=>true,
         ];
         $mr=['key'=>(string)$m['mk'],'remote_id'=>(int)$m['id'],'title'=>(string)$m['title'],'price_rial'=>(int)$m['price'],'stock'=>(int)$m['stock']];
         if((int)$m['weight']>0)$mr['weight_g']=(int)$m['weight'];
@@ -37595,6 +37602,17 @@ function bslParallelLookupAndCreateWindow(array $products, int $baseIndex, array
         if (isset($foundRows[$cKey])) {
             $ex = $foundRows[$cKey];
             $exId = (int)($ex['id'] ?? 0);
+            $priceFloorApplied = false;
+            if (function_exists('s4PriceOnlyIncreaseEnabled') && s4PriceOnlyIncreaseEnabled()) {
+                $oldRial = 0;
+                foreach (['primary_price','price_rial','price'] as $__pk) {
+                    $__pv=(int)($ex[$__pk]??0); if($__pv>0){$oldRial=$__pv;break;}
+                }
+                if ($oldRial > 0 && (int)$cand['price'] < $oldRial) {
+                    $cand['price'] = $oldRial;
+                    $priceFloorApplied = true;
+                }
+            }
             if ($exId <= 0) continue;
             $exSt = (int)($ex['status'] ?? 0);
             if (in_array($exSt, $sensitiveSt, true)) continue;
@@ -37609,7 +37627,7 @@ function bslParallelLookupAndCreateWindow(array $products, int $baseIndex, array
                 'weight' => $cand['weight'], 'package_weight' => $cand['pkgW']];
             bslApplyContent($row, $p);
             $metaItem = ['abs' => $abs, 'vid' => $vid, 'tk' => $cand['tk'], 'id' => $exId, 'mk' => $cand['mk'],
-                'title' => $cand['title'], 'price' => $cand['price'], 'stock' => $cand['stock'], 'weight' => $cand['wantWG'], 'variants_repaired' => 0];
+                'title' => $cand['title'], 'price' => $cand['price'], 'stock' => $cand['stock'], 'weight' => $cand['wantWG'], 'variants_repaired' => 0, 'price_floor_applied' => $priceFloorApplied];
             $_mv = bslBuildVariantsPayload($p, $cand['price'], $cand['stock']);
             if ($_mv) {
                 $rVars = bslRemoteVariantRows($ex);
@@ -37672,7 +37690,7 @@ function bslParallelLookupAndCreateWindow(array $products, int $baseIndex, array
                     'ok' => true, 'id' => (int)$m['id'], 'action' => 'updated',
                     'update_reason' => $repN > 0 ? 'آپدیت گروهی با تنوع' : 'آپدیت گروهی پنجره‌ای',
                     'changes_detail' => $repN > 0 ? 'batch-updates چندمحصولی (' . $repN . ' تنوع)' : 'batch-updates چندمحصولی',
-                    'variants_repaired' => $repN, 'batch_window' => true,
+                    'variants_repaired' => $repN, 'price_floor_applied' => !empty($m['price_floor_applied']), 'batch_window' => true,
                 ];
                 if ((string)$m['mk'] !== '') {
                     $mr = ['key' => (string)$m['mk'], 'remote_id' => (int)$m['id'], 'title' => (string)$m['title'],
@@ -38175,6 +38193,7 @@ function bslUpsertManyShops(array $p, array $shops, array $opts, int $conc = 4):
         if ($__stopNow) { $out[(int)$vid] = ['ok' => false, 'stopped' => true, 'error' => 'stopped']; continue; }
         bslLongOperationStage('single_shop_fallback',8,9,'ترمیم '.((string)($sh['shop_name']??'غرفهٔ '.$vid)));
         $__oneOpts=$opts;
+        if (!array_key_exists('price_only_increase',$__oneOpts)) $__oneOpts['price_only_increase']=s4PriceOnlyIncreaseEnabled();
         $one = bslUpsertToShop($p, $sh, $__oneOpts);
         $out[(int)$vid] = $one;
         if ((int)($one['error_code'] ?? 0) === 403) {
@@ -55775,6 +55794,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"'webhook_enabled'")!==false
         &&strpos($selfSrc,'webhook_unauthorized')!==false
         &&strpos($selfSrc,'CHAT_RECEIVED_MESSAGE')!==false);
+    $add('10.763','مسیر batch پنجره‌ای لین۳ نیز تیک جلوگیری از کاهش قیمت را اعمال می‌کند',
+        version_compare(APP_VERSION,'10.763','>=')
+        &&strpos($selfSrc,'function bslParallelBatchWindow')!==false
+        &&strpos($selfSrc,'$priceFloorApplied=false'.';')!==false
+        &&strpos($selfSrc,"'price_floor_applied'=>!empty(\$m['price_floor_applied'])")!==false
+        &&strpos($selfSrc,'s4PriceOnlyIncreaseEnabled()')!==false);
     $add('10.762','آپدیت فوری همه غرفه‌ها با ضریب اختصاصی و گزارش روشنِ جلوگیری از کاهش قیمت',
         version_compare(APP_VERSION,'10.762','>=')
         &&strpos($selfSrc,'price_floor_applied')!==false
