@@ -579,6 +579,16 @@ tailwind.config = {
           </div>
         </div>
         <div class="glass card p-5">
+          <h3 class="font-black mb-3">🔍 گزارش عیب‌یابی امن</h3>
+          <p class="text-xs leading-6 mb-3">در Cloudflare ← Worker حسابدار ← Settings ← Variables and Secrets، یک Secret با نام <code dir="ltr">DIAGNOSTICS_TOKEN</code> و مقدار تصادفی ۳۲ تا ۲۵۶ کاراکتر بسازید. تغییر را Deploy کنید. این کلید را در چت نفرستید.</p>
+          <div class="flex flex-col gap-2 mb-3">
+            <label class="text-xs">کلید دسترسی (فقط در حافظه موقت این صفحه)<input id="diagnostics-token" class="inp" type="password" autocomplete="off" dir="ltr" maxlength="256"></label>
+            <button type="button" class="btn btn-soft" onclick="generateDiagnosticKey()">ساخت کلید تصادفی برای کپی در Cloudflare</button>
+            <label class="text-xs">شناسه داخلی سفارش (اختیاری؛ خالی = همه سفارش‌ها)<input id="diagnostics-order" class="inp" type="number" min="1" step="1"></label>
+            <button id="diagnostics-download" type="button" class="btn btn-primary" onclick="downloadDiagnostics()">⬇ دانلود فایل عیب‌یابی بدون مشخصات اشخاص</button>
+            <p id="diagnostics-result" class="text-xs leading-6" role="status"></p>
+          </div>
+          <p class="text-xs text-amber-600 leading-6 mb-4">فایل شامل ارقام مالی و شناسه‌های داخلی است؛ قبل از ارسال بررسی کنید. نام و تلفن مشتری، توضیحات و رمز اتصال‌ها حذف می‌شود. این محافظ فقط برای اندپوینت عیب‌یابی است؛ برای امنیت کل برنامه، دسترسی دامنه و APIهای فعلی را جداگانه محدود کنید.</p>
           <h3 class="font-black mb-3">💾 مدیریت داده‌ها</h3>
           <div class="flex flex-col gap-2 text-sm">
             <button class="btn btn-soft justify-center" onclick="backupJSON()">⬇ دانلود بکاپ کامل (JSON)</button>
@@ -619,7 +629,7 @@ tailwind.config = {
 'use strict';
 /* ═══════════════ ابزارهای عمومی ═══════════════ */
 const $ = (s) => document.querySelector(s);
-const APP_VER = '1.23.0';
+const APP_VER = '1.24.0';
 const $$ = (s) => [...document.querySelectorAll(s)];
 const FA_D = '۰۱۲۳۴۵۶۷۸۹';
 const toFa = (x) => String(x).replace(/[0-9]/g, (d) => FA_D[d]);
@@ -2326,6 +2336,41 @@ function wipeAll() {
 }
 
 /* ═══════════════ تنظیمات ═══════════════ */
+function generateDiagnosticKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const token = Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
+  $('#diagnostics-token').value = token;
+  openModal({title:'کلید خصوصی عیب‌یابی',body:`<p class="text-xs mb-3">فقط در Secret با نام DIAGNOSTICS_TOKEN در Cloudflare کپی کنید؛ در چت یا لینک قرار ندهید.</p><input class="inp num" dir="ltr" readonly value="${token}" onclick="this.select()">`,buttons:[{label:'بستن',onClick:()=>{closeModal();$('#modal-body').textContent='';}}]});
+}
+async function downloadDiagnostics() {
+  const key=$('#diagnostics-token').value.trim(), orderId=$('#diagnostics-order').value.trim();
+  const status=$('#diagnostics-result'),btn=$('#diagnostics-download');
+  if(key.length<32||key.length>256){status.textContent='کلید معتبر را از تنظیمات خصوصی خود وارد کنید';return;}
+  if(orderId && (!Number.isSafeInteger(Number(orderId))||Number(orderId)<1)){status.textContent='شناسه سفارش باید عدد صحیح مثبت باشد';return;}
+  btn.disabled=true;
+  try {
+    let after=0, output=null;
+    do {
+      const params=new URLSearchParams({limit:'500',after:String(after)});if(orderId)params.set('order_id',orderId);
+      const r=await fetch('/api/diagnostics?'+params,{headers:{Authorization:'Bearer '+key},cache:'no-store',signal:AbortSignal.timeout(30000)});
+      if(!r.ok)throw new Error(r.status===401?'کلید دسترسی اشتباه است':r.status===503?'اندپوینت فعال نیست؛ Secret و اتصال دیتابیس را بررسی کنید':r.status===404?'سفارش یافت نشد':'دریافت گزارش ناموفق بود؛ دوباره تلاش کنید');
+      const page=await r.json();
+      if(!output) output={...page,orders:[],page_summaries:[],export_started_at:new Date().toISOString()};
+      output.orders.push(...page.orders);output.page_summaries.push(page.summary);
+      status.textContent=fmtN(output.orders.length)+' سفارش دریافت شد…';
+      if(!page.pagination.has_more)break;
+      if(!Number.isSafeInteger(page.pagination.next_after)||page.pagination.next_after<=after)throw new Error('خطا در صفحه‌بندی گزارش');
+      after=page.pagination.next_after;
+    }while(true);
+    delete output.summary;delete output.pagination;
+    output.export_completed_at=new Date().toISOString();output.total_exported=output.orders.length;
+    output.consistency_note='Live read across pages; pause editing and sync for a stable multi-page export.';
+    download('diagnostics-'+isoToday()+'.json',JSON.stringify(output,null,2),'application/json');
+    status.textContent='فایل آماده است؛ پس از بررسی، آن را همراه شرح مشکل ارسال کنید. کلید را ارسال نکنید.';
+  }catch(e){status.textContent=e.message;}
+  finally {btn.disabled=false;$('#diagnostics-token').value='';}
+}
+
 async function saveSettings() {
   state.settings.shop_name = $('#s-shop').value.trim();
   state.settings.comm_basalam = N($('#s-cb').value);

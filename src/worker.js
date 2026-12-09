@@ -165,6 +165,7 @@ function d1Store(db) {
       ]);
       return {restored: results[1].meta?.changes || 0, orders_moved: results[0].meta?.changes || 0};
     },
+    diagnosticOrders: (after, limit) => all('SELECT * FROM orders WHERE id > ? ORDER BY id ASC LIMIT ?', [after, limit]),
     list: (t) => all(`SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000`),
     findBy: (t, f, v) => get(`SELECT * FROM ${t} WHERE ${f} = ? LIMIT 1`, [v]),
     insert: async (t, obj) => {
@@ -1103,6 +1104,90 @@ async function runScheduled(env) {
   }
 }
 
+/* Support diagnostics: explicit allowlists, no credentials/customer identity, no writes. */
+const DIAGNOSTIC_NUMBERS = ['quantity','unit_sale','unit_cost','discount','shipping_cost','shipping_rev','packaging_cost','commission','ads_cost','other_cost','owner_share_pct','credit_fee_pct','owner_paid_amount'];
+function diagnosticResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {status, headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
+}
+async function diagnosticAuthorized(req, configured) {
+  if (typeof configured !== 'string' || !/^[^\s]{32,256}$/.test(configured)) return false;
+  const match = (req.headers.get('authorization') || '').match(/^Bearer ([^\s]{32,256})$/);
+  if (!match) return false;
+  const digest = async s => new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
+  const [a,b] = await Promise.all([digest(match[1]),digest(configured)]);
+  let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;
+}
+function diagnosticOrder(raw) {
+  const o = {id:num(raw.id),booth_id:raw.booth_id == null ? null : num(raw.booth_id),supplier_id:raw.supplier_id == null ? null : num(raw.supplier_id)};
+  const flags=[];
+  for(const field of DIAGNOSTIC_NUMBERS) {
+    o[field] = raw[field] == null ? null : num(raw[field]);
+    if(raw[field] != null && !Number.isFinite(Number(raw[field])))flags.push('invalid_'+field);
+  }
+  o.source = ['basalam','website','manual'].includes(raw.source) ? raw.source : 'unknown';
+  o.status = ['pending','confirmed','shipped','delivered','cancelled','returned'].includes(raw.status) ? raw.status : 'unknown';
+  o.order_date = /^\d{4}-\d{2}-\d{2}$/.test(raw.order_date || '') ? raw.order_date : null;
+  o.is_independent = +raw.is_independent === 1;
+  o.owner_payment_mode = raw.owner_payment_mode === 'credit' ? 'credit' : 'cash';
+  const q = num(o.quantity) || 1;
+  const purchase = num(o.unit_cost)*q;
+  const revenue = o.status === 'returned' ? 0 : num(o.unit_sale)*q-num(o.discount)+num(o.shipping_rev);
+  const cost = purchase+num(o.shipping_cost)+num(o.packaging_cost)+num(o.commission)+num(o.ads_cost)+num(o.other_cost);
+  const profit = revenue-cost;
+  const counted = o.status !== 'cancelled';
+  const ready = purchase>0;
+  const share = counted && ready ? profit*num(o.owner_share_pct)/100 : 0;
+  const cashDue = counted && ready ? purchase+share : 0;
+  const fee = o.owner_payment_mode === 'credit' ? Math.round(Math.max(0,cashDue)*num(o.credit_fee_pct)/100) : 0;
+  const owner = o.is_independent ? {purchase,ready,company_profit:share,owner_profit:counted&&ready?profit-share-fee:0,cash_due:cashDue,credit_fee:fee,payable:cashDue+fee,balance:cashDue+fee-num(o.owner_paid_amount)} : null;
+  if(!o.order_date)flags.push('invalid_order_date');
+  if(!(num(o.quantity)>0))flags.push('nonpositive_quantity');
+  if(!ready)flags.push('missing_purchase_cost');
+  if(o.is_independent && (o.owner_share_pct==null||o.owner_share_pct<0||o.owner_share_pct>100))flags.push('invalid_owner_share_snapshot');
+  if(o.is_independent && (o.credit_fee_pct==null||o.credit_fee_pct<0||o.credit_fee_pct>100))flags.push('invalid_credit_fee_snapshot');
+  if(o.is_independent && !o.booth_id)flags.push('missing_owner_booth');
+  return {...o,calculated:{retail:{revenue,cost,profit},included_in_totals:counted,owner,
+    company_profit:counted?(owner?share:profit):0},flags};
+}
+async function buildDiagnostics(store, {after,limit,orderId}) {
+  const rows=orderId ? [await store.findBy('orders','id',orderId)].filter(Boolean) : await store.diagnosticOrders(after,limit+1);
+  if(orderId&&!rows.length)return null;
+  const hasMore=!orderId&&rows.length>limit;
+  const orders=rows.slice(0,limit).map(diagnosticOrder);
+  const [booths,integrations] = await Promise.all([store.list('booths'),store.list('integrations')]);
+  const settings={};
+  for(const k of ['comm_basalam','comm_website','owner_credit_fee_pct']) {
+    const v=await store.getSetting(k);settings[k]=v==null?(k==='owner_credit_fee_pct'?5:0):num(v);
+  }
+  settings.cost_mode=await store.getSetting('cost_mode')==='total'?'total':'unit';
+  const boothIds=new Set(booths.map(b=>num(b.id)));
+  for(const o of orders)if(o.booth_id&&!boothIds.has(o.booth_id))o.flags.push('booth_not_found_in_context');
+  return {ok:true,format:'hesabdar-diagnostics-v1',app_version:'1.24.0',generated_at:nowISO(),
+    privacy:{customer_identity:false,notes:false,credentials:false,contains_financial_data:true},
+    pagination:{after,limit,has_more:hasMore,next_after:hasMore?orders[orders.length-1].id:null},
+    calculation_rules:{storage:'per_unit',returned:'zero_revenue_keep_costs',cancelled:'excluded',credit_fee:'add_percentage_not_gross_up',owner_rates:'historical_snapshot',summary_scope:'this_page_only'},
+    summary:{orders:orders.length,flagged:orders.filter(o=>o.flags.length).length,
+      company_owned_profit:orders.filter(o=>!o.is_independent).reduce((s,o)=>s+o.calculated.company_profit,0),
+      independent_company_profit:orders.filter(o=>o.is_independent).reduce((s,o)=>s+o.calculated.company_profit,0)},
+    orders,settings,context_limit:5000,
+    booths:booths.map(b=>({id:num(b.id),is_independent:!!num(b.is_independent),owner_share_pct:num(b.owner_share_pct),comm_pct:num(b.comm_pct),ship_single:num(b.ship_single),ship_multi:num(b.ship_multi)})),
+    integrations:integrations.map(i=>({id:num(i.id),booth_id:i.booth_id==null?null:num(i.booth_id),type:['basalam','woo'].includes(i.type)?i.type:'unknown',auto_sync:!!num(i.auto_sync),sync_every_min:num(i.sync_every_min),last_sync_at:/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(i.last_sync_at||'')?i.last_sync_at:null}))};
+}
+async function handleDiagnostics(req, env, url) {
+  if(req.method!=='GET')return diagnosticResponse({ok:false,error:'read_only_endpoint'},405);
+  if(typeof env.DIAGNOSTICS_TOKEN!=='string'||!/^[^\s]{32,256}$/.test(env.DIAGNOSTICS_TOKEN))return diagnosticResponse({ok:false,error:'diagnostics_disabled',message:'Configure DIAGNOSTICS_TOKEN (32–256 characters) in Cloudflare Worker secrets.'},503);
+  if(!await diagnosticAuthorized(req,env.DIAGNOSTICS_TOKEN))return diagnosticResponse({ok:false,error:'unauthorized'},401);
+  if(!env.DB)return diagnosticResponse({ok:false,error:'no_db'},503);
+  const after=Number(url.searchParams.get('after')||0),limit=Number(url.searchParams.get('limit')||200);
+  const orderId=url.searchParams.has('order_id')?Number(url.searchParams.get('order_id')):null;
+  if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<1||limit>500||(orderId!==null&&(!Number.isSafeInteger(orderId)||orderId<1||after!==0)))return diagnosticResponse({ok:false,error:'invalid_pagination'},400);
+  try {
+    // No migrate(), inserts, updates, or upstream sync calls in this endpoint.
+    const data=await buildDiagnostics(d1Store(env.DB),{after,limit,orderId});
+    return data?diagnosticResponse(data):diagnosticResponse({ok:false,error:'order_not_found'},404);
+  } catch {return diagnosticResponse({ok:false,error:'diagnostics_failed',message:'Open the app to initialize its database, then retry.'},500);}
+}
+
 /* ─── روتر ─── */
 async function handleApi(req, store, url) {
   const method = req.method;
@@ -1245,6 +1330,8 @@ async function handleApi(req, store, url) {
 export default {
   async fetch(req, env = {}) {
     const url = new URL(req.url);
+
+    if (url.pathname === '/api/diagnostics' || url.pathname === '/api/diagnostics/') return handleDiagnostics(req, env, url);
 
     if (req.method === 'OPTIONS') {
       return new Response(null, {
