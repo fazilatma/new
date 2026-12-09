@@ -619,7 +619,7 @@ tailwind.config = {
 'use strict';
 /* ═══════════════ ابزارهای عمومی ═══════════════ */
 const $ = (s) => document.querySelector(s);
-const APP_VER = '1.22.0';
+const APP_VER = '1.23.0';
 const $$ = (s) => [...document.querySelectorAll(s)];
 const FA_D = '۰۱۲۳۴۵۶۷۸۹';
 const toFa = (x) => String(x).replace(/[0-9]/g, (d) => FA_D[d]);
@@ -1622,7 +1622,7 @@ function renderOwnerManagers() {
     const conns = state.integrations.filter(c => String(c.booth_id) === String(b.id) && c.type === 'basalam');
     return `<div class="glass card p-4"><h3 class="font-black">${esc(b.owner_name || b.name)} • ${esc(b.name)}</h3>
       <p class="text-xs my-2">${esc(b.owner_phone || '')} • سهم مجموعه از سود: ${fmtN(b.owner_share_pct)}٪</p>
-      <div class="flex flex-wrap gap-2 mb-2"><button class="btn btn-soft" onclick="ownerBoothModal('${b.id}')">ویرایش غرفه‌دار / درصد</button><button class="btn btn-primary" onclick="go('integrations')">مدیریت اتصال‌ها</button><button class="btn btn-soft" onclick="go('owners');$('#ow-booth').value='${b.id}';renderOwners()">سفارش‌ها</button></div>
+      <div class="flex flex-wrap gap-2 mb-2"><button class="btn btn-soft" onclick="ownerBoothModal('${b.id}')">ویرایش غرفه‌دار / درصد</button><button class="btn btn-primary" onclick="go('integrations')">مدیریت اتصال‌ها</button><button class="btn btn-soft" onclick="restoreOwnerBooth('${b.id}')">↩ بازگرداندن به غرفه‌های اصلی</button><button class="btn btn-soft" onclick="go('owners');$('#ow-booth').value='${b.id}';renderOwners()">سفارش‌ها</button></div>
       ${conns.map(c => `<div class="rounded-xl bg-slate-100 dark:bg-white/5 p-3 mt-2 text-xs"><b>${esc(c.name || c.vendor_title || 'اتصال باسلام')}</b> • ${esc(c.token_hint || 'توکن ذخیره شده')}
         <div class="flex flex-wrap gap-2 mt-2"><button class="btn btn-soft" onclick="syncOwnerToken('${c.id}',this)">🔄 سینک</button><button class="btn btn-soft" onclick="editInteg('${c.id}')">ویرایش اتصال / توکن</button><button class="btn btn-danger" onclick="removeOwnerToken('${c.id}')">حذف توکن</button><label>خودکار <input type="checkbox" ${+c.auto_sync ? 'checked' : ''} onchange="toggleAuto('${c.id}',this.checked)"></label></div><p>${esc(c.last_status || '')}</p></div>`).join('') || '<p class="text-xs text-amber-600">هنوز توکنی اضافه نشده است.</p>'}</div>`;
   }).join('') || emptyBox('هنوز غرفه‌دار خودفرما اضافه نشده است');
@@ -1632,6 +1632,28 @@ async function saveOwnerFee() {
   if (!Number.isFinite(fee) || fee < 0 || fee > 100) { toast('نرخ باید بین صفر و صد باشد', 'err'); return; }
   try { await Store.saveSettings({owner_credit_fee_pct:fee}); state.settings.owner_credit_fee_pct = fee; toast('نرخ جدید فقط برای سفارش‌های بعدی اعمال می‌شود'); }
   catch(e) { toast(e.message,'err'); }
+}
+let restoringOwnerBooth = false;
+function restoreOwnerBooth(id) {
+  const booth = state.booths.find(b => String(b.id) === String(id) && Number(b.is_independent));
+  if (!booth) return;
+  const count = state.orders.filter(o => String(o.booth_id) === String(id)).length;
+  confirmDlg('بازگرداندن به غرفه‌های اصلی', `غرفه <b>${esc(booth.name)}</b> همراه با همه سفارش‌ها (${fmtN(count)} مورد بارگذاری‌شده) به بخش اصلی بازگردد؟<br><br>
+    تمام سفارش‌ها، از جمله لغوشده و مرجوعی، در تب سفارش‌ها قرار می‌گیرند. آمار و سود آن‌ها دوباره به‌طور کامل در گزارش‌های مجموعه محاسبه می‌شود و دیگر تابع تیک خودفرما نیست.<br>
+    توکن‌ها، شناسه‌ها، اطلاعات سفارش، واریزی‌های ثبت‌شده و نرخ‌های تاریخی حذف نمی‌شوند. این کار پرداخت یا بازپرداخت واقعی انجام نمی‌دهد.`, () => submitOwnerRestore(id));
+}
+async function submitOwnerRestore(id) {
+  if (restoringOwnerBooth) return;
+  restoringOwnerBooth = true;
+  try {
+    const r = await Api.req('/booths/' + encodeURIComponent(id) + '/restore-owned','POST',{confirm_existing:true});
+    const [booths, orders] = await Promise.all([Store.listBooths(),Store.listOrders()]);
+    state.booths = booths; state.orders = orders;
+    state.sel.booths.clear(); state.sel.orders.clear();
+    fillSelects(); updateSideProfit(); go('booths');
+    toast(`غرفه به فهرست اصلی بازگشت؛ ${fmtN(r.orders_moved)} سفارش منتقل شد`);
+  } catch(e) { toast(e.message || 'بازگرداندن ناموفق بود؛ فهرست را تازه‌سازی کنید','err'); }
+  finally { restoringOwnerBooth = false; }
 }
 function connectedOwnerCandidates() {
   return state.booths.filter(b => !Number(b.is_independent) && state.integrations.some(c =>

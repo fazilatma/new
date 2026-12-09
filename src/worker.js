@@ -144,7 +144,7 @@ function d1Store(db) {
       for (const a of assignments) {
         const eligible = `EXISTS (SELECT 1 FROM booths b JOIN integrations i ON i.booth_id = b.id
           WHERE b.id = ? AND COALESCE(b.is_independent,0) = 0 AND i.type = 'basalam' AND length(trim(COALESCE(i.token,''))) > 0)`;
-        statements.push(db.prepare(`UPDATE orders SET is_independent = 1, owner_share_pct = ?, credit_fee_pct = ?, owner_label = ?
+        statements.push(db.prepare(`UPDATE orders SET is_independent = 1, owner_share_pct = COALESCE(owner_share_pct, ?), credit_fee_pct = COALESCE(credit_fee_pct, ?), owner_label = CASE WHEN owner_label IS NULL OR owner_label = '' THEN ? ELSE owner_label END
           WHERE booth_id = ? AND COALESCE(is_independent,0) = 0 AND ${eligible}`)
           .bind(a.owner_share_pct, fee, a.owner_name, a.id, a.id));
         statements.push(db.prepare(`UPDATE booths SET is_independent = 1, owner_name = ?, owner_share_pct = ?
@@ -156,6 +156,14 @@ function d1Store(db) {
         sum[i % 2 ? 'assigned' : 'orders_moved'] += r.meta?.changes || 0;
         return sum;
       }, {assigned:0,orders_moved:0});
+    },
+    restoreOwnedBooth: async (id) => {
+      const results = await db.batch([
+        db.prepare(`UPDATE orders SET is_independent = 0 WHERE booth_id = ? AND is_independent = 1
+          AND EXISTS (SELECT 1 FROM booths WHERE id = ? AND is_independent = 1)`).bind(id, id),
+        db.prepare(`UPDATE booths SET is_independent = 0 WHERE id = ? AND is_independent = 1`).bind(id),
+      ]);
+      return {restored: results[1].meta?.changes || 0, orders_moved: results[0].meta?.changes || 0};
     },
     list: (t) => all(`SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000`),
     findBy: (t, f, v) => get(`SELECT * FROM ${t} WHERE ${f} = ? LIMIT 1`, [v]),
@@ -1147,6 +1155,17 @@ async function handleApi(req, store, url) {
       return json({ ok: true, settings: await store.allSettings() });
     }
     return json({ error: 'method not allowed' }, 405);
+  }
+
+  /* Reverse classification only; preserve tokens, payment records and historical rates. */
+  if (resource === 'booths' && parts[2] === 'restore-owned' && method === 'POST') {
+    const b = await body();
+    if (b.confirm_existing !== true) return json({error:'بازگرداندن غرفه و همه سفارش‌های آن باید تایید شود'},400);
+    if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) return json({error:'شناسه غرفه نامعتبر است'},400);
+    const booth = await store.findBy('booths','id',id);
+    if (!booth) return json({error:'غرفه یافت نشد'},404);
+    if (!Number(booth.is_independent)) return json({error:'این غرفه از قبل در فهرست اصلی است؛ فهرست را تازه‌سازی کنید'},409);
+    return json({ok:true,...await store.restoreOwnedBooth(booth.id)});
   }
 
   /* Explicit, atomic reassignment of connected booths and their existing orders. */

@@ -12,7 +12,7 @@ w.eval(script + `
   PK.date = {get:()=> '2026-09-08',set() {}};
   window.app = {state, calc, ownerFinance, companyReportOrders, summarize, renderOrders, renderOwners, renderBooths,
     renderDashboard, renderReports, fillSelects, editOrder, formData, liveCalc, newOwnerOrder, resetForm, buildNav, go,
-    charts: testCharts, setIncludeOwners, ownerBoothModal, assignOwnerModal, connectedOwnerCandidates, submitOwnerAssignment, Api, Store, submitOrder};
+    charts: testCharts, setIncludeOwners, ownerBoothModal, assignOwnerModal, connectedOwnerCandidates, submitOwnerAssignment, restoreOwnerBooth, submitOwnerRestore, Api, Store, submitOrder};
 `);
 const a=w.app, $=s=>w.document.querySelector(s);
 a.state.booths=[{id:1,name:'Owned',is_independent:0},{id:2,name:'Partner',owner_name:'Owner',is_independent:1,owner_share_pct:20}];
@@ -78,6 +78,24 @@ $('#ow-q').value='no-such-order';a.renderOwners();assert.equal($('#owner-orders-
   assert.equal(a.state.booths.length,3);assert.equal(a.state.integrations.length,3);assert($('#owner-managers').textContent.includes('Assigned Owner'));assert(!$('#booths-grid').textContent.includes('Owned'));
   a.renderOrders();assert(!$('#orders-tbl').textContent.includes('MOVE-ME'));a.renderOwners();assert($('#owner-orders-table').textContent.includes('MOVE-ME'));
   assert.equal(a.connectedOwnerCandidates().length,0);
+  // Reverse assignment restores ordinary order reporting without losing ledger fields.
+  a.state.orders.find(o=>o.id===12).owner_paid_amount=1234;
+  a.restoreOwnerBooth('1');assert($('#modal-body').textContent.includes('بازگردد'));assert($('#modal-title').textContent.includes('اصلی'));
+  a.Api.req=async(path,method,body)=>{
+    assert.equal(path,'/booths/1/restore-owned');assert.equal(method,'POST');assert.equal(body.confirm_existing,true);
+    a.state.booths.find(b=>b.id===1).is_independent=0;
+    a.state.orders.find(o=>o.id===12).is_independent=0;
+    return {restored:1,orders_moved:1};
+  };
+  await a.submitOwnerRestore('1');
+  assert($('#booths-grid').textContent.includes('Owned'));assert(!$('#owner-managers').textContent.includes('Assigned Owner'));
+  a.renderOrders();assert($('#orders-tbl').textContent.includes('MOVE-ME'));a.renderOwners();assert(!$('#owner-orders-table').textContent.includes('MOVE-ME'));
+  assert.equal(a.state.orders.find(o=>o.id===12).owner_paid_amount,1234);
+  assert.equal(a.state.orders.find(o=>o.id===12).owner_share_pct,25);
+  assert.equal(a.state.integrations.length,3);assert.equal(a.connectedOwnerCandidates().length,1);
+  a.state.includeOwners=false;assert.equal(a.summarize(a.companyReportOrders()).profit,40000);
+  console.log('Restore UI passed: confirmation, booth/order lists, full company profit, tokens and payment history');
+
   console.log('Assignment UI passed: empty state, checklist, confirmation, reuse of IDs/tokens, list and order movement');
   console.log('Owner UI/finance passed: split, cash/credit, losses, missing cost, preserved rates, tables, filters, pagination, edit/save, charts, inclusion toggle');
   dom.window.close();
