@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.763';
+const APP_VERSION = '10.764';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -801,7 +801,12 @@ if (isset($_GET['basalam_webhook']) || isset($_POST['basalam_webhook'])) {
     s4AccessJson($resultWh, 200);
 }
 
-if(PHP_SAPI!=='cli'){$__s4Access=s4AccessLoad();if(!empty($__s4Access['enabled'])&&!s4AccessPublicAutomation()){$__s4User=s4AccessCurrent($__s4Access);$GLOBALS['_s4CurrentUser']=is_array($__s4User)?$__s4User:null;if(!$__s4User){$isMain=empty($_POST)&&!array_diff(array_keys($_GET),['_v','s4_shell_cache','_']);if($isMain)s4AccessLoginPage();s4AccessJson(['ok'=>false,'error'=>'login_required'],401);}if(($__s4User['role']??'user')!=='admin'){$isEligibility=isset($_GET['procurement_eligibility_api'])||isset($_POST['procurement_eligibility_api']);$isMemberApi=isset($_POST['s4_access_action'])&&$_POST['s4_access_action']==='member_api';$isSw=isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']);$isShell=empty($_POST)&&!array_diff(array_keys($_GET),['_v','s4_shell_cache','_']);if($isEligibility||$isMemberApi||$isSw){/* authenticated member endpoint */}elseif($isShell){if(($__s4User['role']??'')==='vendor')s4AccessVendorWorkspace($__s4User);s4AccessMemberWorkspace($__s4User);}else s4AccessJson(['ok'=>false,'error'=>'workspace_restricted'],403);}}unset($__s4Access,$__s4User);}
+/* v10.764: این فایل ممکن است به‌عنوان ماژول (SCRAPER4_NO_RENDER) توسط افزونهٔ
+   ویترین بارگذاری شود. در آن حالت هرگز نباید دروازهٔ ورود مستقل اسکرپر اجرا شود؛
+   وگرنه بازدیدکنندهٔ صفحهٔ اصلی فروشگاه به‌جای ویترین، فرم ورود اسکرپر را می‌بیند.
+   توابع فایل همچنان تعریف می‌شوند و گارد SCRAPER4_NO_RENDER در انتهای فایل
+   پیش از رندر HTML، اجرا را متوقف می‌کند. */
+if(PHP_SAPI!=='cli'&&!(defined('SCRAPER4_NO_RENDER')&&SCRAPER4_NO_RENDER)){$__s4Access=s4AccessLoad();if(!empty($__s4Access['enabled'])&&!s4AccessPublicAutomation()){$__s4User=s4AccessCurrent($__s4Access);$GLOBALS['_s4CurrentUser']=is_array($__s4User)?$__s4User:null;if(!$__s4User){$isMain=empty($_POST)&&!array_diff(array_keys($_GET),['_v','s4_shell_cache','_']);if($isMain)s4AccessLoginPage();s4AccessJson(['ok'=>false,'error'=>'login_required'],401);}if(($__s4User['role']??'user')!=='admin'){$isEligibility=isset($_GET['procurement_eligibility_api'])||isset($_POST['procurement_eligibility_api']);$isMemberApi=isset($_POST['s4_access_action'])&&$_POST['s4_access_action']==='member_api';$isSw=isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']);$isShell=empty($_POST)&&!array_diff(array_keys($_GET),['_v','s4_shell_cache','_']);if($isEligibility||$isMemberApi||$isSw){/* authenticated member endpoint */}elseif($isShell){if(($__s4User['role']??'')==='vendor')s4AccessVendorWorkspace($__s4User);s4AccessMemberWorkspace($__s4User);}else s4AccessJson(['ok'=>false,'error'=>'workspace_restricted'],403);}}unset($__s4Access,$__s4User);}
 
 
 if (!function_exists('str_starts_with')) {
@@ -55794,6 +55799,10 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"'webhook_enabled'")!==false
         &&strpos($selfSrc,'webhook_unauthorized')!==false
         &&strpos($selfSrc,'CHAT_RECEIVED_MESSAGE')!==false);
+    $add('10.764','دروازهٔ ورود مستقل اسکرپر هنگام بارگذاری به‌عنوان ماژول (SCRAPER4_NO_RENDER) اجرا نمی‌شود',
+        version_compare(APP_VERSION,'10.764','>=')
+        &&strpos($selfSrc,"!(defined('SCRAPER4_NO_RENDER')&&SCRAPER4_NO_RENDER)")!==false
+        &&strpos($selfSrc,"if(PHP_SAPI!=='cli'&&!(defined('SCRAPER4_NO_RENDER')&&SCRAPER4_NO_RENDER))")!==false);
     $add('10.763','مسیر batch پنجره‌ای لین۳ نیز تیک جلوگیری از کاهش قیمت را اعمال می‌کند',
         version_compare(APP_VERSION,'10.763','>=')
         &&strpos($selfSrc,'function bslParallelBatchWindow')!==false
