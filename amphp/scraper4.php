@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.760';
+const APP_VERSION = '10.764';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -801,7 +801,12 @@ if (isset($_GET['basalam_webhook']) || isset($_POST['basalam_webhook'])) {
     s4AccessJson($resultWh, 200);
 }
 
-if(PHP_SAPI!=='cli'){$__s4Access=s4AccessLoad();if(!empty($__s4Access['enabled'])&&!s4AccessPublicAutomation()){$__s4User=s4AccessCurrent($__s4Access);$GLOBALS['_s4CurrentUser']=is_array($__s4User)?$__s4User:null;if(!$__s4User){$isMain=empty($_POST)&&!array_diff(array_keys($_GET),['_v','s4_shell_cache','_']);if($isMain)s4AccessLoginPage();s4AccessJson(['ok'=>false,'error'=>'login_required'],401);}if(($__s4User['role']??'user')!=='admin'){$isEligibility=isset($_GET['procurement_eligibility_api'])||isset($_POST['procurement_eligibility_api']);$isMemberApi=isset($_POST['s4_access_action'])&&$_POST['s4_access_action']==='member_api';$isSw=isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']);$isShell=empty($_POST)&&!array_diff(array_keys($_GET),['_v','s4_shell_cache','_']);if($isEligibility||$isMemberApi||$isSw){/* authenticated member endpoint */}elseif($isShell){if(($__s4User['role']??'')==='vendor')s4AccessVendorWorkspace($__s4User);s4AccessMemberWorkspace($__s4User);}else s4AccessJson(['ok'=>false,'error'=>'workspace_restricted'],403);}}unset($__s4Access,$__s4User);}
+/* v10.764: این فایل ممکن است به‌عنوان ماژول (SCRAPER4_NO_RENDER) توسط افزونهٔ
+   ویترین بارگذاری شود. در آن حالت هرگز نباید دروازهٔ ورود مستقل اسکرپر اجرا شود؛
+   وگرنه بازدیدکنندهٔ صفحهٔ اصلی فروشگاه به‌جای ویترین، فرم ورود اسکرپر را می‌بیند.
+   توابع فایل همچنان تعریف می‌شوند و گارد SCRAPER4_NO_RENDER در انتهای فایل
+   پیش از رندر HTML، اجرا را متوقف می‌کند. */
+if(PHP_SAPI!=='cli'&&!(defined('SCRAPER4_NO_RENDER')&&SCRAPER4_NO_RENDER)){$__s4Access=s4AccessLoad();if(!empty($__s4Access['enabled'])&&!s4AccessPublicAutomation()){$__s4User=s4AccessCurrent($__s4Access);$GLOBALS['_s4CurrentUser']=is_array($__s4User)?$__s4User:null;if(!$__s4User){$isMain=empty($_POST)&&!array_diff(array_keys($_GET),['_v','s4_shell_cache','_']);if($isMain)s4AccessLoginPage();s4AccessJson(['ok'=>false,'error'=>'login_required'],401);}if(($__s4User['role']??'user')!=='admin'){$isEligibility=isset($_GET['procurement_eligibility_api'])||isset($_POST['procurement_eligibility_api']);$isMemberApi=isset($_POST['s4_access_action'])&&$_POST['s4_access_action']==='member_api';$isSw=isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']);$isShell=empty($_POST)&&!array_diff(array_keys($_GET),['_v','s4_shell_cache','_']);if($isEligibility||$isMemberApi||$isSw){/* authenticated member endpoint */}elseif($isShell){if(($__s4User['role']??'')==='vendor')s4AccessVendorWorkspace($__s4User);s4AccessMemberWorkspace($__s4User);}else s4AccessJson(['ok'=>false,'error'=>'workspace_restricted'],403);}}unset($__s4Access,$__s4User);}
 
 
 if (!function_exists('str_starts_with')) {
@@ -37386,13 +37391,20 @@ function bslParallelBatchWindow(array $products,int $baseIndex,array $shops,arra
             else{$base=(int)preg_replace('/[^0-9]/','',(string)($p['final_price']??0));if($base<=0)continue;$pf=bslShopPriceFor($base,$sh,$round);}
             $price=(int)($pf['price']??0);if($price<=0)continue;if((string)($p['price_unit']??'')!=='rial')$price*=10;
             if(!bslIsRealisticPriceRial($price))continue;
+            $priceFloorApplied=false;
+            if(function_exists('s4PriceOnlyIncreaseEnabled')&&s4PriceOnlyIncreaseEnabled()){
+                $oldRial=0;
+                foreach(['price_rial','primary_price','price'] as $__pk){$__pv=(int)($lr[$__pk]??0);if($__pv>0){$oldRial=$__pv;break;}}
+                if($oldRial<=0&&is_array($mxRow??null))foreach(['price_rial','primary_price','price'] as $__pk){$__pv=(int)($mxRow[$__pk]??0);if($__pv>0){$oldRial=$__pv;break;}}
+                if($oldRial>0&&$price<$oldRial){$price=$oldRial;$priceFloorApplied=true;}
+            }
             if($matchedByLedger&&bslSkipUnchanged($mk,$id,$price,$stock,$lr,$wantWeight,!empty($opts['force_all']),$title)){
-                bslSkipCount(1);$results[$abs][$vid]=['ok'=>true,'id'=>$id,'action'=>'unchanged','skipped'=>true,'batch_window'=>true];continue;
+                bslSkipCount(1);$results[$abs][$vid]=['ok'=>true,'id'=>$id,'action'=>'unchanged','skipped'=>true,'price_floor_applied'=>$priceFloorApplied,'batch_window'=>true];continue;
             }
             $row=['id'=>$id,'primary_price'=>$price,'stock'=>$stock,'status'=>$stock>0?2976:3790,'preparation_days'=>$prep,'weight'=>$weight,'package_weight'=>$pkg];
             bslApplyContent($row,$p);
             $_mv=bslBuildVariantsPayload($p,$price,$stock);
-            $metaItem=['abs'=>$abs,'vid'=>$vid,'tk'=>$tk,'id'=>$id,'mk'=>$mk,'title'=>$title,'price'=>$price,'stock'=>$stock,'weight'=>$wantWeight,'variants_repaired'=>0];
+            $metaItem=['abs'=>$abs,'vid'=>$vid,'tk'=>$tk,'id'=>$id,'mk'=>$mk,'title'=>$title,'price'=>$price,'stock'=>$stock,'weight'=>$wantWeight,'variants_repaired'=>0,'price_floor_applied'=>$priceFloorApplied];
             if($_mv){
                 $variantReads[$id]=['tk'=>$tk,'m'=>'GET','ep'=>'products/'.$id,'d'=>null];
                 $variantPending[]=['row'=>$row,'mv'=>$_mv,'meta'=>$metaItem];
@@ -37436,7 +37448,7 @@ function bslParallelBatchWindow(array $products,int $baseIndex,array $shops,arra
             'ok'=>true,'id'=>(int)$m['id'],'action'=>'updated',
             'update_reason'=>$repN>0?'آپدیت گروهی با تنوع':'آپدیت گروهی پنجره‌ای',
             'changes_detail'=>$repN>0?'batch-updates چندمحصولی ('.$repN.' تنوع)':'batch-updates چندمحصولی',
-            'variants_repaired'=>$repN,'batch_window'=>true,
+            'variants_repaired'=>$repN,'price_floor_applied'=>!empty($m['price_floor_applied']),'batch_window'=>true,
         ];
         $mr=['key'=>(string)$m['mk'],'remote_id'=>(int)$m['id'],'title'=>(string)$m['title'],'price_rial'=>(int)$m['price'],'stock'=>(int)$m['stock']];
         if((int)$m['weight']>0)$mr['weight_g']=(int)$m['weight'];
@@ -37595,6 +37607,17 @@ function bslParallelLookupAndCreateWindow(array $products, int $baseIndex, array
         if (isset($foundRows[$cKey])) {
             $ex = $foundRows[$cKey];
             $exId = (int)($ex['id'] ?? 0);
+            $priceFloorApplied = false;
+            if (function_exists('s4PriceOnlyIncreaseEnabled') && s4PriceOnlyIncreaseEnabled()) {
+                $oldRial = 0;
+                foreach (['primary_price','price_rial','price'] as $__pk) {
+                    $__pv=(int)($ex[$__pk]??0); if($__pv>0){$oldRial=$__pv;break;}
+                }
+                if ($oldRial > 0 && (int)$cand['price'] < $oldRial) {
+                    $cand['price'] = $oldRial;
+                    $priceFloorApplied = true;
+                }
+            }
             if ($exId <= 0) continue;
             $exSt = (int)($ex['status'] ?? 0);
             if (in_array($exSt, $sensitiveSt, true)) continue;
@@ -37609,7 +37632,7 @@ function bslParallelLookupAndCreateWindow(array $products, int $baseIndex, array
                 'weight' => $cand['weight'], 'package_weight' => $cand['pkgW']];
             bslApplyContent($row, $p);
             $metaItem = ['abs' => $abs, 'vid' => $vid, 'tk' => $cand['tk'], 'id' => $exId, 'mk' => $cand['mk'],
-                'title' => $cand['title'], 'price' => $cand['price'], 'stock' => $cand['stock'], 'weight' => $cand['wantWG'], 'variants_repaired' => 0];
+                'title' => $cand['title'], 'price' => $cand['price'], 'stock' => $cand['stock'], 'weight' => $cand['wantWG'], 'variants_repaired' => 0, 'price_floor_applied' => $priceFloorApplied];
             $_mv = bslBuildVariantsPayload($p, $cand['price'], $cand['stock']);
             if ($_mv) {
                 $rVars = bslRemoteVariantRows($ex);
@@ -37672,7 +37695,7 @@ function bslParallelLookupAndCreateWindow(array $products, int $baseIndex, array
                     'ok' => true, 'id' => (int)$m['id'], 'action' => 'updated',
                     'update_reason' => $repN > 0 ? 'آپدیت گروهی با تنوع' : 'آپدیت گروهی پنجره‌ای',
                     'changes_detail' => $repN > 0 ? 'batch-updates چندمحصولی (' . $repN . ' تنوع)' : 'batch-updates چندمحصولی',
-                    'variants_repaired' => $repN, 'batch_window' => true,
+                    'variants_repaired' => $repN, 'price_floor_applied' => !empty($m['price_floor_applied']), 'batch_window' => true,
                 ];
                 if ((string)$m['mk'] !== '') {
                     $mr = ['key' => (string)$m['mk'], 'remote_id' => (int)$m['id'], 'title' => (string)$m['title'],
@@ -38175,6 +38198,7 @@ function bslUpsertManyShops(array $p, array $shops, array $opts, int $conc = 4):
         if ($__stopNow) { $out[(int)$vid] = ['ok' => false, 'stopped' => true, 'error' => 'stopped']; continue; }
         bslLongOperationStage('single_shop_fallback',8,9,'ترمیم '.((string)($sh['shop_name']??'غرفهٔ '.$vid)));
         $__oneOpts=$opts;
+        if (!array_key_exists('price_only_increase',$__oneOpts)) $__oneOpts['price_only_increase']=s4PriceOnlyIncreaseEnabled();
         $one = bslUpsertToShop($p, $sh, $__oneOpts);
         $out[(int)$vid] = $one;
         if ((int)($one['error_code'] ?? 0) === 403) {
@@ -38211,6 +38235,15 @@ function bslUpsertManyShops(array $p, array $shops, array $opts, int $conc = 4):
     return $out;
 }
 
+function s4PriceOnlyIncreaseEnabled(): bool {
+    if (function_exists('s4ProcurementLoad')) {
+        $cfg = s4ProcurementLoad();
+        return !array_key_exists('price_only_increase', (array)($cfg['settings'] ?? []))
+            || !empty($cfg['settings']['price_only_increase']);
+    }
+    return true;
+}
+
 function bslUpsertToShop(array $p, array $shop, array $opts): array {
     $tk   = (string)($shop['token'] ?? '');
     $vid  = (int)($shop['vendor_id'] ?? 0);
@@ -38243,6 +38276,11 @@ function bslUpsertToShop(array $p, array $shop, array $opts): array {
     $priceToman = $pf['price'];
     if ($priceToman <= 0) return ['ok' => false, 'error' => 'قیمت نامعتبر'];
     $priceRial = (($p['price_unit'] ?? '') !== 'rial') ? $priceToman * 10 : $priceToman;
+    $priceOnlyIncrease = array_key_exists('price_only_increase', $opts)
+        ? !empty($opts['price_only_increase'])
+        : (!empty($opts['profile_lane']) && (string)$opts['profile_lane'] === 'urgent');
+    $priceFloorApplied = false;
+    $priceFloorBeforeRial = 0;
     if (!bslIsRealisticPriceRial($priceRial)) {
         return ['ok' => false, 'reason_kind' => 'unrealistic_price', 'error' => 'قیمت کمتر از حداقل معتبر باسلام (۵,۰۰۰ تومان) — پیشگیری از خطای ۵۰۱۱/۶۳۸۱ عدم تایید'];
     }
@@ -38278,6 +38316,22 @@ function bslUpsertToShop(array $p, array $shop, array $opts): array {
         $existing = bslFindExisting($tk, $vid, $rawTitle, $__mk, $doDeep);
     }
     $exId = is_array($existing) ? (int)($existing['id'] ?? 0) : 0;
+    if ($exId > 0 && $priceOnlyIncrease && is_array($existing)) {
+        /* API responses vary: prefer explicit rial fields; matrix rows expose
+           price_rial, while product responses usually expose primary_price. */
+        foreach (['primary_price','price_rial','price'] as $__priceKey) {
+            $v = (int)($existing[$__priceKey] ?? 0);
+            if ($v > 0) { $priceFloorBeforeRial = $v; break; }
+        }
+        if ($priceFloorBeforeRial <= 0 && (int)($existing['price_toman'] ?? 0) > 0) {
+            $priceFloorBeforeRial = (int)$existing['price_toman'] * 10;
+        }
+        if ($priceFloorBeforeRial > 0 && $priceRial < $priceFloorBeforeRial) {
+            $priceRial = $priceFloorBeforeRial;
+            $priceToman = (int)round($priceRial / 10);
+            $priceFloorApplied = true;
+        }
+    }
 
     if ($exId > 0) {
         /* v10.33 (۴۶): اگر قیمت و موجودی همانی است که خودمان آخرین بار
@@ -38312,7 +38366,7 @@ function bslUpsertToShop(array $p, array $shop, array $opts): array {
         }
         if (!empty($r['ok']) && !empty($r['body']['id'])) {
             bslShopMapRecord($p, $shop, $exId, $title, $priceRial, $stock);   // v10.20 (۳۳الف) · v10.33 (۴۶)
-            return ['ok' => true, 'id' => $exId, 'action' => 'updated', 'update_reason' => 'آپدیت قیمت/موجودی/محتوا', 'changes_detail' => 'PATCH محصول موجود'];
+            return ['ok' => true, 'id' => $exId, 'action' => 'updated', 'update_reason' => 'آپدیت قیمت/موجودی/محتوا', 'changes_detail' => 'PATCH محصول موجود', 'price_floor_applied' => $priceFloorApplied, 'before_price_rial' => $priceFloorBeforeRial, 'after_price_rial' => $priceRial];
         }
         /* v10.524: 404 از هر دو مسیر یعنی ID دفترچه/ماتریس واقعاً قدیمی است.
            آن را از shard همان غرفه حذف کن، بدون matrix و بدون ledger یک جستجوی
@@ -55745,6 +55799,22 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"'webhook_enabled'")!==false
         &&strpos($selfSrc,'webhook_unauthorized')!==false
         &&strpos($selfSrc,'CHAT_RECEIVED_MESSAGE')!==false);
+    $add('10.764','دروازهٔ ورود مستقل اسکرپر هنگام بارگذاری به‌عنوان ماژول (SCRAPER4_NO_RENDER) اجرا نمی‌شود',
+        version_compare(APP_VERSION,'10.764','>=')
+        &&strpos($selfSrc,"!(defined('SCRAPER4_NO_RENDER')&&SCRAPER4_NO_RENDER)")!==false
+        &&strpos($selfSrc,"if(PHP_SAPI!=='cli'&&!(defined('SCRAPER4_NO_RENDER')&&SCRAPER4_NO_RENDER))")!==false);
+    $add('10.763','مسیر batch پنجره‌ای لین۳ نیز تیک جلوگیری از کاهش قیمت را اعمال می‌کند',
+        version_compare(APP_VERSION,'10.763','>=')
+        &&strpos($selfSrc,'function bslParallelBatchWindow')!==false
+        &&strpos($selfSrc,'$priceFloorApplied=false'.';')!==false
+        &&strpos($selfSrc,"'price_floor_applied'=>!empty(\$m['price_floor_applied'])")!==false
+        &&strpos($selfSrc,'s4PriceOnlyIncreaseEnabled()')!==false);
+    $add('10.762','آپدیت فوری همه غرفه‌ها با ضریب اختصاصی و گزارش روشنِ جلوگیری از کاهش قیمت',
+        version_compare(APP_VERSION,'10.762','>=')
+        &&strpos($selfSrc,'price_floor_applied')!==false
+        &&strpos($selfSrc,'جلوگیری از آپدیت ارزان‌کننده')!==false
+        &&strpos($selfSrc,'shop_adjustment')!==false
+        &&strpos($selfSrc,'حالت سری هم باید همهٔ غرفه‌های انتخاب‌شده')!==false);
     $add('10.760','ساخت جدول و مغایرت‌گیری فقط برای غرفه‌های تیک‌خورده انجام می‌شود',
         version_compare(APP_VERSION,'10.760','>=')
         &&function_exists('matrixNormalizeDestinations')
@@ -55752,6 +55822,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'bslShopSelectedForSend($cn,$vid)')!==false
         &&strpos($selfSrc,'$shopErr =')!==false
         &&strpos($selfSrc,"'selected_destinations'=>$selectedDestinations")!==false);
+    $add('10.761','قیمت پس از پیام مشتری یا ثبت سفارش فقط افزایش می‌یابد',
+        version_compare(APP_VERSION,'10.761','>=')
+        &&function_exists('s4PriceOnlyIncreaseEnabled')
+        &&strpos($selfSrc,'price_only_increase')!==false
+        &&strpos($selfSrc,'$priceFloorApplied = false'.';')!==false
+        &&strpos($selfSrc,'$priceRial < $priceFloorBeforeRial')!==false);
     /* v10.754: ۱) ردیف‌های غرفهٔ خودی (پسوند «(کد:ایکس)») از فهرست نتایج حذف می‌شوند،
        ۲) هر ردیف همان لحظهٔ پیدا شدن به‌صورت NDJSON استریم و رسم می‌شود،
        ۳) مسیر جستجوی ایمالز و نام فروشندهٔ ترب اصلاح شد. */
@@ -82239,7 +82315,7 @@ if (isset($_GET['bsl_notify_selected'])) {
 /** v10.686: Safe procurement orchestration. It never fabricates a buyer API:
  * matching and approval are automatic, while checkout remains a reviewed hand-off
  * until an explicitly supported and authorised buyer connector exists. */
-function s4ProcurementDefaults():array{return['schema'=>1,'settings'=>['auto_generate'=>false,'approval_required'=>true,'ai_matching'=>true,'transfer_address'=>false,'max_price_increase_pct'=>8,'min_margin_pct'=>10,'recommended_margin_pct'=>14,'bsl_commission_pct'=>15,'fixed_cost_per_item'=>0,'min_net_profit_toman'=>0,'auto_dispatch_bsl'=>false],'tasks'=>[],'audit'=>[]];}
+function s4ProcurementDefaults():array{return['schema'=>1,'settings'=>['auto_generate'=>false,'approval_required'=>true,'ai_matching'=>true,'transfer_address'=>false,'max_price_increase_pct'=>8,'min_margin_pct'=>10,'recommended_margin_pct'=>14,'bsl_commission_pct'=>15,'fixed_cost_per_item'=>0,'min_net_profit_toman'=>0,'auto_dispatch_bsl'=>false,'price_only_increase'=>true],'tasks'=>[],'audit'=>[]];}
 function s4ProcurementLoad():array{$d=is_file(PROCUREMENT_STATE_FILE)?json_decode((string)@file_get_contents(PROCUREMENT_STATE_FILE),true):[];$base=s4ProcurementDefaults();if(!is_array($d))$d=[];$legacyCommission=(float)($d['settings']['bsl_commission_pct']??9);$migrate=empty($d['commission_default_v10701']);$d=array_replace_recursive($base,$d);if($migrate){if($legacyCommission===9.0)$d['settings']['bsl_commission_pct']=15;$d['commission_default_v10701']=true;}$d['tasks']=is_array($d['tasks']??null)?$d['tasks']:[];$d['audit']=is_array($d['audit']??null)?$d['audit']:[];if($migrate)s4ProcurementSave($d);return$d;}
 function s4ProcurementSave(array $d):bool{$d['schema']=1;$d['tasks']=array_slice((array)($d['tasks']??[]),-5000,null,true);$d['audit']=array_slice((array)($d['audit']??[]),-500);return writeJsonFile(PROCUREMENT_STATE_FILE,$d)['ok']??false;}
 function s4ProcurementNorm(string $v):string{$v=normalize_text(strip_tags($v));$v=str_replace(['۰','۱','۲','۳','۴','۵','۶','۷','۸','۹','٠','١','٢','٣','٤','٥','٦','٧','٨','٩','ي','ك','ى','ة','ۀ','أ','إ','ؤ'],['0','1','2','3','4','5','6','7','8','9','0','1','2','3','4','5','6','7','8','9','ی','ک','ی','ه','ه','ا','ا','و'],$v);$v=preg_replace('~[\x{200c}\x{200d}\x{200e}\x{200f}\x{00a0}\x{feff}\x{064B}-\x{065F}\x{0670}]~u',' ',$v)??$v;$v=mb_strtolower($v,'UTF-8');$v=preg_replace('~[^\p{L}\p{N}]+~u',' ',$v)??$v;return trim(preg_replace('~\s+~u',' ',$v)??$v);}
@@ -83651,6 +83727,21 @@ function s4UrgentFormatLane3ReportLine(array $rep): string {
     $inStock = !empty($rep['in_stock']);
     $stk = max(0, (int)($rep['stock'] ?? 0));
     $statusText = trim((string)($rep['status_text'] ?? ''));
+    $adj = is_array($rep['shop_adjustment'] ?? null) ? $rep['shop_adjustment'] : [];
+    $adjParts = [];
+    foreach ([['profile_pct','پروفایل'],['global_pct','باسلام'],['vendor_pct','غرفه']] as [$ak,$al]) {
+        if (array_key_exists($ak,$adj) && (float)$adj[$ak] != 0.0) {
+            $av=(float)$adj[$ak];$adjParts[]=$al.' '.($av>0?'+':'').rtrim(rtrim(number_format($av,1,'.',''),'0'),'.').'٪';
+        }
+    }
+    if ($adjParts === [] && array_key_exists('eff_pct',$adj)) {
+        $av=(float)$adj['eff_pct'];$adjParts[]='کل '.($av>0?'+':'').rtrim(rtrim(number_format($av,1,'.',''),'0'),'.').'٪';
+    }
+    $adjSeg = $adjParts ? (' | ضریب تعدیل این غرفه: '.implode(' + ',$adjParts)) : '';
+    if (!empty($rep['price_floor_applied'])) {
+        $statusText = 'به علت فعال بودن تیک «جلوگیری از آپدیت ارزان‌کننده» (اجرا شده در چت بالا)، آپدیت قیمت انجام نشد؛ قیمت فعلی حفظ شد'
+            . ($statusText !== '' ? ' · '.$statusText : '');
+    }
 
     $priceSeg = '';
     if ($cost > 0) $priceSeg .= 'خرید: ' . number_format($cost) . ' ت';
@@ -83665,6 +83756,7 @@ function s4UrgentFormatLane3ReportLine(array $rep): string {
         . ' · ' . $title
         . ' — ' . $srcLabel
         . ($priceSeg !== '' ? (' | ' . $priceSeg) : '')
+        . $adjSeg
         . ' | موجودی: ' . $stkSeg
         . ($statusText !== '' ? (' → ' . $statusText) : '')
     );
@@ -83722,6 +83814,8 @@ function s4UrgentRecordLane3Report(array $rep, ?string $queueId = null, bool $mi
                 'source_cost_toman' => (int)($savedRow['source_cost_toman'] ?? 0),
                 'before_price_toman' => (int)($savedRow['before_price_toman'] ?? 0),
                 'after_price_toman' => (int)($savedRow['after_price_toman'] ?? 0),
+                'price_floor_applied' => !empty($savedRow['price_floor_applied']),
+                'shop_adjustment' => is_array($savedRow['shop_adjustment'] ?? null) ? $savedRow['shop_adjustment'] : [],
                 'in_stock' => !empty($savedRow['in_stock']),
                 'stock' => (int)($savedRow['stock'] ?? 0),
                 'status_text' => (string)($savedRow['status_text'] ?? ''),
@@ -84393,7 +84487,14 @@ function s4UrgentSyncSingleProductToBasalam(string $profileKey, array $profile, 
     ): string {
         $stamp = s4TehranDate('Ymd_His') . '_' . substr(bin2hex(random_bytes(2)), 0, 4);
         $qFile = $qDir . '/bsl_urgent_' . $safeKey . '_' . $stamp . '.json';
-        $json = json_encode([$prepared], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        $queueProduct = $prepared;
+        if (!empty($queueProduct['forced_price_toman']) && is_array($extraRow['shop_adjustment'] ?? null)
+            && (int)($extraRow['shop_adjustment']['price'] ?? 0) > 0) {
+            $queueProduct['forced_price_toman'] = (int)$extraRow['shop_adjustment']['price'];
+            $queueProduct['price'] = (string)$queueProduct['forced_price_toman'];
+            $queueProduct['final_price'] = (string)$queueProduct['forced_price_toman'];
+        }
+        $json = json_encode([$queueProduct], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         if (!is_string($json) || @file_put_contents($qFile, $json, LOCK_EX) !== strlen($json)) return '';
         $queueId = 'bsl_urg_' . $safeKey . '_' . $now . '_' . substr(bin2hex(random_bytes(2)), 0, 4);
         $pTitle = mb_substr((string)($prepared['title'] ?? $productKey), 0, 56);
@@ -84481,6 +84582,7 @@ function s4UrgentSyncSingleProductToBasalam(string $profileKey, array $profile, 
                 'fallback_cat_ids' => $fallbackCats,
                 'force_all' => true,
                 'only_changed' => false,
+                'price_only_increase' => s4PriceOnlyIncreaseEnabled(),
             ];
             $upsertRes = bslUpsertToShop($prepared, $targetShop, $upsertOpts);
         }
@@ -84513,11 +84615,15 @@ function s4UrgentSyncSingleProductToBasalam(string $profileKey, array $profile, 
                 'source_cost_toman' => $rawCost,
                 'before_price_toman' => (int)($upsertRes['before_price'] ?? 0),
                 'after_price_toman' => $afterBslPrice,
+                'price_floor_applied' => !empty($upsertRes['price_floor_applied']),
+                'shop_adjustment' => is_array($shopPriceInfo) ? $shopPriceInfo : [],
                 'in_stock' => !empty($prepared['in_stock']),
                 'stock' => (int)($prepared['stock'] ?? 0),
                 'synced' => $okImmediate,
                 'queued' => false,
-                'status_text' => $okImmediate ? 'آپدیت فوری باسلام انجام شد' : ('خطا: ' . (string)($upsertRes['error'] ?? 'نامشخص')),
+                'status_text' => !empty($upsertRes['price_floor_applied'])
+                    ? 'به علت فعال بودن تیک «جلوگیری از آپدیت ارزان‌کننده» (اجرا شده در چت بالا)، آپدیت قیمت انجام نشد؛ قیمت فعلی حفظ شد'
+                    : ($okImmediate ? 'آپدیت فوری باسلام انجام شد' : ('خطا: ' . (string)($upsertRes['error'] ?? 'نامشخص'))),
                 'error' => $okImmediate ? '' : (string)($upsertRes['error'] ?? ''),
             ], $doneQid, true);
         }
@@ -84564,13 +84670,25 @@ function s4UrgentSyncSingleProductToBasalam(string $profileKey, array $profile, 
             $qid = $enqueueUrgentRow([
                 'shop_vendor_id' => (int)($sh['vendor_id'] ?? 0),
                 'shop_name' => (string)($sh['shop_name'] ?? ''),
+                'shop_adjustment' => (function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0) ? bslShopPriceForProfile($profile, $prepared['price'], $sh, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [],
                 'shop_fanout_group' => $groupId,
             ], 'waiting');
             if ($qid !== '') $qids[] = $qid;
         }
     } else {
-        $qid = $enqueueUrgentRow([], 'waiting');
-        if ($qid !== '') $qids[] = $qid;
+        /* v10.762: حالت سری هم باید همهٔ غرفه‌های انتخاب‌شده را طی کند؛ ردیفِ
+           خالی قبلی فقط غرفهٔ پیش‌فرض را می‌فرستاد. هر ردیف ضریب همان غرفه را
+           همراه دارد تا در گزارش لین۳ نیز قابل مشاهده باشد. */
+        foreach ($allShops as $sh) {
+            $shopAdj = (function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0)
+                ? bslShopPriceForProfile($profile, $prepared['price'], $sh, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [];
+            $qid = $enqueueUrgentRow([
+                'shop_vendor_id' => (int)($sh['vendor_id'] ?? 0),
+                'shop_name' => (string)($sh['shop_name'] ?? ''),
+                'shop_adjustment' => $shopAdj,
+            ], 'waiting');
+            if ($qid !== '') $qids[] = $qid;
+        }
     }
 
     $kicked = [];
@@ -84590,6 +84708,7 @@ function s4UrgentSyncSingleProductToBasalam(string $profileKey, array $profile, 
             'source_url' => $srcUrl,
             'source_cost_toman' => $rawCost,
             'after_price_toman' => $estShopPrice,
+            'shop_adjustment' => (!empty($allShops) && function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0) ? bslShopPriceForProfile($profile, $prepared['price'], $allShops[0], (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [],
             'in_stock' => !empty($prepared['in_stock']),
             'stock' => (int)($prepared['stock'] ?? 0),
             'synced' => false,
@@ -85091,7 +85210,14 @@ function s4UrgentSyncProcurementCandidateToBasalam(array $bestOpt, array $itemHi
     ): string {
         $stamp = s4TehranDate('Ymd_His') . '_' . substr(bin2hex(random_bytes(2)), 0, 4);
         $qFile = $qDir . '/bsl_urgent_' . $safeKey . '_' . $stamp . '.json';
-        $json = json_encode([$prepared], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        $queueProduct = $prepared;
+        if (!empty($queueProduct['forced_price_toman']) && is_array($extraRow['shop_adjustment'] ?? null)
+            && (int)($extraRow['shop_adjustment']['price'] ?? 0) > 0) {
+            $queueProduct['forced_price_toman'] = (int)$extraRow['shop_adjustment']['price'];
+            $queueProduct['price'] = (string)$queueProduct['forced_price_toman'];
+            $queueProduct['final_price'] = (string)$queueProduct['forced_price_toman'];
+        }
+        $json = json_encode([$queueProduct], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         if (!is_string($json) || @file_put_contents($qFile, $json, LOCK_EX) !== strlen($json)) return '';
         $queueId = 'bsl_urg_' . $safeKey . '_' . $now . '_' . substr(bin2hex(random_bytes(2)), 0, 4);
         $pTitle = mb_substr((string)($prepared['title'] ?? $productKey), 0, 52);
@@ -85167,10 +85293,16 @@ function s4UrgentSyncProcurementCandidateToBasalam(array $bestOpt, array $itemHi
 
         $upsertRes = ['ok' => false, 'error' => 'غرفه باسلام در دسترس نیست'];
         if ($targetShop) {
+            $targetPriceForShop = $targetPrice;
+            if (function_exists('bslShopPriceFor') && $targetPrice > 0) {
+                $spTarget = bslShopPriceFor($targetPrice, $targetShop, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0));
+                $targetPriceForShop = max(0, (int)($spTarget['price'] ?? $targetPrice));
+            }
             $upsertOpts = [
-                'forced_price_toman' => $targetPrice,
+                'forced_price_toman' => $targetPriceForShop,
                 'force_all' => true,
                 'only_changed' => false,
+                'price_only_increase' => s4PriceOnlyIncreaseEnabled(),
             ];
             if (is_array($bestOpt['own_shop_row'] ?? null) && !empty($bestOpt['own_shop_row']['id'])) {
                 $upsertOpts['existing_override'] = $bestOpt['own_shop_row'];
@@ -85203,12 +85335,17 @@ function s4UrgentSyncProcurementCandidateToBasalam(array $bestOpt, array $itemHi
                 'source_url' => $srcUrl,
                 'source_cost_toman' => $srcCost,
                 'before_price_toman' => (int)($upsertRes['before_price'] ?? $bestOpt['own_shop_row']['price'] ?? 0),
-                'after_price_toman' => $targetPrice,
+                'after_price_toman' => (int)($targetPriceForShop ?? $targetPrice),
+                'price_floor_applied' => !empty($upsertRes['price_floor_applied']),
+                'shop_adjustment' => is_array($targetShop) && function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0
+                    ? bslShopPriceFor($targetPrice, $targetShop, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [],
                 'in_stock' => !empty($prepared['in_stock']),
                 'stock' => (int)($prepared['stock'] ?? 0),
-                'synced' => $okImmediate,
+                'synced' => $okImmediate && empty($upsertRes['price_floor_applied']),
                 'queued' => false,
-                'status_text' => $okImmediate ? 'آپدیت فوری باسلام (بررسی واجد شرایط) انجام شد' : ('خطا: ' . (string)($upsertRes['error'] ?? 'نامشخص')),
+                'status_text' => !empty($upsertRes['price_floor_applied'])
+                    ? 'به علت فعال بودن تیک «جلوگیری از آپدیت ارزان‌کننده» (اجرا شده در چت بالا)، آپدیت قیمت انجام نشد؛ قیمت فعلی حفظ شد'
+                    : ($okImmediate ? 'آپدیت فوری باسلام (بررسی واجد شرایط) انجام شد' : ('خطا: ' . (string)($upsertRes['error'] ?? 'نامشخص'))),
                 'error' => $okImmediate ? '' : (string)($upsertRes['error'] ?? ''),
             ], $doneQid, true);
         }
@@ -85249,13 +85386,24 @@ function s4UrgentSyncProcurementCandidateToBasalam(array $bestOpt, array $itemHi
             $qid = $enqueueRow([
                 'shop_vendor_id' => (int)($sh['vendor_id'] ?? 0),
                 'shop_name' => (string)($sh['shop_name'] ?? ''),
+                'shop_adjustment' => (function_exists('bslShopPriceFor') && $targetPrice > 0) ? bslShopPriceFor($targetPrice, $sh, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [],
                 'shop_fanout_group' => $groupId,
             ], 'waiting');
             if ($qid !== '') $qids[] = $qid;
         }
     } else {
-        $qid = $enqueueRow([], 'waiting');
-        if ($qid !== '') $qids[] = $qid;
+        /* v10.762: حتی در حالت سری، هر غرفه ردیف مستقل با ضریب خودش دارد؛
+           ردیف خالی قبلی فقط مقصد پیش‌فرض را پوشش می‌داد. */
+        foreach ($allShops as $sh) {
+            $shopAdj = (function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0)
+                ? bslShopPriceFor($targetPrice, $sh, (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [];
+            $qid = $enqueueRow([
+                'shop_vendor_id' => (int)($sh['vendor_id'] ?? 0),
+                'shop_name' => (string)($sh['shop_name'] ?? ''),
+                'shop_adjustment' => $shopAdj,
+            ], 'waiting');
+            if ($qid !== '') $qids[] = $qid;
+        }
     }
 
     $kicked = [];
@@ -85273,6 +85421,8 @@ function s4UrgentSyncProcurementCandidateToBasalam(array $bestOpt, array $itemHi
             'source_cost_toman' => $srcCost,
             'before_price_toman' => (int)($bestOpt['own_shop_row']['price'] ?? 0),
             'after_price_toman' => $targetPrice,
+            'shop_adjustment' => (!empty($allShops) && function_exists('bslShopPriceForProfile') && extractPriceNum($prepared['price'] ?? 0) > 0)
+                ? bslShopPriceFor($targetPrice, $allShops[0], (int)($cn['basalam']['price_round'] ?? $cn['basalam']['round'] ?? 0)) : [],
             'in_stock' => !empty($prepared['in_stock']),
             'stock' => (int)($prepared['stock'] ?? 0),
             'synced' => false,
@@ -87197,7 +87347,7 @@ if(isset($_GET['procurement_api'])||isset($_POST['procurement_api'])){header('Co
 ",array_filter(['نام مشتری: '.$customer['name'],'تلفن: '.$customer['phone'],'استان/شهر: '.trim($customer['province'].' / '.$customer['city'],' /'),'نشانی: '.$customer['address'],'کدپستی: '.$customer['postal_code'],'محصول: '.(string)($item['title']??''),'تعداد: '.max(1,(int)($item['qty']??1))],fn($v)=>trim((string)substr($v,strpos($v,':')+1))!==''));$state['audit'][]=['at'=>time(),'action'=>'purchase_handoff','order'=>s4ProcurementOrderUid($order),'row_index'=>$index,'platform'=>(string)($candidate['platform']??''),'supplier'=>(string)($candidate['vendor_name']??$row['profile_name']??''),'url'=>$url,'direct_checkout'=>false];s4ProcurementSave($state);echo json_encode(['ok'=>true,'direct_checkout'=>false,'reason'=>'authorized_buyer_connector_unavailable','product_url'=>$url,'shop_name'=>(string)($candidate['vendor_name']??$row['profile_name']??''),'customer_text'=>$text,'customer'=>$customer,'item'=>$item],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
     if($act==='evaluate_order'||$act==='dispatch_order'){$order=json_decode((string)($_POST['order']??''),true);if(!is_array($order)||($order['channel']??'')!=='bsl'){echo json_encode(['ok'=>false,'error'=>'فقط سفارش معتبر باسلام قابل ارزیابی است'],JSON_UNESCAPED_UNICODE);exit;}$res=$act==='evaluate_order'?s4ProcurementEvaluateBslOrder($order,$state['settings']):s4ProcurementDispatchCodedOrder($order,!empty($_POST['automatic']),!empty($_POST['force']));if(empty($res['ok']))http_response_code(!empty($res['needs_confirmation'])?409:422);echo json_encode($res,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
     $pcLock=@fopen(PROCUREMENT_STATE_FILE.'.lock','c');if($pcLock)@flock($pcLock,LOCK_EX);$state=s4ProcurementLoad();
-    if($act==='save_settings'){$cfg=(array)($state['settings']??[]);foreach(['auto_generate','approval_required','ai_matching','transfer_address','auto_dispatch_bsl']as$k)$cfg[$k]=!empty($_POST[$k]);$cfg['bsl_commission_pct']=max(0,min(100,(float)($_POST['bsl_commission_pct']??15)));$cfg['fixed_cost_per_item']=max(0,(int)($_POST['fixed_cost_per_item']??0));$cfg['min_net_profit_toman']=max(0,(int)($_POST['min_net_profit_toman']??0));$cfg['max_price_increase_pct']=max(0,min(100,(float)($_POST['max_price_increase_pct']??8)));$cfg['min_margin_pct']=max(0,min(100,(float)($_POST['min_margin_pct']??10)));$state['settings']=$cfg;if(empty($cfg['transfer_address']))foreach($state['tasks']as&$pcTask)$pcTask['address']=[];unset($pcTask);$state['audit'][]=['at'=>time(),'action'=>'settings_saved'];$ok=s4ProcurementSave($state);echo json_encode(['ok'=>$ok,'settings'=>$cfg],JSON_UNESCAPED_UNICODE);exit;}
+    if($act==='save_settings'){$cfg=(array)($state['settings']??[]);foreach(['auto_generate','approval_required','ai_matching','transfer_address','auto_dispatch_bsl','price_only_increase']as$k)$cfg[$k]=!empty($_POST[$k]);$cfg['bsl_commission_pct']=max(0,min(100,(float)($_POST['bsl_commission_pct']??15)));$cfg['fixed_cost_per_item']=max(0,(int)($_POST['fixed_cost_per_item']??0));$cfg['min_net_profit_toman']=max(0,(int)($_POST['min_net_profit_toman']??0));$cfg['max_price_increase_pct']=max(0,min(100,(float)($_POST['max_price_increase_pct']??8)));$cfg['min_margin_pct']=max(0,min(100,(float)($_POST['min_margin_pct']??10)));$state['settings']=$cfg;if(empty($cfg['transfer_address']))foreach($state['tasks']as&$pcTask)$pcTask['address']=[];unset($pcTask);$state['audit'][]=['at'=>time(),'action'=>'settings_saved'];$ok=s4ProcurementSave($state);echo json_encode(['ok'=>$ok,'settings'=>$cfg],JSON_UNESCAPED_UNICODE);exit;}
     $id=trim((string)($_POST['task_id']??''));if($id===''||!isset($state['tasks'][$id])){echo json_encode(['ok'=>false,'error'=>'درخواست تأمین یافت نشد'],JSON_UNESCAPED_UNICODE);exit;}$task=&$state['tasks'][$id];
     if($act==='ai_match'){if(empty($state['settings']['ai_matching'])){echo json_encode(['ok'=>false,'error'=>'تطبیق هوش مصنوعی در سیاست‌ها خاموش است'],JSON_UNESCAPED_UNICODE);exit;}$res=s4ProcurementAiMatch($task);if(!empty($res['ok'])){$task['ai']=$res;if(is_array($res['candidate']??null)){$task['match']=$res['candidate'];$task['source_variant']=s4ProcurementChooseVariant($task['match'],(array)$task['item']);if((int)($task['source_variant']['price']??0)>0)$task['match']['price']=(int)$task['source_variant']['price'];if(empty($task['initial_source_price']))$task['initial_source_price']=(int)($task['match']['price']??0);$task['status']='matched';}$task['search_links']=s4ProcurementSearchLinks((string)($res['search_query']??$task['item']['title']??''));$task['updated_at']=time();$state['audit'][]=['at'=>time(),'action'=>'ai_match','task_id'=>$id,'confidence'=>$res['confidence']??0];s4ProcurementSave($state);}echo json_encode($res,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
     if($act==='refresh_source'){$res=s4ProcurementRefreshSource($task);if(empty($res['ok'])){echo json_encode($res,JSON_UNESCAPED_UNICODE);exit;}$task['updated_at']=time();$state['audit'][]=['at'=>time(),'action'=>'refresh_source','task_id'=>$id];$ok=s4ProcurementSave($state);echo json_encode(['ok'=>$ok,'task'=>$task],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
@@ -97881,7 +98031,10 @@ if(($_bslLane==='urgent'||!empty($pd[0]['_urgent_meta'])||!empty($nextEntry['urg
     $uStk=(int)($uDet['after_stock']??$uMeta['stock']??(!empty($pd[0]['in_stock'])?max(1,(int)($pd[0]['stock']??1)):0));
     $uInStk=isset($uMeta['in_stock'])?!empty($uMeta['in_stock']):($uStk>0);
     $uKind=(string)($uMeta['kind']??(str_contains((string)($nextEntry['trigger']??''),'order')?'order':(str_contains((string)($nextEntry['trigger']??''),'chat')?'chat':'manual')));
-    $uStatusTxt=($sent+$updated)>0?'آپدیت در باسلام انجام شد':($skipped>0?'بدون تغییر در باسلام':'خطا: '.(string)($uDet['error']??$uDet['reason']??'ناموفق'));
+    $uFloorApplied=!empty($uDet['price_floor_applied']);
+    $uStatusTxt=$uFloorApplied
+        ? 'به علت فعال بودن تیک «جلوگیری از آپدیت ارزان‌کننده» (اجرا شده در چت بالا)، آپدیت قیمت انجام نشد؛ قیمت فعلی حفظ شد'
+        : (($sent+$updated)>0?'آپدیت در باسلام انجام شد':($skipped>0?'بدون تغییر در باسلام':'خطا: '.(string)($uDet['error']??$uDet['reason']??'ناموفق')));
     $urgRepPayload=[
         'kind'=>$uKind,
         'ref'=>(string)($uMeta['ref']??''),
@@ -97898,7 +98051,9 @@ if(($_bslLane==='urgent'||!empty($pd[0]['_urgent_meta'])||!empty($nextEntry['urg
         'after_price_toman'=>$uAft,
         'in_stock'=>$uInStk,
         'stock'=>$uStk,
-        'synced'=>($sent+$updated)>0,
+        'price_floor_applied'=>$uFloorApplied,
+        'shop_adjustment'=>is_array($nextEntry['shop_adjustment']??null)?$nextEntry['shop_adjustment']:[],
+        'synced'=>($sent+$updated)>0&&!$uFloorApplied,
         'queued'=>false,
         'status_text'=>$uStatusTxt,
         'error'=>$fail>0?(string)($uDet['error']??''):'',
@@ -105922,6 +106077,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
     <label>کارمزد باسلام٪ <input type="number" id="pcCommission" min="0" max="100" step="0.1"></label>
     <label>هزینه ثابت هر قلم <input type="number" id="pcFixedCost" min="0"></label>
     <label>حداکثر رشد قیمت٪ <input type="number" id="pcRise" min="0" max="100"></label>
+    <label title="در آپدیت‌های خودکار پس از پیام مشتری یا ثبت سفارش، قیمت پایین‌تر هرگز جایگزین نمی‌شود"><input type="checkbox" id="pcPriceOnlyIncrease" checked> فقط افزایش قیمت پس از پیام/سفارش (پیش‌فرض فعال)</label>
     <label><input type="checkbox" id="pcAutoBsl"> ارسال خودکار سفارش باسلامِ سودآور</label>
     <button class="btn btn-green" onclick="pcSaveSettings()">ذخیره سیاست‌ها</button>
   </div>
@@ -127880,7 +128036,7 @@ function pcCalcRecPrice(cost,fixed=0,commPct=15,explicitComm=0,sale=0,targetPct=
 function pcFmtVarsBox(vars,r,c){const list=Array.isArray(vars)&&vars.length?vars:(Array.isArray(c?.variations)?c.variations:[]);if(!list.length)return'';const baseCost=Number(r?.cost_unit||c?.price||0),commPct=Number(r?.commission_pct??pcState?.settings?.bsl_commission_pct??pcEvalData?.policy?.commission_pct??15),expComm=Number(r?.explicit_commission_unit||0),fixed=Number(r?.fixed_cost_unit??pcState?.settings?.fixed_cost_per_item??0),sale=Number(r?.sale_unit||0),comm=Number(r?.commission_unit||0),ps=list.map(v=>Number(v?.price||0)).filter(n=>n>0),uniq=[...new Set(ps)],minP=ps.length?Math.min(...ps):Number(r?.price_min??c?.price_min??0),maxP=ps.length?Math.max(...ps):Number(r?.price_max??c?.price_max??0),hasDiff=Boolean(r?.price_varies||c?.price_varies)||(uniq.length>1)||(minP>0&&maxP>minP),selLbl=String(c?.selected_variant?.label||'').trim(),recPrices=[];const items=list.map(v=>{const attrs=Object.entries(v.attributes||{}).map(([k,val])=>`${esc(k)}: <b>${esc(val)}</b>`).join(' · ')||esc(v.label||v.title||'تنوع');const vLbl=String(v.label||Object.entries(v.attributes||{}).map(([k,val])=>`${k}: ${val}`).join(' · ')||'').trim();const isSel=selLbl!==''&&vLbl===selLbl;const vp=Number(v.price||0),effCost=vp>0?vp:baseCost,stkNum=Number(v.stock||0),inStk=stkNum>0||v.in_stock===true;const stkHtml=stkNum>0?`<span style="color:#6ee7b7;font-weight:700">موجود (${toFa(stkNum)} عدد)</span>`:(inStk?`<span style="color:#6ee7b7;font-weight:700">موجود</span>`:`<span style="color:#fda4af;font-weight:700">ناموجود</span>`);const recObj=Number(v?.recommended_price||0)>0?{recommended_price:Number(v.recommended_price),net_profit_unit:Number(v.recommended_net_profit_unit||0)}:pcCalcRecPrice(effCost,fixed,commPct,expComm,sale,14);if(recObj.recommended_price>0)recPrices.push(recObj.recommended_price);const recHtml=recObj.recommended_price>0?`<span style="padding:1px 7px;border-radius:6px;font-size:9px;font-weight:800;background:rgba(236,72,153,.18);border:1px solid #ec4899aa;color:#fbcfe8" title="قیمت مناسب فروش با ۱۴٪ حاشیه سود (سود: ${pcEvalMoney(recObj.net_profit_unit)})">🏷️ پیشنهاد ۱۴٪: ${pcEvalMoney(recObj.recommended_price)}</span>`:'';let pHtml='';if(sale>0&&vp>0){const vn=v.net_profit_unit!==undefined?Number(v.net_profit_unit):(sale-vp-comm-fixed),vm=v.net_margin_pct!==undefined?Number(v.net_margin_pct):Math.round((vn/sale)*1000)/10,bg=vn<=0?'#7f1d1d88':(v.eligible===false?'#451a0399':'#064e3b88'),clr=vn<=0?'#fda4af':(v.eligible===false?'#fcd34d':'#6ee7b7');pHtml=`<span style="padding:1px 6px;border-radius:6px;font-size:9px;font-weight:800;background:${bg};color:${clr}">سود: ${pcEvalMoney(vn)} (${toFa(vm)}٪)</span>`;}return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 6px;border-top:1px dashed #334155;${isSel?'background:#312e8155;border-radius:6px':''}"><span>${attrs}${isSel?' <span style="background:#0e749055;color:#67e8f9;padding:1px 5px;border-radius:999px;font-size:8.5px">✓ انتخابی</span>':''}</span><span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="font-weight:800;color:${hasDiff?'#bae6fd':'#7dd3fc'};${hasDiff?'background:#1e293b;border:1px solid #38bdf866;border-radius:6px;padding:1px 6px':''}">${vp>0?pcEvalMoney(vp):'قیمت پایه'}</span>${recHtml}${stkHtml}${pHtml}</span></div>`;}).join('');const recMin=recPrices.length?Math.min(...recPrices):Number(r?.recommended_price_min||0),recMax=recPrices.length?Math.max(...recPrices):Number(r?.recommended_price_max||0);const recSum=recMin>0?` <span style="color:#fbcfe8;font-weight:800">· 🏷️ پیشنهاد ۱۴٪: ${(hasDiff&&recMax>recMin)?`${pcEvalMoney(recMin)} تا ${pcEvalMoney(recMax)}`:pcEvalMoney(recMin)}</span>`:'';const sumTitle=hasDiff?`🎨 تنوع‌ها و قیمت‌های مختلف (${toFa(list.length)} مورد · ${pcEvalMoney(minP)} تا ${pcEvalMoney(maxP)})`:`تنوع‌های موجود (${toFa(list.length)})`;return `<details class="pc-vars-box${hasDiff?' has-diff':''}"${hasDiff?' open':''} style="margin-top:6px;background:${hasDiff?'#131b2fcc':'#0b1324'};border:1px solid ${hasDiff?'#8b5cf6aa':'#334155'};border-radius:8px;padding:5px 8px;font-size:9.5px"><summary style="cursor:pointer;color:${hasDiff?'#d8b4fe':'#a5b4fc'};font-weight:800;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><span>${sumTitle}</span>${recSum}</summary>${items}</details>`;}
 function pcProfileMatches(hits){if(!Array.isArray(hits)||!hits.length)return'';return '<details open style="margin-top:6px;background:#172033;border:1px solid #475569;border-radius:8px;padding:6px"><summary style="cursor:pointer;color:#fcd34d">'+toFa(hits.length)+' پروفایل مطابق این کد</summary>'+hits.map(x=>{const c=x.candidate||{},vList=(Array.isArray(x.variations)&&x.variations.length?x.variations:(c.variations||[])),hitCost=Number(x.cost_unit||c.price||0),hitRec=Number(x.recommended_price||x.profit?.recommended_price||0)||pcCalcRecPrice(hitCost,Number(x.fixed_cost_unit||0),Number(x.commission_pct??pcState?.settings?.bsl_commission_pct??15),Number(x.explicit_commission_unit||0),Number(x.sale_unit||0),14).recommended_price;return '<div style="padding:7px 4px;border-top:1px solid #334155;margin-top:5px;font-size:10px"><b style="color:#f8fafc">'+esc(x.profile_name||x.profile_key||'پروفایل')+'</b> <small style="color:#94a3b8">['+esc(x.profile_key||'—')+']</small> · پسوند <code>'+esc(x.suffix||'—')+'</code> · '+esc(x.match_reason||'تطبیق کد')+' · '+toFa(x.products_count||0)+' محصول'+(x.supplier_url?' · <a href="'+esc(x.supplier_url)+'" target="_blank" rel="noopener" style="color:#7dd3fc">تأمین‌کننده ↗</a>':'')+(c.title?'<div style="color:#cbd5e1;margin-top:3px">'+(x.eligible?'✅ واجد شرایط · ':'⚠ نیازمند بررسی · ')+'نزدیک‌ترین محصول: <b>'+esc(c.title)+'</b> · '+esc(pcPlatform(c.platform))+(c.sku?' · SKU '+esc(c.sku):'')+' · '+pcEvalMoney(hitCost)+(hitRec>0?' · <span style="color:#fbcfe8;font-weight:800;background:rgba(236,72,153,.18);border:1px solid #ec4899aa;border-radius:6px;padding:1px 6px">🏷️ پیشنهاد ۱۴٪: '+pcEvalMoney(hitRec)+'</span>':'')+' · موجودی '+toFa(c.stock||0)+' · تطابق '+toFa(Math.round((c.score||0)*100))+'٪'+(c.url?' · <a href="'+esc(c.url)+'" target="_blank" rel="noopener" style="color:#7dd3fc">محصول ↗</a>':'')+'</div>'+pcFmtVarsBox(vList,x,c):'<div style="color:#fca5a5">محصول نزدیک در این پروفایل پیدا نشد.</div>')+'</div>';}).join('')+'</details>';}
 function pcLoad(){const box=document.getElementById('pcTasks'),msg=document.getElementById('pcMsg'),f=(document.getElementById('pcFilter')||{}).value||'all';if(box)box.innerHTML='<div style="padding:20px;text-align:center;color:#7dd3fc">⏳ ارزیابی خودکار صلاحیت و خواندن مرکز تأمین…</div>';pcPost({procurement_api:'evaluate_tasks'}).catch(()=>null).then(()=>fetch('?procurement_api=list&status='+encodeURIComponent(f)+'&_t='+Date.now())).then(r=>r.json()).then(d=>{if(!d.ok)throw new Error(d.error||'خطا');pcState=d;pcHydrateSettings(d.settings||{});pcRenderStats(d.stats||{});pcRenderTasks(d.tasks||[]);if(msg)msg.textContent='آخرین بروزرسانی: '+new Date().toLocaleTimeString('fa-IR');const c=document.getElementById('omCnt_proc');if(c)c.textContent=toFa((d.stats||{}).total||0);}).catch(e=>{if(box)box.innerHTML='<div style="color:#fca5a5;padding:15px">'+esc(e.message)+'</div>';});}
-function pcHydrateSettings(c){[['pcAuto','auto_generate'],['pcApproval','approval_required'],['pcAi','ai_matching'],['pcAddress','transfer_address']].forEach(([id,k])=>{const e=document.getElementById(id);if(e)e.checked=!!c[k];});const m=document.getElementById('pcMargin'),r=document.getElementById('pcRise'),n=document.getElementById('pcMinNet'),cm=document.getElementById('pcCommission'),fc=document.getElementById('pcFixedCost'),ab=document.getElementById('pcAutoBsl');if(m)m.value=c.min_margin_pct??10;if(r)r.value=c.max_price_increase_pct??8;if(n)n.value=c.min_net_profit_toman??0;if(cm)cm.value=c.bsl_commission_pct??15;if(fc)fc.value=c.fixed_cost_per_item??0;if(ab)ab.checked=!!c.auto_dispatch_bsl;}
+function pcHydrateSettings(c){[['pcAuto','auto_generate'],['pcApproval','approval_required'],['pcAi','ai_matching'],['pcAddress','transfer_address']].forEach(([id,k])=>{const e=document.getElementById(id);if(e)e.checked=!!c[k];});const m=document.getElementById('pcMargin'),r=document.getElementById('pcRise'),n=document.getElementById('pcMinNet'),cm=document.getElementById('pcCommission'),fc=document.getElementById('pcFixedCost'),ab=document.getElementById('pcAutoBsl'),po=document.getElementById('pcPriceOnlyIncrease');if(m)m.value=c.min_margin_pct??10;if(r)r.value=c.max_price_increase_pct??8;if(n)n.value=c.min_net_profit_toman??0;if(cm)cm.value=c.bsl_commission_pct??15;if(fc)fc.value=c.fixed_cost_per_item??0;if(ab)ab.checked=!!c.auto_dispatch_bsl;if(po)po.checked=c.price_only_increase===undefined?true:!!c.price_only_increase;}
 function pcRenderStats(s){const e=document.getElementById('pcStats');if(!e)return;e.innerHTML=[['کل',s.total,'#e2e8f0'],['بدون تطبیق',s.unmatched,'#fbbf24'],['تطبیق‌شده',s.matched,'#67e8f9'],['تأییدشده',s.approved,'#c4b5fd'],['خریدشده',s.ordered,'#4ade80']].map(x=>'<div class="pc-stat"><b style="color:'+x[2]+'">'+toFa(x[1]||0)+'</b><small>'+x[0]+'</small></div>').join('');}
 function pcRenderTasks(tasks){const e=document.getElementById('pcTasks');if(!e)return;if(!tasks.length){e.innerHTML='<div style="padding:28px;text-align:center;color:#64748b;border:1px dashed #334155;border-radius:10px">درخواستی وجود ندارد. یک سفارش را باز کنید و «ساخت درخواست تأمین» را بزنید.</div>';return;}e.innerHTML=tasks.map(t=>{const it=t.item||{},m=t.match||null,c=t.candidates||[],links=t.search_links||{},pe=t.profit_evaluation||null;let h='<div class="pc-task"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center">'+(it.image?'<img src="'+esc(it.image)+'" style="width:44px;height:44px;object-fit:cover;border-radius:8px">':'<span style="font-size:24px">📦</span>')+'<div><b style="color:#f8fafc">'+esc(it.title||'کالا')+'</b>'+(it.variant?'<div style="font-size:9.5px;color:#a5b4fc">'+esc(it.variant)+'</div>':'')+'<div style="font-size:9px;color:#64748b">سفارش #'+esc(t.order_number||'')+' · تعداد '+toFa(it.qty||1)+' · فروش '+omMoney(it.sale_unit_price||0)+'</div></div></div><span class="pc-pill">'+esc(pcStatusLabel(t.status))+'</span></div>';
 if(m&&t.status!=='unmatched')h+='<div class="pc-match"><div style="display:flex;justify-content:space-between;gap:7px;flex-wrap:wrap"><span>✅ <b>'+esc(m.title||'محصول منبع')+'</b>'+(m.platform?' <span class="per-badge per-plat-badge per-plat-'+esc(['basalam','digikala','snappshop','torob','emalls'].includes(m.platform)?m.platform:'other')+'">'+esc(pcPlatform(m.platform))+'</span>':'')+'</span><span style="color:#4ade80">'+omMoney(m.price||0)+'</span></div><div style="font-size:9px;color:#94a3b8">'+esc(m.reason||'')+(m.stock!==undefined?' · موجودی '+toFa(m.stock):'')+(t.source_variant?.label?' · تنوع مبدأ: '+esc(t.source_variant.label):'')+'</div>'+(m.url?'<a href="'+esc(m.url)+'" target="_blank" rel="noopener" style="color:#7dd3fc">باز کردن محصول منبع ↗</a>':'')+'</div>';
@@ -127899,7 +128055,7 @@ h+='<div class="pc-eval-grid"><div class="pc-eval-kpi"><small>فروش کل</sma
 rows.forEach((r,rowIndex)=>{const it=r.item||{},c=r.candidate||{},vList=(Array.isArray(r.variations)&&r.variations.length?r.variations:(c.variations||[])),baseCost=Number(r.cost_unit||c.price||0),commPct=Number(r.commission_pct??d.policy?.commission_pct??15),expComm=Number(r.explicit_commission_unit||0),fixed=Number(r.fixed_cost_unit||0),ps=vList.map(v=>Number(v?.price||0)).filter(n=>n>0),uniq=[...new Set(ps)],minP=ps.length?Math.min(...ps):Number(r.price_min??c.price_min??0),maxP=ps.length?Math.max(...ps):Number(r.price_max??c.price_max??0),hasDiff=Boolean(r.price_varies||c.price_varies)||(uniq.length>1)||(minP>0&&maxP>minP),rps=vList.map(v=>{const rp=Number(v?.recommended_price||0);if(rp>0)return rp;const ec=Number(v?.price||0)>0?Number(v.price):baseCost;return ec>0?pcCalcRecPrice(ec,fixed,commPct,expComm,Number(r.sale_unit||0),14).recommended_price:0;}).filter(n=>n>0),recMin=rps.length?Math.min(...rps):Number(r.recommended_price_min||0),recMax=rps.length?Math.max(...rps):Number(r.recommended_price_max||0),recFb=pcCalcRecPrice(baseCost,fixed,commPct,expComm,Number(r.sale_unit||0),14),recPrice=Number(r.recommended_price||0)||recFb.recommended_price,recNet=Number(r.recommended_net_profit_unit||0)||recFb.net_profit_unit;h+='<div class="pc-eval-row '+(r.eligible?'ok':'')+'"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><b>'+esc(it.title||'کالا')+'</b>'+(it.variant?'<div style="font-size:9px;color:#a5b4fc">'+esc(it.variant)+'</div>':'')+'<div style="font-size:9.5px;color:#94a3b8">کد: '+esc(r.suffix||'نامشخص')+' ← پروفایل: <b>'+esc(r.profile_name||'پیدا نشد')+'</b>'+(hasDiff?' · <span style="color:#d8b4fe;font-weight:700">🎨 '+toFa(vList.length)+' تنوع با قیمت متفاوت ('+pcEvalMoney(minP)+' تا '+pcEvalMoney(maxP)+')</span>':'')+'</div></div><span class="pc-pill" style="color:'+(r.eligible?'#4ade80':'#fca5a5')+'">'+(r.eligible?'مناسب':'نامناسب')+'</span></div><div class="pc-eval-grid" style="margin-top:6px"><div class="pc-eval-kpi"><small>فروش واحد</small><b>'+pcEvalMoney(r.sale_unit)+'</b></div><div class="pc-eval-kpi"><small>خرید واحد</small><b>'+pcEvalMoney(r.cost_unit)+'</b>'+(hasDiff?'<div style="font-size:8.5px;color:#d8b4fe">تنوع‌ها: '+pcEvalMoney(minP)+' تا '+pcEvalMoney(maxP)+'</div>':'')+'</div>'+((recPrice>0||recMin>0)?'<div class="pc-eval-kpi" style="border-color:#ec4899;background:linear-gradient(135deg,rgba(236,72,153,.18),rgba(168,85,247,.12))"><small style="color:#f9a8d4">🏷️ قیمت پیشنهادی (۱۴٪ سود)</small><b style="font-weight:900;font-size:13px;color:#fbcfe8">'+pcEvalMoney(recPrice||recMin)+'</b>'+((hasDiff&&recMin>0&&recMax>recMin)?'<div style="font-size:8.5px;color:#f9a8d4">تنوع‌ها: '+pcEvalMoney(recMin)+' تا '+pcEvalMoney(recMax)+'</div>':(recNet>0?'<div style="font-size:8.5px;color:#f9a8d4">سود ۱۴٪: '+pcEvalMoney(recNet)+'</div>':''))+'</div>':'')+'<div class="pc-eval-kpi"><small>کارمزد واحد</small><b>'+pcEvalMoney(r.commission_unit)+'</b></div><div class="pc-eval-kpi" style="border-color:'+(Number(r.net_profit_unit)>0?'#facc15':'#f43f5e')+';background:'+(Number(r.net_profit_unit)>0?'rgba(234,179,8,.14)':'rgba(239,68,68,.14)')+'"><small>💰 سود خالص واحد</small><b style="font-weight:900;font-size:13px;color:'+(Number(r.net_profit_unit)>0?'#fde047':'#fda4af')+'">'+pcEvalMoney(r.net_profit_unit)+'</b></div><div class="pc-eval-kpi" style="border-color:'+(Number(r.net_margin_pct)>=(d.policy?.min_margin_pct||0)?'#22c55e':'#f59e0b')+'"><small>حاشیه خالص</small><b style="font-weight:900;font-size:13px;color:'+(Number(r.net_margin_pct)>=(d.policy?.min_margin_pct||0)?'#4ade80':'#fbbf24')+'">'+toFa(r.net_margin_pct||0)+'٪</b></div></div>'+(c.url?'<div style="font-size:10px;margin-top:5px"><a href="'+esc(c.url)+'" target="_blank" rel="noopener" style="color:#7dd3fc">'+esc(c.title||'محصول منبع')+' ↗</a> · غرفه: '+esc(c.vendor_name||c.shop_name||r.profile_name||'')+(c.platform?' · <span class="per-badge per-plat-badge per-plat-'+esc(['basalam','digikala','snappshop','torob','emalls'].includes(c.platform)?c.platform:'other')+'">'+esc(pcPlatform(c.platform))+'</span>':'')+'</div>':'')+pcFmtVarsBox(vList,r,c)+(!r.eligible?'<div style="font-size:9.5px;color:#fca5a5;margin-top:5px">'+esc((r.reasons||[]).join(' · '))+'</div>':'')+pcProfileMatches(r.resolution_hits||[])+(c.url?'<div style="margin-top:7px"><button class="btn btn-green" onclick="pcPurchaseHandoff('+rowIndex+')">🛒 خرید از آن غرفه</button></div>':'')+'</div>';});body.innerHTML=h;foot.innerHTML='<button class="btn btn-gray" onclick="pcCloseEval()">بستن</button>'+pcEvalFootDeepControls('all')+'<button class="btn '+(d.eligible?'btn-green':'btn-orange')+'" onclick="pcDispatchEvaluated(true)">'+(d.eligible?'✓ ارسال سفارش به مرکز تأمین':'⚠ ارسال برای بررسی دستی')+'</button>';pcSyncDeepOrderBtn();}
 async function pcPurchaseHandoff(rowIndex){if(!pcEvalOrder)return;const shop=window.open('about:blank','_blank','noopener');try{const d=await pcPost({procurement_api:'purchase_handoff',order:pcEvalOrder,row_index:rowIndex});if(d.customer_text&&navigator.clipboard)await navigator.clipboard.writeText(d.customer_text);if(shop)shop.location.replace(d.product_url);else window.open(d.product_url,'_blank','noopener');showToast('اطلاعات مشتری کپی و صفحه محصول '+(d.shop_name||'فروشگاه')+' باز شد؛ اتصال خرید خودکار مجاز هنوز در دسترس نیست.');}catch(e){if(shop)shop.close();showToast(e.message,1);}}
 function pcDispatchEvaluated(force){const order=pcEvalOrder;if(!order){showToast('سفارش ارزیابی‌شده در دسترس نیست',1);return;}const foot=document.getElementById('pcEvalFoot');if(foot)foot.innerHTML='<span style="color:#7dd3fc">⏳ در حال ثبت درخواست‌های تأمین…</span>';pcPost({procurement_api:'dispatch_order',order,force:force?1:0,automatic:0}).then(d=>{showToast('✓ '+toFa(d.dispatched||0)+' قلم به مرکز تأمین ارسال شد');pcCloseEval();const c=document.getElementById('omCnt_proc');if(c)c.textContent=toFa((Number(c.textContent)||0)+(d.created||0));}).catch(e=>{showToast(e.message,1);pcCloseEval();});}
-function pcSaveSettings(){pcPost({procurement_api:'save_settings',auto_generate:document.getElementById('pcAuto').checked?1:0,approval_required:document.getElementById('pcApproval').checked?1:0,ai_matching:document.getElementById('pcAi').checked?1:0,transfer_address:document.getElementById('pcAddress').checked?1:0,auto_dispatch_bsl:document.getElementById('pcAutoBsl').checked?1:0,min_margin_pct:document.getElementById('pcMargin').value,min_net_profit_toman:document.getElementById('pcMinNet').value,bsl_commission_pct:document.getElementById('pcCommission').value,fixed_cost_per_item:document.getElementById('pcFixedCost').value,max_price_increase_pct:document.getElementById('pcRise').value}).then(()=>{showToast('✓ سیاست‌های تأمین ذخیره شد');pcLoad();}).catch(e=>showToast(e.message,1));}
+function pcSaveSettings(){pcPost({procurement_api:'save_settings',auto_generate:document.getElementById('pcAuto').checked?1:0,approval_required:document.getElementById('pcApproval').checked?1:0,ai_matching:document.getElementById('pcAi').checked?1:0,transfer_address:document.getElementById('pcAddress').checked?1:0,auto_dispatch_bsl:document.getElementById('pcAutoBsl').checked?1:0,price_only_increase:document.getElementById('pcPriceOnlyIncrease').checked?1:0,min_margin_pct:document.getElementById('pcMargin').value,min_net_profit_toman:document.getElementById('pcMinNet').value,bsl_commission_pct:document.getElementById('pcCommission').value,fixed_cost_per_item:document.getElementById('pcFixedCost').value,max_price_increase_pct:document.getElementById('pcRise').value}).then(()=>{showToast('✓ سیاست‌های تأمین ذخیره شد');pcLoad();}).catch(e=>showToast(e.message,1));}
 function pcSyncActiveOrder(){const o=omState.activeOrder;if(!o){showToast('ابتدا جزئیات یک سفارش را باز کنید',1);return;}pcPost({procurement_api:'sync_order',order:o}).then(d=>{showToast('✓ '+toFa(d.created||0)+' درخواست ساخته شد');pcOpen();}).catch(e=>showToast(e.message,1));}
 function pcAction(act,id,extra={}){pcPost(Object.assign({procurement_api:act,task_id:id},extra)).then(()=>{showToast('✓ انجام شد');pcLoad();}).catch(e=>showToast(e.message,1));}
 function pcAi(id){const msg=document.getElementById('pcMsg');if(msg)msg.textContent='✨ هوش مصنوعی در حال ارزیابی تطبیق و عبارت جستجو است…';pcAction('ai_match',id);}
