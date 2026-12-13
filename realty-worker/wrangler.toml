@@ -8,7 +8,7 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/media/*"]
 
-# Create D1 database and set database_id before deployment:
+# Create D1 database and set database_id before deployment. Also set SESSION_SECRET and ADMIN_PASSWORD as Wrangler Secrets:
 # [[d1_databases]]
 # binding = "DB"
 # database_name = "khanehyar-db"

@@ -1,5 +1,6 @@
 CREATE TABLE IF NOT EXISTS listings (
   id TEXT PRIMARY KEY,
+  owner_id TEXT,
   title TEXT NOT NULL,
   city TEXT NOT NULL,
   district TEXT NOT NULL,
@@ -19,6 +20,16 @@ CREATE TABLE IF NOT EXISTS listings (
 );
 CREATE INDEX IF NOT EXISTS idx_listings_city ON listings(city);
 CREATE INDEX IF NOT EXISTS idx_listings_purpose ON listings(purpose);
+CREATE INDEX IF NOT EXISTS idx_listings_owner ON listings(owner_id);
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_salt TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 
 CREATE TABLE IF NOT EXISTS site_settings (
   key TEXT PRIMARY KEY,
