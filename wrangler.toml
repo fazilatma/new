@@ -9,6 +9,8 @@ directory = "./realty-worker/public"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/media/*"]
 
+# Required for accounts and persistent listings: configure D1 and run schema/migrations.
+# Set SESSION_SECRET (and ADMIN_PASSWORD for the manager) via `wrangler secret put`.
 # Optional: enable persistent property listings and global site settings with D1.
 # [[d1_databases]]
 # binding = "DB"
