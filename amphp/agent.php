@@ -7783,9 +7783,16 @@ class Scraper_Auto_Shop_Plugin {
 	   calls its standalone endpoint over HTTP. Authentication is a shared secret kept in a file next to
 	   scraper4.php — never in code or in a public URL. */
 
-	/** Directory holding the scraper the addon bridges to (beside agent.php, or one level up for a sub-folder install). */
+	/** Directory holding the scraper the addon bridges to. The scraper reads profiles.json from its own
+	 *  directory, so the copy that owns the live catalog wins over any other bundled copy. */
 	public static function storefront_bridge_dir() {
 		$dir = plugin_dir_path( __FILE__ );
+		/* Prefer the scraper that sits beside the profiles.json this installation actually uses. */
+		$profiles = self::find_profiles_json_path();
+		if ( $profiles !== '' ) {
+			$owner = dirname( $profiles );
+			if ( is_file( $owner . '/scraper4.php' ) ) { return $owner; }
+		}
 		if ( is_file( $dir . 'scraper4.php' ) ) { return rtrim( $dir, '/\\' ); }
 		$parent = dirname( rtrim( $dir, '/\\' ) );
 		if ( is_file( $parent . '/scraper4.php' ) ) { return $parent; }
