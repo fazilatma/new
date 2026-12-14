@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.44
+ * Version: 13.3.45
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -301,6 +301,12 @@ class Scraper_Auto_Shop_Plugin {
 		add_action( 'wp_ajax_amphp_wc_price_batch', array( __CLASS__, 'ajax_wc_price_batch' ) );
 		add_action( 'wp_ajax_amphp_wc_price_undo', array( __CLASS__, 'ajax_wc_price_undo' ) );
 		add_action( 'wp_ajax_amphp_torob_purge_hidden', array( __CLASS__, 'ajax_torob_purge_hidden' ) );
+		// v13.3.45: disk usage report, whitelist cleanup and the 85% guard
+		add_action( 'amphp_disk_guard', array( __CLASS__, 'cron_disk_guard' ) );
+		add_action( 'admin_init', array( __CLASS__, 'disk_guard_maybe_schedule' ) );
+		add_action( 'admin_notices', array( __CLASS__, 'disk_guard_admin_notice' ) );
+		add_action( 'admin_post_amphp_disk_rescan', array( __CLASS__, 'disk_usage_rescan' ) );
+		add_action( 'admin_post_amphp_disk_cleanup', array( __CLASS__, 'disk_usage_cleanup' ) );
 		add_action( 'amphp_storefront_eligibility_order', array( __CLASS__, 'cron_storefront_eligibility_order' ), 10, 1 );
 		add_action( 'amphp_storefront_eligibility_view', array( __CLASS__, 'cron_storefront_eligibility_view' ), 10, 1 );
 		add_action( 'amphp_torob_purge_hidden', array( __CLASS__, 'cron_torob_purge_hidden' ) );
@@ -652,12 +658,437 @@ class Scraper_Auto_Shop_Plugin {
 
 		add_submenu_page(
 			'scraper-auto-shop',
+			'فضای دیسک هاست',
+			'فضای دیسک هاست',
+			'manage_options',
+			'amphp-disk-usage',
+			array( __CLASS__, 'render_disk_usage_page' )
+		);
+
+		add_submenu_page(
+			'scraper-auto-shop',
 			'پنل کامل اسکرپر (scraper4)',
 			'پنل اسکرپر (scraper4)',
 			'manage_options',
 			'scraper-full-dashboard',
 			array( __CLASS__, 'render_scraper4_embed_page' )
 		);
+	}
+
+	/* ───────── v13.3.45: گزارش و نگهداری فضای دیسک ─────────
+	   افزونه روی خودِ هاست اجرا می‌شود، پس تنها چیزی است که می‌تواند ببیند فضای دیسک
+	   را چه پر می‌کند. اسکن با بودجهٔ زمانی انجام می‌شود، حجم هر پوشه و بزرگ‌ترین
+	   فایل‌ها را گزارش می‌دهد، فایل‌های بزرگِ تازه‌را جدا نشان می‌دهد و پاک‌سازی را
+	   فقط از یک فهرست سفید اجازه می‌دهد. */
+
+	const DISK_GUARD_RATIO   = 0.85;
+	const DISK_SCAN_SECONDS  = 8;
+	const DISK_SCAN_MAX_DIRS = 60;
+
+	/** WordPress tree, plus the scraper directory when it is installed outside it. */
+	public static function disk_roots() {
+		$roots = array();
+		$wp    = defined( 'ABSPATH' ) ? untrailingslashit( ABSPATH ) : ( defined( 'WP_CONTENT_DIR' ) ? dirname( WP_CONTENT_DIR ) : '' );
+		if ( '' !== $wp && is_dir( $wp ) ) { $roots['wordpress'] = $wp; }
+		$scraper = self::storefront_bridge_dir();
+		if ( '' !== $scraper && is_dir( $scraper ) ) {
+			$inside = '' !== $wp && 0 === strpos( rtrim( $scraper, '/' ) . '/', rtrim( $wp, '/' ) . '/' );
+			if ( ! $inside ) { $roots['scraper'] = $scraper; }
+		}
+		return $roots;
+	}
+
+	/** Keep only the largest $limit entries of a size-keyed list. */
+	private static function disk_keep_top( array &$list, $limit ) {
+		uasort( $list, static function ( $a, $b ) { return (int) $b['size'] <=> (int) $a['size']; } );
+		$list = array_slice( $list, 0, $limit, true );
+	}
+
+	/** Walk one tree iteratively; every file is attributed to its first one or two path segments. */
+	private static function disk_scan_tree( $root, $label, array &$report, $deadline ) {
+		$root  = rtrim( $root, '/' );
+		$stack = array( $root );
+		$now   = time();
+		while ( $stack ) {
+			if ( 0 === ( $report['files'] & 511 ) && microtime( true ) > $deadline ) { $report['truncated'] = true; return; }
+			$dir = array_pop( $stack );
+			$dh  = @opendir( $dir );
+			if ( ! $dh ) { continue; }
+			while ( false !== ( $entry = readdir( $dh ) ) ) {
+				if ( '.' === $entry || '..' === $entry ) { continue; }
+				$path = $dir . '/' . $entry;
+				if ( is_link( $path ) ) { continue; }
+				if ( is_dir( $path ) ) { $stack[] = $path; continue; }
+				$size = @filesize( $path );
+				if ( false === $size ) { continue; }
+				$report['bytes'] += $size;
+				$report['files']++;
+				if ( 0 === ( $report['files'] & 4095 ) && microtime( true ) > $deadline ) { $report['truncated'] = true; closedir( $dh ); return; }
+				$rel   = ltrim( substr( $path, strlen( $root ) ), '/' );
+				$parts = '' === $rel ? array() : explode( '/', $rel );
+				if ( count( $parts ) <= 1 ) {
+					$report['dirs'][ $label ] = ( $report['dirs'][ $label ] ?? 0 ) + $size;
+				} else {
+					$b1 = $label . '/' . $parts[0];
+					$report['dirs'][ $b1 ] = ( $report['dirs'][ $b1 ] ?? 0 ) + $size;
+					if ( count( $parts ) > 1 ) {
+						$b2 = $b1 . '/' . $parts[1];
+						$report['dirs'][ $b2 ] = ( $report['dirs'][ $b2 ] ?? 0 ) + $size;
+					}
+				}
+				$mt = (int) @filemtime( $path );
+				if ( $size >= 262144 ) { $report['top'][ $path ] = array( 'size' => $size, 'mt' => $mt ); }
+				if ( $mt >= $now - 7 * DAY_IN_SECONDS && $size >= 262144 ) { $report['recent'][ $path ] = array( 'size' => $size, 'mt' => $mt ); }
+			}
+			closedir( $dh );
+			if ( count( $report['top'] ) > 160 ) { self::disk_keep_top( $report['top'], 60 ); }
+			if ( count( $report['recent'] ) > 160 ) { self::disk_keep_top( $report['recent'], 60 ); }
+		}
+	}
+
+	/** Byte size of one directory, bounded by a file count so a huge folder cannot stall a request. */
+	private static function disk_dir_bytes( $path, $limit = 200000 ) {
+		$bytes = 0;
+		$seen  = 0;
+		$stack = array( rtrim( (string) $path, '/' ) );
+		while ( $stack ) {
+			$dir = array_pop( $stack );
+			$dh  = @opendir( $dir );
+			if ( ! $dh ) { continue; }
+			while ( false !== ( $entry = readdir( $dh ) ) ) {
+				if ( '.' === $entry || '..' === $entry ) { continue; }
+				$p = $dir . '/' . $entry;
+				if ( is_link( $p ) ) { continue; }
+				if ( is_dir( $p ) ) { $stack[] = $p; continue; }
+				$bytes += (int) @filesize( $p );
+				if ( ++$seen > $limit ) { closedir( $dh ); return $bytes; }
+			}
+			closedir( $dh );
+		}
+		return $bytes;
+	}
+
+	/**
+	 * Scan the host and report what fills the disk. Cached for six hours; the previous scan is
+	 * kept so the report can say which files grew since then.
+	 */
+	public static function disk_report( $force = false ) {
+		$cached = get_transient( 'amphp_disk_report' );
+		if ( ! $force && is_array( $cached ) && ! empty( $cached['generated'] ) ) { return $cached; }
+		$report  = array(
+			'bytes' => 0, 'files' => 0, 'dirs' => array(), 'top' => array(), 'recent' => array(),
+			'truncated' => false, 'roots' => array(), 'generated' => time(),
+		);
+		$deadline = microtime( true ) + self::DISK_SCAN_SECONDS;
+		foreach ( self::disk_roots() as $label => $path ) {
+			$report['roots'][ $label ] = $path;
+			self::disk_scan_tree( $path, $label, $report, $deadline );
+			if ( $report['truncated'] ) { break; }
+		}
+		$first = reset( $report['roots'] );
+		$total = $first ? @disk_total_space( $first ) : false;
+		$free  = $first ? @disk_free_space( $first ) : false;
+		$report['total_bytes'] = $total ? (int) $total : 0;
+		$report['free_bytes']  = $free ? (int) $free : 0;
+		if ( $total && $free && $total > 0 ) {
+			$report['used_bytes'] = max( 0, (int) $total - (int) $free );
+			$report['used_ratio'] = round( $report['used_bytes'] / (int) $total, 4 );
+		} else {
+			$report['used_bytes'] = 0;
+			$report['used_ratio'] = 0.0;
+		}
+		arsort( $report['dirs'] );
+		uasort( $report['top'], static function ( $a, $b ) { return (int) $b['size'] <=> (int) $a['size']; } );
+		uasort( $report['recent'], static function ( $a, $b ) { return (int) $b['size'] <=> (int) $a['size']; } );
+		$report['top']    = array_slice( $report['top'], 0, 40, true );
+		$report['recent'] = array_slice( $report['recent'], 0, 40, true );
+		$report['dirs']   = array_slice( $report['dirs'], 0, self::DISK_SCAN_MAX_DIRS, true );
+		/* Growth since the previous scan: this is what answers «which new files are filling the disk?». */
+		$prev                  = get_option( 'amphp_disk_prev', array() );
+		$report['delta_bytes'] = isset( $prev['bytes'] ) ? (int) $report['bytes'] - (int) $prev['bytes'] : null;
+		$report['delta_at']    = isset( $prev['at'] ) ? (int) $prev['at'] : 0;
+		$report['grew']        = array();
+		if ( isset( $prev['top'] ) && is_array( $prev['top'] ) ) {
+			foreach ( $report['top'] as $path => $row ) {
+				if ( ! isset( $prev['top'][ $path ] ) || ! $prev['top'][ $path ] ) { continue; }
+				$diff = (int) $row['size'] - (int) $prev['top'][ $path ];
+				if ( abs( $diff ) >= 1048576 ) {
+					$report['grew'][ $path ] = array( 'size' => $row['size'], 'was' => (int) $prev['top'][ $path ], 'delta' => $diff, 'mt' => $row['mt'] );
+				}
+			}
+			uasort( $report['grew'], static function ( $a, $b ) { return abs( (int) $b['delta'] ) <=> abs( (int) $a['delta'] ); } );
+			$report['grew'] = array_slice( $report['grew'], 0, 20, true );
+		}
+		$snapshot = array( 'at' => time(), 'bytes' => (int) $report['bytes'], 'top' => array() );
+		foreach ( array_slice( $report['top'], 0, 25, true ) as $path => $row ) { $snapshot['top'][ $path ] = (int) $row['size']; }
+		update_option( 'amphp_disk_prev', $snapshot, false );
+		update_option(
+			'amphp_disk_guard_state',
+			array( 'ratio' => (float) $report['used_ratio'], 'at' => time(), 'level' => ( (float) $report['used_ratio'] >= self::DISK_GUARD_RATIO ? 'high' : 'ok' ), 'bytes' => (int) $report['bytes'] ),
+			false
+		);
+		set_transient( 'amphp_disk_report', $report, 6 * HOUR_IN_SECONDS );
+		return $report;
+	}
+
+	/** A scraper-side file may only be removed when it sits in that directory and matches its own pattern. */
+	private static function disk_scraper_file_allowed( $file, $dir, $pattern ) {
+		$real = realpath( $file );
+		$base = realpath( $dir );
+		if ( ! $real || ! $base || 0 !== strpos( $real, rtrim( $base, '/' ) . '/' ) ) { return false; }
+		return (bool) preg_match( $pattern, basename( $real ) );
+	}
+
+	/** Remove only the WordPress upgrade directory; any other path is refused. */
+	private static function disk_delete_tree( $path ) {
+		$base = defined( 'WP_CONTENT_DIR' ) ? realpath( WP_CONTENT_DIR . '/upgrade' ) : false;
+		$real = realpath( $path );
+		if ( ! $base || ! $real || $real !== $base ) { return false; }
+		$stack = array( $real );
+		$ok    = true;
+		while ( $stack ) {
+			$dir = array_pop( $stack );
+			$dh  = @opendir( $dir );
+			if ( ! $dh ) { $ok = false; continue; }
+			while ( false !== ( $entry = readdir( $dh ) ) ) {
+				if ( '.' === $entry || '..' === $entry ) { continue; }
+				$p = $dir . '/' . $entry;
+				if ( is_dir( $p ) && ! is_link( $p ) ) { $stack[] = $p; continue; }
+				if ( ! @unlink( $p ) ) { $ok = false; }
+			}
+			closedir( $dh );
+			if ( $real !== $dir && ! @rmdir( $dir ) ) { $ok = false; }
+		}
+		return $ok;
+	}
+
+	/** Trim oversized logs to their last megabyte instead of deleting the evidence they carry. */
+	private static function disk_truncate_logs() {
+		$freed = 0;
+		$files = array();
+		if ( defined( 'WP_CONTENT_DIR' ) ) { $files[] = untrailingslashit( WP_CONTENT_DIR ) . '/debug.log'; }
+		$files[] = self::storefront_bridge_dir() . '/storage_errors.log';
+		foreach ( $files as $f ) {
+			if ( ! is_file( $f ) ) { continue; }
+			$size = (int) @filesize( $f );
+			if ( $size < 2097152 ) { continue; }
+			$fp = @fopen( $f, 'rb' );
+			if ( ! $fp ) { continue; }
+			@fseek( $fp, max( 0, $size - 1048576 ) );
+			$tail = (string) @fread( $fp, 1048576 );
+			@fclose( $fp );
+			if ( '' === $tail ) { continue; }
+			if ( false !== @file_put_contents( $f, $tail, LOCK_EX ) ) { $freed += max( 0, $size - strlen( $tail ) ); }
+		}
+		return $freed;
+	}
+
+	/** Whitelisted cleanup actions with their current cost; nothing outside this list is ever touched. */
+	public static function disk_cleanup_candidates() {
+		$out = array();
+		$sc  = self::storefront_bridge_dir();
+		$up  = defined( 'WP_CONTENT_DIR' ) ? untrailingslashit( WP_CONTENT_DIR ) . '/upgrade' : '';
+		if ( '' !== $up && is_dir( $up ) ) {
+			$bytes = self::disk_dir_bytes( $up );
+			if ( $bytes > 0 ) {
+				$out[] = array( 'id' => 'upgrade', 'label' => 'بسته‌های موقت به‌روزرسانی وردپرس', 'detail' => 'wp-content/upgrade — فایل‌های دانلودشدهٔ هسته، افزونه و قالب', 'bytes' => $bytes );
+			}
+		}
+		if ( '' !== $sc ) {
+			$tmp = 0;
+			$n   = 0;
+			foreach ( array_merge( (array) glob( $sc . '/*.tmp*' ), (array) glob( $sc . '/.*.tmp*' ) ) as $f ) {
+				if ( is_file( $f ) ) { $tmp += (int) @filesize( $f ); $n++; }
+			}
+			if ( $n > 0 ) {
+				$out[] = array( 'id' => 'scraper_tmp', 'label' => 'فایل‌های موقت اسکرپر', 'detail' => $n . ' فایل با پسوند .tmp در پوشهٔ اسکرپر', 'bytes' => $tmp );
+			}
+			$backup = $sc . '/scraper4.php.before-code-update';
+			if ( is_file( $backup ) ) {
+				$age = time() - (int) @filemtime( $backup );
+				if ( $age > 7 * DAY_IN_SECONDS ) {
+					$out[] = array( 'id' => 'code_backup', 'label' => 'پشتیبان کد پیش از آخرین به‌روزرسانی', 'detail' => 'scraper4.php.before-code-update — قدیمی‌تر از ۷ روز', 'bytes' => (int) @filesize( $backup ) );
+				}
+			}
+		}
+		$logs   = 0;
+		$logsum = array( ( defined( 'WP_CONTENT_DIR' ) ? untrailingslashit( WP_CONTENT_DIR ) . '/debug.log' : '' ), '' !== $sc ? $sc . '/storage_errors.log' : '' );
+		foreach ( $logsum as $f ) {
+			if ( '' !== $f && is_file( $f ) && (int) @filesize( $f ) >= 2097152 ) { $logs += (int) @filesize( $f ) - 1048576; }
+		}
+		if ( $logs > 0 ) { $out[] = array( 'id' => 'logs', 'label' => 'برش لاگ‌های حجیم', 'detail' => 'debug.log و storage_errors.log به آخرین ۱ مگابایت کوتاه می‌شوند', 'bytes' => $logs ); }
+		$out[] = array( 'id' => 'transients', 'label' => 'transientهای منقضی‌شده', 'detail' => 'حجم آن‌ها در پایگاه‌داده است، نه دیسک؛ برای مرتب‌سازی', 'bytes' => 0 );
+		return $out;
+	}
+
+	/** Run selected whitelist actions and report how much was actually freed. */
+	public static function disk_cleanup_run( array $ids ) {
+		$freed = 0;
+		$done  = array();
+		$sc    = self::storefront_bridge_dir();
+		foreach ( array_unique( array_map( 'sanitize_key', $ids ) ) as $id ) {
+			switch ( $id ) {
+				case 'upgrade':
+					$up = defined( 'WP_CONTENT_DIR' ) ? untrailingslashit( WP_CONTENT_DIR ) . '/upgrade' : '';
+					if ( '' !== $up && is_dir( $up ) ) {
+						$bytes = self::disk_dir_bytes( $up );
+						if ( self::disk_delete_tree( $up ) ) { $freed += $bytes; $done[] = 'upgrade'; }
+					}
+					break;
+				case 'transients':
+					if ( function_exists( 'delete_expired_transients' ) ) { delete_expired_transients(); $done[] = 'transients'; }
+					break;
+				case 'scraper_tmp':
+					if ( '' !== $sc ) {
+						foreach ( array_merge( (array) glob( $sc . '/*.tmp*' ), (array) glob( $sc . '/.*.tmp*' ) ) as $f ) {
+							if ( ! is_file( $f ) || ! self::disk_scraper_file_allowed( $f, $sc, '~\.tmp~' ) ) { continue; }
+							$size = (int) @filesize( $f );
+							if ( @unlink( $f ) ) { $freed += $size; }
+						}
+						$done[] = 'scraper_tmp';
+					}
+					break;
+				case 'code_backup':
+					$backup = $sc . '/scraper4.php.before-code-update';
+					if ( is_file( $backup ) && ( time() - (int) @filemtime( $backup ) ) > 7 * DAY_IN_SECONDS ) {
+						$size = (int) @filesize( $backup );
+						if ( @unlink( $backup ) ) { $freed += $size; $done[] = 'code_backup'; }
+					}
+					break;
+				case 'logs':
+					$f = self::disk_truncate_logs();
+					if ( $f > 0 ) { $freed += $f; $done[] = 'logs'; }
+					break;
+			}
+		}
+		update_option( 'amphp_disk_guard_clean', array( 'at' => time(), 'freed' => $freed, 'items' => $done ), false );
+		delete_transient( 'amphp_disk_report' );
+		return array( 'freed' => $freed, 'items' => $done );
+	}
+
+	/** Daily guard: at 85% only the unambiguously safe actions run automatically. */
+	public static function cron_disk_guard() {
+		$report = self::disk_report( true );
+		$ratio  = (float) ( $report['used_ratio'] ?? 0 );
+		if ( $ratio < self::DISK_GUARD_RATIO ) { return; }
+		self::disk_cleanup_run( array( 'upgrade', 'transients', 'scraper_tmp' ) );
+	}
+
+	public static function disk_guard_maybe_schedule() {
+		if ( ! function_exists( 'wp_next_scheduled' ) ) { return; }
+		if ( ! wp_next_scheduled( 'amphp_disk_guard' ) ) { wp_schedule_event( time() + 600, 'daily', 'amphp_disk_guard' ); }
+	}
+
+	public static function disk_guard_admin_notice() {
+		if ( ! current_user_can( 'manage_options' ) ) { return; }
+		$state = get_option( 'amphp_disk_guard_state', array() );
+		if ( empty( $state['ratio'] ) || (float) $state['ratio'] < self::DISK_GUARD_RATIO ) { return; }
+		echo '<div class="notice notice-error"><p><strong>فضای دیسک هاست ' . (int) round( (float) $state['ratio'] * 100 ) . '٪ پر شده است.</strong> ';
+		echo '<a class="button" href="' . esc_url( admin_url( 'admin.php?page=amphp-disk-usage' ) ) . '">گزارش فایل‌ها و پاک‌سازی</a></p></div>';
+	}
+
+	public static function disk_usage_rescan() {
+		if ( ! current_user_can( 'manage_options' ) ) { wp_die( 'دسترسی کافی ندارید.' ); }
+		check_admin_referer( 'amphp_disk_rescan' );
+		delete_transient( 'amphp_disk_report' );
+		wp_safe_redirect( add_query_arg( array( 'page' => 'amphp-disk-usage', 'rescan' => '1' ), admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	public static function disk_usage_cleanup() {
+		if ( ! current_user_can( 'manage_options' ) ) { wp_die( 'دسترسی کافی ندارید.' ); }
+		check_admin_referer( 'amphp_disk_cleanup' );
+		$ids = isset( $_POST['items'] ) && is_array( $_POST['items'] ) ? array_map( 'sanitize_key', wp_unslash( $_POST['items'] ) ) : array();
+		$freed = 0;
+		if ( $ids ) { $res = self::disk_cleanup_run( $ids ); $freed = (int) $res['freed']; }
+		wp_safe_redirect( add_query_arg( array( 'page' => 'amphp-disk-usage', 'freed' => $freed ), admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/** Render bytes the way a shop owner reads them. */
+	private static function disk_human( $bytes ) {
+		$bytes = (int) $bytes;
+		if ( $bytes >= 1073741824 ) { return number_format( $bytes / 1073741824, 2 ) . ' GB'; }
+		if ( $bytes >= 1048576 ) { return number_format( $bytes / 1048576, 1 ) . ' MB'; }
+		if ( $bytes >= 1024 ) { return number_format( $bytes / 1024, 0 ) . ' KB'; }
+		return $bytes . ' B';
+	}
+
+	/** Shorten a host path so the table stays readable; the tooltip keeps the full path. */
+	private static function disk_short( $path, $report ) {
+		foreach ( (array) ( $report['roots'] ?? array() ) as $label => $root ) {
+			$root = rtrim( $root, '/' ) . '/';
+			if ( 0 === strpos( $path, $root ) ) { return $label . '/' . ltrim( substr( $path, strlen( $root ) ), '/' ); }
+		}
+		return basename( $path );
+	}
+
+	public static function render_disk_usage_page() {
+		if ( ! current_user_can( 'manage_options' ) ) { return; }
+		$report     = self::disk_report( ! empty( $_GET['rescan'] ) );
+		$candidates = self::disk_cleanup_candidates();
+		$ratio      = (float) ( $report['used_ratio'] ?? 0 );
+		$pct        = (int) round( $ratio * 100 );
+		$color      = $ratio >= self::DISK_GUARD_RATIO ? '#b91c1c' : ( $ratio >= 0.70 ? '#b45309' : '#047857' );
+		$clean      = get_option( 'amphp_disk_guard_clean', array() );
+		$freed      = isset( $_GET['freed'] ) ? (int) $_GET['freed'] : 0;
+		echo '<div class="wrap" dir="rtl" style="text-align:right;max-width:1100px">';
+		echo '<h1>فضای دیسک هاست</h1>';
+		if ( $freed > 0 ) { echo '<div class="notice notice-success inline"><p>پاک‌سازی انجام شد: <b>' . esc_html( self::disk_human( $freed ) ) . '</b> آزاد شد.</p></div>'; }
+		if ( ! empty( $report['truncated'] ) ) { echo '<div class="notice notice-warning inline"><p>اسکن در بودجهٔ زمانی ' . (int) self::DISK_SCAN_SECONDS . ' ثانیه کامل نشد؛ اعداد زیر حداقلِ واقعی‌اند. دکمهٔ «اسکن دوباره» را بزنید تا ادامهٔ پوشه‌ها هم پوشش داده شود.</p></div>'; }
+		echo '<div class="card" style="padding:16px 20px;margin-bottom:16px">';
+		echo '<p style="margin:0 0 6px;font-size:13px"><b>' . $pct . '٪</b> از دیسک پر شده است — استفاده‌شده ' . esc_html( self::disk_human( $report['used_bytes'] ?? 0 ) ) . ' از ' . esc_html( self::disk_human( $report['total_bytes'] ?? 0 ) ) . '؛ آزاد: ' . esc_html( self::disk_human( $report['free_bytes'] ?? 0 ) );
+		if ( null !== ( $report['delta_bytes'] ?? null ) ) {
+			echo ' · رشد از اسکن قبلی: <span style="color:' . ( $report['delta_bytes'] >= 0 ? '#b91c1c' : '#047857' ) . '">' . ( $report['delta_bytes'] >= 0 ? '+' : '' ) . esc_html( self::disk_human( $report['delta_bytes'] ) ) . '</span>';
+		}
+		echo '</p>';
+		echo '<div style="height:10px;background:#e5e7eb;border-radius:99px;overflow:hidden"><div style="width:' . min( 100, $pct ) . '%;height:100%;background:' . $color . '"></div></div>';
+		echo '<p style="margin:8px 0 0;font-size:11px;color:#64748b">اسکن ' . count( (array) $report['dirs'] ) . ' پوشه و ' . (int) ( $report['files'] ?? 0 ) . ' فایل را پوشش داد' . ( ! empty( $report['truncated'] ) ? '' : '' ) . ' · تولید گزارش: ' . esc_html( function_exists( 'wp_date' ) ? wp_date( 'Y-m-d H:i', (int) ( $report['generated'] ?? 0 ) ) : (string) ( $report['generated'] ?? 0 ) ) . '</p>';
+		echo '<p style="margin:10px 0 0"><a class="button" href="' . esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=amphp_disk_rescan' ), 'amphp_disk_rescan' ) ) . '">اسکن دوباره</a></p>';
+		echo '</div>';
+
+		echo '<h2>فایل‌های بزرگِ تازه‌ساخته‌شده یا تغییرکرده (۷ روز گذشته)</h2>';
+		echo '<p style="color:#64748b;font-size:12px">این فهرست جواب همان سؤال است که «چه فایل‌های جدیدی فضا را پر می‌کنند».</p>';
+		self::disk_render_table( $report['recent'], $report, true );
+		echo '<h2>بزرگ‌ترین پوشه‌ها</h2>';
+		echo '<table class="widefat striped"><thead><tr><th>پوشه</th><th style="width:120px">حجم</th></tr></thead><tbody>';
+		foreach ( array_slice( (array) $report['dirs'], 0, 25, true ) as $dir => $bytes ) {
+			echo '<tr><td><code dir="ltr">' . esc_html( $dir ) . '</code></td><td>' . esc_html( self::disk_human( $bytes ) ) . '</td></tr>';
+		}
+		echo '</tbody></table>';
+		echo '<h2>بزرگ‌ترین فایل‌ها</h2>';
+		self::disk_render_table( $report['top'], $report, false );
+		if ( ! empty( $report['grew'] ) ) {
+			echo '<h2>رشد نسبت به اسکن قبلی</h2>';
+			echo '<table class="widefat striped"><thead><tr><th>فایل</th><th style="width:100px">قبلاً</th><th style="width:100px">اکنون</th><th style="width:100px">تفاوت</th></tr></thead><tbody>';
+			foreach ( (array) $report['grew'] as $path => $row ) {
+				echo '<tr><td title="' . esc_attr( $path ) . '"><code dir="ltr">' . esc_html( self::disk_short( $path, $report ) ) . '</code></td><td>' . esc_html( self::disk_human( $row['was'] ) ) . '</td><td>' . esc_html( self::disk_human( $row['size'] ) ) . '</td><td style="color:' . ( $row['delta'] > 0 ? '#b91c1c' : '#047857' ) . '">' . ( $row['delta'] > 0 ? '+' : '' ) . esc_html( self::disk_human( $row['delta'] ) ) . '</td></tr>';
+			}
+			echo '</tbody></table>';
+		}
+
+		echo '<h2>پاک‌سازی امن</h2>';
+		if ( ! empty( $clean['at'] ) ) { echo '<p style="font-size:12px;color:#64748b">آخرین پاک‌سازی: ' . esc_html( self::disk_human( $clean['freed'] ?? 0 ) ) . ' در ' . esc_html( (string) $clean['at'] ) . '</p>'; }
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) . '?action=amphp_disk_cleanup' ) . '">';
+		wp_nonce_field( 'amphp_disk_cleanup' );
+		echo '<table class="widefat striped"><thead><tr><th style="width:40px"></th><th>مورد</th><th>توضیح</th><th style="width:110px">حجم</th></tr></thead><tbody>';
+		foreach ( $candidates as $c ) {
+			echo '<tr><td><input type="checkbox" name="items[]" value="' . esc_attr( $c['id'] ) . '" ' . checked( (int) $c['bytes'] > 0, true, false ) . '></td><td>' . esc_html( $c['label'] ) . '</td><td style="color:#64748b;font-size:12px">' . esc_html( $c['detail'] ) . '</td><td>' . ( (int) $c['bytes'] > 0 ? esc_html( self::disk_human( $c['bytes'] ) ) : '—' ) . '</td></tr>';
+		}
+		echo '</tbody></table>';
+		echo '<p><button class="button button-primary" type="submit" onclick="return confirm(\'فقط موارد تیک‌خورده حذف می‌شوند. ادامه می‌دهید؟\')">حذف موارد انتخاب‌شده</button></p>';
+		echo '</form>';
+		echo '<p style="font-size:11px;color:#64748b">هیچ فایل دیگری حذف نمی‌شود: پروفایل‌ها، سفارش‌ها، رسانه‌ها و تنظیمات دست‌نخورده می‌مانند. نگهبان روزانه نیز در آستانهٔ ۸۵٪ فقط همین موارد امن را پاک می‌کند.</p>';
+		echo '</div>';
+	}
+
+	private static function disk_render_table( array $rows, array $report, $with_date ) {
+		echo '<table class="widefat striped"><thead><tr><th>فایل</th><th style="width:110px">حجم</th>' . ( $with_date ? '<th style="width:140px">آخرین تغییر</th>' : '' ) . '</tr></thead><tbody>';
+		if ( ! $rows ) { echo '<tr><td colspan="' . ( $with_date ? 3 : 2 ) . '" style="color:#64748b">موردی پیدا نشد.</td></tr>'; }
+		foreach ( $rows as $path => $row ) {
+			echo '<tr><td title="' . esc_attr( $path ) . '"><code dir="ltr" style="font-size:11px">' . esc_html( self::disk_short( $path, $report ) ) . '</code></td><td>' . esc_html( self::disk_human( $row['size'] ) ) . '</td>' . ( $with_date ? '<td>' . esc_html( function_exists( 'wp_date' ) ? wp_date( 'Y-m-d H:i', (int) $row['mt'] ) : (string) $row['mt'] ) . '</td>' : '' ) . '</tr>';
+		}
+		echo '</tbody></table>';
 	}
 
 	/** Lightweight, independent admin screen; it never loads the scraper catalog. */
