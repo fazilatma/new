@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.765';
+const APP_VERSION = '10.766';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -23278,14 +23278,21 @@ if (isset($_GET['vc_files'])) {
     exit;
 }
 
-/** تنظیمات بررسی نسخه */
+/** تنظیمات بررسی نسخه
+ *  v10.766: ذخیرهٔ تنظیمات با GET نیز پذیرفته می‌شود. روی بعضی هاست‌ها WAF درخواست POST به
+ *  فایل PHP را با 406 رد می‌کند و در نتیجه برنچی که در پنل اضافه می‌شد هرگز روی دیسک
+ *  نمی‌ماند. پارامترهای ذخیره‌سازی همان‌ها هستند؛ درخواست GET بدون هیچ‌یک از آن‌ها
+ *  فقط خواندنی است (مانند قبل). */
 if (isset($_GET['vc_settings'])) {
     header('Content-Type: application/json; charset=UTF-8');
     $c = vc_load();
-    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
-        if (!empty($_POST['pin_only']) || !empty($_POST['unpin_only'])) {
-            if (!empty($_POST['pin_only'])) {
-                $pinB=trim((string)($_POST['pin_branch'] ?? ''));
+    $vcSaveKeys = array('check_on_load','repo','branches','branch','path','deploy_file','github_token','deploy_token','pin_only','unpin_only','pin_branch','add_branch');
+    $vcIsPost = (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST');
+    $src = $vcIsPost ? $_POST : $_GET;
+    if ($vcIsPost || array_intersect(array_keys($_GET), $vcSaveKeys)) {
+        if (!empty($src['pin_only']) || !empty($src['unpin_only'])) {
+            if (!empty($src['pin_only'])) {
+                $pinB=trim((string)($src['pin_branch'] ?? ''));
                 if($pinB===''||!vc_is_allowed_update_branch($pinB,$c['branches'])){
                     http_response_code(422);echo json_encode(['ok'=>false,'error'=>'branch_not_configured'],JSON_UNESCAPED_UNICODE);exit;
                 }
@@ -23306,20 +23313,34 @@ if (isset($_GET['vc_settings'])) {
             echo json_encode(['ok'=>true,'pinned_branch'=>$c['pinned_branch']],JSON_UNESCAPED_UNICODE);
             exit;
         }
-        if(isset($_POST['check_on_load']))$c['check_on_load']=!empty($_POST['check_on_load']);
-        if (isset($_POST['repo']))        $c['repo']        = trim((string)$_POST['repo']);
-        if (isset($_POST['branches'])) {
-            $decoded=json_decode((string)$_POST['branches'],true);
-            if(!is_array($decoded)){$decoded=preg_split('~[\r\n,]+~',(string)$_POST['branches']);}
-            $c['branches']=vc_normalize_branches((array)$decoded);
+        /* v10.766: افزودن برنچ بدون بازنویسی کل فهرست — همان کاری که دکمهٔ «＋» انجام می‌دهد،
+           اما با یک GET. برای مواقعی که POST پنل رد می‌شود یا پنل در دسترس نیست. */
+        if (isset($src['add_branch'])) {
+            $vcAdd=trim((string)$src['add_branch']);
+            $vcList=vc_normalize_branches((array)($c['branches']??[]));
+            if($vcAdd!==''){
+                if(!in_array($vcAdd,$vcList,true)){if(count($vcList)>=20)array_pop($vcList);$vcList[]=$vcAdd;}
+                $c['branches']=vc_normalize_branches($vcList);
+                $c['branch']=$vcAdd;
+            }
         }
-        if (isset($_POST['branch']))      $c['branch']      = trim((string)$_POST['branch']);
+        if(isset($src['check_on_load']))$c['check_on_load']=!empty($src['check_on_load']);
+        if (isset($src['repo']))        $c['repo']        = trim((string)$src['repo']);
+        if (isset($src['branches'])) {
+            $decoded=json_decode((string)$src['branches'],true);
+            if(!is_array($decoded)){$decoded=preg_split('~[\r\n,]+~',(string)$src['branches']);}
+            $vcSent=vc_normalize_branches((array)$decoded);
+            /* v10.766: فهرست خالی هرگز فهرست تنظیم‌شده را پاک نمی‌کند؛ درخواست ناقص
+               (مثلاً ذخیرهٔ پنل پیش از بارگذاری تنظیمات) نباید برنچ‌ها را از بین ببرد. */
+            if($vcSent)$c['branches']=$vcSent;
+        }
+        if (isset($src['branch']))      $c['branch']      = trim((string)$src['branch']);
         if(!$c['branches'])$c['branches']=vc_normalize_branches([(string)$c['branch']]);
         if(!in_array((string)$c['branch'],$c['branches'],true))$c['branch']=$c['branches'][0]??'arena/e868e86a-new';
-        if (isset($_POST['path']))        $c['path']        = ltrim(trim((string)$_POST['path']), '/');
-        if (isset($_POST['deploy_file'])) $c['deploy_file'] = basename(trim((string)$_POST['deploy_file']));
+        if (isset($src['path']))        $c['path']        = ltrim(trim((string)$src['path']), '/');
+        if (isset($src['deploy_file'])) $c['deploy_file'] = basename(trim((string)$src['deploy_file']));
         foreach (['github_token', 'deploy_token'] as $k) {
-            $v = (string)($_POST[$k] ?? '');
+            $v = (string)($src[$k] ?? '');
             if ($v === '__CLEAR__')  $c[$k] = '';
             elseif (trim($v) !== '') $c[$k] = trim($v);
         }
@@ -56010,6 +56031,17 @@ if (isset($_GET['selftest'])) {
     $__convV750 = ['is_admin'=>false,'has_quoted_product'=>false,'has_product'=>true,'nc'=>['chat_id'=>12,'product_id'=>9001],'msgs'=>[],'raw_chat'=>[]];
     $__convN750 = ['is_admin'=>false,'has_quoted_product'=>false,'has_product'=>false,'nc'=>['chat_id'=>13,'text'=>'سلام، سفارشم کی ارسال می‌شود؟'],'msgs'=>[],'raw_chat'=>[]];
     $__convA750 = ['is_admin'=>true,'has_quoted_product'=>true,'nc'=>['chat_id'=>14],'msgs'=>[],'raw_chat'=>[]];
+    /* v10.766: برنچ اضافه‌شده در «نسخهٔ کد» باید روی دیسک بماند، حتی وقتی WAF درخواست POST را رد می‌کند. */
+    $add('10.766','ذخیرهٔ تنظیمات نسخهٔ کد با GET نیز پذیرفته می‌شود، add_branch فهرست را بازنویسی نمی‌کند و فهرست خالی برنچ‌ها را پاک نمی‌کند',
+        strpos($selfSrc,"\$vcSaveKeys = array('check_on_load','repo','branches','branch','path','deploy_file','github_token','deploy_token','pin_only','unpin_only','pin_branch','add_branch');")!==false
+        &&strpos($selfSrc,"isset(\$src['add_branch'])")!==false
+        &&strpos($selfSrc,"if(\$vcSent)\$c['branches']=\$vcSent;")!==false
+        &&strpos($selfSrc,'function vcSendSettings(req)')!==false
+        &&strpos($selfSrc,"fetch('?vc_settings=1', { method: 'POST', body: req.fd, cache: 'no-store' })")!==false
+        &&vc_normalize_branches([])===[]
+        &&vc_normalize_branches(['arena/5492d2fa-new','','arena/5492d2fa-new','arena/01a0ebf7-new'])===['arena/5492d2fa-new','arena/01a0ebf7-new']
+        &&vc_is_allowed_update_branch('arena/5492d2fa-new',['arena/5492d2fa-new'])===true
+        &&vc_is_allowed_update_branch('arena/5492d2fa-new',['arena/01a0ebf7-new'])===false);
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -117454,6 +117486,12 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.766', t:'🔧 ماندن برنچ اضافه‌شده در «نسخهٔ کد» + ذخیره و آپدیت با GET', items:[
+    'برنچی که در بخش «نسخهٔ کد» اضافه می‌شد روی دیسک نمی‌ماند: ذخیرهٔ تنظیمات فقط POST بود و روی هاست‌هایی که WAF درخواست POST به فایل PHP را با 406 رد می‌کند، ذخیره بی‌صدا شکست می‌خورد. اکنون همان ذخیره یک بار با GET تکرار می‌شود (درخواستِ حاوی توکن هرگز به URL نمی‌رود).',
+    'اندپوینت `?vc_settings=1` ذخیره با GET را نیز می‌پذیرد؛ `add_branch=نام‌برنچ` یک برنچ را بدون بازنویسی فهرست اضافه می‌کند و `branch=` آن را فعال می‌کند. درخواست GET بدون این پارامترها فقط خواندنی است.',
+    'فهرست خالی دیگر برنچ‌های تنظیم‌شده را پاک نمی‌کند؛ ذخیرهٔ ناقص (مثلاً پیش از بارگذاری تنظیمات) به فهرست آسیب نمی‌زند.',
+    'برای به‌روزرسانی پس از افزودن برنچ، همان اندپوینت‌های GET کافی است: `?code_auto_update=1&force=1` تازه‌ترین commit همان فایل را در میان برنچ‌های تنظیم‌شده پیدا و نصب می‌کند.'
+  ]},
   {v:'10.757', t:'🧾 رفع چهار ایراد گزارش‌شده: ناموجودی، تنوع‌ها، تأخیر مکالمه و محاسبهٔ حالت سفارش', items:[
     'محصولی که در مبدأ ناموجود شده، در باسلام «ناموجود» می‌شود و دیگر قیمت پرتِ یک کالای نامرتبط روی آن نمی‌نشیند؛ آخرین قیمت معتبرِ خودِ محصول حفظ و فقط موجودی صفر می‌شود و آستانهٔ تطابقِ جایگزینی هم بالا رفت.',
     'دکمهٔ «آپدیت قیمت همه غرفه‌ها» در بخش استعلام، همهٔ تنوع‌های محصول را به هر غرفه می‌فرستد؛ غرفه‌ای که همان محصول را بدون تنوع دارد، تنوع‌ها را با مشخصه و قیمت پیشنهادی خودشان دریافت می‌کند.',
@@ -128771,11 +128809,25 @@ function vcBuildSaveRequest(showMsg) {
     if(depToken)fd.append('deploy_token',depToken);
     return {fd,ghToken,depToken,showMsg:!!showMsg,revision:++vcSaveRevision,waiters:[]};
 }
+/* v10.766: روی هاست‌هایی که WAF درخواست POST به فایل PHP را با 406 رد می‌کند،
+   ذخیرهٔ تنظیماتِ بی‌توکن یک بار با GET تکرار می‌شود. درخواست حاوی توکن هرگز
+   به URL نمی‌رود. بدون این، برنچی که در پنل اضافه می‌شد روی دیسک نمی‌ماند. */
+function vcSendSettings(req) {
+    const read = r => r.json().then(d => { if (!r.ok || !d.ok) throw new Error((d && d.error) || ('HTTP ' + r.status)); return d; });
+    return fetch('?vc_settings=1', { method: 'POST', body: req.fd, cache: 'no-store' }).then(read)
+      .catch(err => {
+        if (req.viaGet || (req.ghToken && req.ghToken !== '') || (req.depToken && req.depToken !== '')) throw err;
+        req.viaGet = true;
+        const q = new URLSearchParams();
+        req.fd.forEach((v, k) => { if (typeof v === 'string') q.append(k, v); });
+        return fetch('?' + q.toString(), { cache: 'no-store' }).then(read);
+      });
+}
+
 function vcStartSave(req) {
     vcSaveInFlight=true;
     vcStat('ذخیرهٔ تنظیمات...', '#93c5fd');
-    fetch('?vc_settings=1',{method:'POST',body:req.fd,cache:'no-store'})
-      .then(r=>r.json().then(d=>{if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));return d;}))
+    vcSendSettings(req)
       .then(d=>{
         const latest=vcSaveRevision===req.revision&&!vcSaveQueued;
         const settings=d.settings||{};
@@ -129006,8 +129058,7 @@ function vcUpdate(skipConfirm, requestedBranch) {
         } else {
             prepFd.append('unpin_only', '1');
         }
-        return fetch('?vc_settings=1', { method: 'POST', body: prepFd, cache: 'no-store' })
-            .then(r=>r.json().then(x=>{if(!r.ok||!x.ok)throw new Error((x&&x.error)||('HTTP '+r.status));return x;}))
+        return vcSendSettings({fd:prepFd,ghToken:'',depToken:''})
             .then(() => {
                 if (useSelfUpdate) {
                     const ufd = new FormData();
