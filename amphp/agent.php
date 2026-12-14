@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.43
+ * Version: 13.3.44
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -167,6 +167,9 @@ class Scraper_Auto_Shop_Plugin {
 			'notif_event_add_to_cart'     => true,
 			'notif_event_checkout_step'   => true,
 			'notif_event_order_placed'    => true,
+			// v13.3.44: storefront orders and product views go through the scraper's «بررسی واجد شرایط سفارش» like Basalam orders
+			'storefront_eligibility_orders' => true,
+			'storefront_eligibility_views'  => true,
 
 			// Analytics data source: internal (plugin funnel), wordpress (WP/Woo core), hybrid (merge both)
 			'analytics_source'            => 'hybrid',
@@ -252,6 +255,7 @@ class Scraper_Auto_Shop_Plugin {
 		add_action( 'rest_api_init', array( __CLASS__, 'register_diagnostic_routes' ) );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_torob_profile_route' ) );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_wc_cleanup_routes' ) );
+		add_action( 'rest_api_init', array( __CLASS__, 'register_wc_price_routes' ) );
 		add_action( 'init', array( __CLASS__, 'github_update_schedule' ) );
 		add_action( self::GITHUB_UPDATE_HOOK, array( __CLASS__, 'github_update_run' ) );
 		add_action( 'admin_post_amphp_github_update', array( __CLASS__, 'github_update_admin_save' ) );
@@ -291,6 +295,17 @@ class Scraper_Auto_Shop_Plugin {
 		add_action( 'wp_ajax_amphp_wc_cleanup_list', array( __CLASS__, 'ajax_wc_cleanup_list' ) );
 		add_action( 'wp_ajax_amphp_wc_cleanup_start', array( __CLASS__, 'ajax_wc_cleanup_start' ) );
 		add_action( 'wp_ajax_amphp_wc_cleanup_batch', array( __CLASS__, 'ajax_wc_cleanup_batch' ) );
+		// v13.3.44: bulk percentage price editing + storefront eligibility bridge + Torob hidden-product purge
+		add_action( 'wp_ajax_amphp_wc_price_preview', array( __CLASS__, 'ajax_wc_price_preview' ) );
+		add_action( 'wp_ajax_amphp_wc_price_start', array( __CLASS__, 'ajax_wc_price_start' ) );
+		add_action( 'wp_ajax_amphp_wc_price_batch', array( __CLASS__, 'ajax_wc_price_batch' ) );
+		add_action( 'wp_ajax_amphp_wc_price_undo', array( __CLASS__, 'ajax_wc_price_undo' ) );
+		add_action( 'wp_ajax_amphp_torob_purge_hidden', array( __CLASS__, 'ajax_torob_purge_hidden' ) );
+		add_action( 'amphp_storefront_eligibility_order', array( __CLASS__, 'cron_storefront_eligibility_order' ), 10, 1 );
+		add_action( 'amphp_storefront_eligibility_view', array( __CLASS__, 'cron_storefront_eligibility_view' ), 10, 1 );
+		add_action( 'amphp_torob_purge_hidden', array( __CLASS__, 'cron_torob_purge_hidden' ) );
+		add_action( 'admin_init', array( __CLASS__, 'torob_purge_once_after_update' ) );
+		add_action( 'admin_notices', array( __CLASS__, 'storefront_bridge_admin_notices' ) );
 		add_action( 'wp_ajax_scraper_direct_sync_progress', array( __CLASS__, 'ajax_direct_sync_progress' ) );
 		add_action( 'wp_ajax_scraper_test_woo_direct', array( __CLASS__, 'ajax_test_woo_direct' ) );
 		add_action( 'wp_ajax_scraper_enable_woo_direct', array( __CLASS__, 'ajax_enable_woo_direct' ) );
@@ -651,13 +666,35 @@ class Scraper_Auto_Shop_Plugin {
 		$nonce = wp_create_nonce( 'amphp_wc_cleanup' );
 		?>
 		<div class="wrap" dir="rtl" style="text-align:right;max-width:1100px">
-			<h1>مدیریت سبک محصولات ووکامرس</h1>
-			<p>فهرست بدون تصویر و در صفحه‌های ۵۰تایی نمایش داده می‌شود. این ابزار فقط محصولات ووکامرس و تنوع‌های آن‌ها را به زباله‌دان منتقل می‌کند؛ پروفایل‌ها، سفارش‌ها و فایل‌های رسانه را حذف نمی‌کند.</p>
-			<div class="notice notice-warning inline"><p><strong>قبل از اجرا نسخه پشتیبان کامل بگیرید.</strong> همهٔ وضعیت‌ها، از جمله پیش‌نویس و محصولات همگام‌شده، شامل می‌شوند. خرید و فید ترب ممکن است تحت تأثیر قرار گیرند. زباله‌دان وردپرس معمولاً پس از مدت تنظیم‌شده خودکار خالی می‌شود؛ اگر زباله‌دان غیرفعال باشد ابزار اجرا نمی‌شود. همگام‌سازی یا خرید ممکن است بعداً محصولات جدید بسازد.</p></div>
-			<p><button type="button" class="button" id="amphp-wc-list">نمایش سبک محصولات</button> <button type="button" class="button button-primary" id="amphp-wc-trash" style="background:#b91c1c;border-color:#991b1b">انتقال همه محصولات ووکامرس به زباله‌دان</button> <button type="button" class="button" id="amphp-wc-stop" disabled>توقف پس از دسته جاری</button></p>
-			<p id="amphp-wc-status" role="status" aria-live="polite"></p>
-			<table class="widefat striped" id="amphp-wc-table" hidden><thead><tr><th>شناسه</th><th>عنوان</th><th>وضعیت</th></tr></thead><tbody></tbody></table>
-			<p><button type="button" class="button" id="amphp-wc-more" hidden>صفحه بعد</button></p>
+		<h1>مدیریت سبک محصولات ووکامرس</h1>
+		<?php $price_nonce = wp_create_nonce( 'amphp_wc_price' ); $torob_nonce = wp_create_nonce( 'amphp_torob_purge' ); $torob_purge_state = self::torob_purge_state(); ?>
+		<div class="card" style="padding:16px 20px;margin-bottom:18px;border-right:4px solid #7c3aed">
+			<h2 style="margin-top:0">٪ تغییر درصدی گروهی قیمت‌ها</h2>
+			<p>قیمت اصلی و قیمت فروش ویژهٔ همهٔ محصولات و تنوع‌های دارای قیمت با یک درصد افزایش یا کاهش می‌یابد. قیمت مؤثر هر محصول مطابق قانون ووکامرس (فروش ویژهٔ فعال و کمتر از قیمت اصلی) دوباره محاسبه می‌شود و قیمت والدهای متغیر پس از تغییر تنوع‌ها همگام می‌شود. پیش از اعمال، پیش‌نمایش را ببینید؛ تا ۱۲ ساعت امکان بازگشت وجود دارد.</p>
+			<p style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+				<label>نوع تغییر <select id="amphp-price-mode"><option value="increase">افزایش</option><option value="decrease">کاهش</option></select></label>
+				<label>درصد <input type="number" id="amphp-price-percent" min="0.1" max="500" step="0.1" value="10" style="width:90px"> ٪</label>
+				<label>گرد کردن به <select id="amphp-price-round"><option value="0">بدون گرد کردن</option><option value="100">۱۰۰ تومان</option><option value="1000" selected>۱٬۰۰۰ تومان</option><option value="10000">۱۰٬۰۰۰ تومان</option></select></label>
+				<label>محدوده <select id="amphp-price-scope"><option value="all">همهٔ محصولات</option><option value="instock">فقط موجودی‌دارها</option></select></label>
+			</p>
+			<p><button type="button" class="button" id="amphp-price-preview">پیش‌نمایش تغییر</button> <button type="button" class="button button-primary" id="amphp-price-apply">اعمال روی همهٔ محصولات</button> <button type="button" class="button" id="amphp-price-undo" hidden>بازگشت به قیمت‌های قبل</button> <button type="button" class="button" id="amphp-price-stop" disabled>توقف پس از دسته جاری</button></p>
+			<p id="amphp-price-status" role="status" aria-live="polite"></p>
+			<table class="widefat striped" id="amphp-price-table" hidden><thead><tr><th>شناسه</th><th>عنوان</th><th>قیمت اصلی</th><th>قیمت ویژه</th></tr></thead><tbody></tbody></table>
+		</div>
+		<hr>
+		<h2>انتقال همهٔ محصولات به زباله‌دان</h2>
+		<p>فهرست بدون تصویر و در صفحه‌های ۵۰تایی نمایش داده می‌شود. این ابزار فقط محصولات ووکامرس و تنوع‌های آن‌ها را به زباله‌دان منتقل می‌کند؛ پروفایل‌ها، سفارش‌ها و فایل‌های رسانه را حذف نمی‌کند.</p>
+		<div class="notice notice-warning inline"><p><strong>قبل از اجرا نسخه پشتیبان کامل بگیرید.</strong> همهٔ وضعیت‌ها، از جمله پیش‌نویس و محصولات همگام‌شده، شامل می‌شوند. خرید و فید ترب ممکن است تحت تأثیر قرار گیرند. زباله‌دان وردپرس معمولاً پس از مدت تنظیم‌شده خودکار خالی می‌شود؛ اگر زباله‌دان غیرفعال باشد ابزار اجرا نمی‌شود. همگام‌سازی یا خرید ممکن است بعداً محصولات جدید بسازد.</p></div>
+		<p><button type="button" class="button" id="amphp-wc-list">نمایش سبک محصولات</button> <button type="button" class="button button-primary" id="amphp-wc-trash" style="background:#b91c1c;border-color:#991b1b">انتقال همه محصولات ووکامرس به زباله‌دان</button> <button type="button" class="button" id="amphp-wc-stop" disabled>توقف پس از دسته جاری</button></p>
+		<p id="amphp-wc-status" role="status" aria-live="polite"></p>
+		<table class="widefat striped" id="amphp-wc-table" hidden><thead><tr><th>شناسه</th><th>عنوان</th><th>وضعیت</th></tr></thead><tbody></tbody></table>
+		<p><button type="button" class="button" id="amphp-wc-more" hidden>صفحه بعد</button></p>
+		<?php if ( self::resolve_catalog_source() === 'scraper' ) : ?>
+		<hr>
+		<h2>پاک‌سازی صفحات قدیمی ووکامرس از ترب</h2>
+		<p>در حالت «فقط پروفایل‌های اسکرپر»، محصولات ووکامرسِ خارج از پروفایل‌ها از فید ترب حذف می‌شوند؛ اما ترب صفحه‌ای را که روزی خزیده باشد تا زمانی که دوباره آن را ببیند نگه می‌دارد. این ابزار نشانی آن صفحات (که اکنون ۴۰۴ پاسخ می‌دهند) را در صف وب‌هوک افزونهٔ رسمی ترب می‌گذارد تا ترب آن‌ها را کنار بگذارد. وب‌هوک افزونهٔ ترب باید فعال و از سمت ترب تأیید شده باشد.</p>
+		<p><button type="button" class="button" id="amphp-torob-purge" <?php disabled( ! self::torob_purge_available() ); ?>>اعلان حذف محصولات غیرپروفایل به ترب</button> <span id="amphp-torob-purge-status" role="status" aria-live="polite"><?php echo esc_html( ( ! empty( $torob_purge_state['at'] ) ) ? ( 'آخرین اجرا: ' . (int) ( $torob_purge_state['queued'] ?? 0 ) . ' صفحه به صف وب‌هوک رفت، ' . (int) ( $torob_purge_state['skipped'] ?? 0 ) . ' محصول پروفایل رد شد.' . ( empty( $torob_purge_state['done'] ) ? ' (ناتمام؛ ادامهٔ خودکار)' : '' ) ) : ( self::torob_purge_available() ? '' : 'افزونهٔ رسمی ترب نصب نیست یا وب‌هوک محصول دارد؛ این ابزار بدون آن کار نمی‌کند.' ) ); ?></span></p>
+		<?php endif; ?>
 		</div>
 		<script>
 		(function(){
@@ -669,6 +706,24 @@ class Scraper_Auto_Shop_Plugin {
 		 list.addEventListener('click',()=>show(false));more.addEventListener('click',()=>show(true));
 		 stop.addEventListener('click',()=>{paused=true;stop.disabled=true;status.textContent='در حال توقف پس از دسته جاری…';});
 		 trash.addEventListener('click',async()=>{if(running)return;if(!confirm('همه محصولات ووکامرس، از جمله پیش‌نویس‌ها و تنوع‌ها، به زباله‌دان منتقل می‌شوند. از نسخه پشتیبان و اثر آن بر خرید مطمئن هستید؟'))return;const phrase=prompt('برای تأیید عبارت «حذف همه» را بنویسید:');if(phrase!=='حذف همه')return;running=true;paused=false;trash.disabled=list.disabled=more.disabled=true;stop.disabled=false;try{let job=await call('amphp_wc_cleanup_start',{confirm:phrase});let done=0;status.textContent='شروع شد. محدوده محصول اصلی: '+job.products_count+'؛ تنوع: '+job.variations_count+'.';while(!paused){let r=await call('amphp_wc_cleanup_batch',{job:job.job});done+=r.processed;status.textContent='پردازش مستقیم: '+done+' مورد. تنوع‌های فرزند ممکن است همراه محصول اصلی منتقل شوند.';if(r.done){status.textContent='پایان: تمام موارد واجد شرایط در محدوده شروع پردازش شدند. محصولات جدید پس از شروع شامل نبودند. کش سایت و فهرست ترب را بازخوانی کنید.';break;}await new Promise(resolve=>setTimeout(resolve,100));}if(paused)status.textContent='متوقف شد؛ موارد منتقل‌شده باقی می‌مانند. برای ادامه دوباره نمایش و اجرا را انتخاب کنید.';}catch(e){status.textContent='متوقف شد: '+e.message+' موارد منتقل‌شده باقی می‌مانند؛ پس از رفع مشکل می‌توانید دوباره اجرا کنید.';}finally{running=false;trash.disabled=list.disabled=false;more.disabled=false;stop.disabled=true;}});
+		})();
+		</script>
+		<script>
+		(function(){
+		 const url=<?php echo wp_json_encode( admin_url( 'admin-ajax.php' ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ); ?>, priceNonce=<?php echo wp_json_encode( $price_nonce ); ?>, torobNonce=<?php echo wp_json_encode( $torob_nonce ); ?>;
+		 const $=id=>document.getElementById(id);
+		 const mode=$('amphp-price-mode'),percent=$('amphp-price-percent'),round=$('amphp-price-round'),scope=$('amphp-price-scope'),preview=$('amphp-price-preview'),apply=$('amphp-price-apply'),undoBtn=$('amphp-price-undo'),stop=$('amphp-price-stop'),statusEl=$('amphp-price-status'),table=$('amphp-price-table');
+		 const fa=v=>String(v).replace(/\B(?=(\d{3})+(?!\d))/g,'٬');
+		 let running=false,paused=false,undoJob='';
+		 async function call(action,params={}){const body=new URLSearchParams({action,nonce:priceNonce,...params});const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});let data;try{data=await response.json()}catch(e){throw new Error('پاسخ سرور نامعتبر است (HTTP '+response.status+').')}if(!response.ok||!data.success)throw new Error((data.data&&data.data.message)||'درخواست ناموفق بود (HTTP '+response.status+').');return data.data;}
+		 function params(){const p=parseFloat(String(percent.value).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));return JSON.stringify({mode:mode.value,percent:isNaN(p)?0:p,round:parseInt(round.value,10)||0,scope:scope.value});}
+		 function renderSamples(samples){table.hidden=!samples.length;const body=table.querySelector('tbody');body.replaceChildren();for(const s of samples){const tr=document.createElement('tr');for(const v of [s.id,s.title,(s.regular_before===''?'—':fa(s.regular_before))+' ← '+(s.regular===''?'—':fa(s.regular)),(s.sale_before===''?'—':fa(s.sale_before))+' ← '+(s.sale===''?'—':fa(s.sale))]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td)}body.appendChild(tr)}}
+		 preview.addEventListener('click',async()=>{if(running)return;preview.disabled=true;try{const d=await call('amphp_wc_price_preview',{params:params()});statusEl.textContent=(d.params.mode==='increase'?'افزایش ':'کاهش ')+fa(d.params.percent)+'٪ روی '+fa(d.count)+' قیمت (محصول/تنوع). نمونه‌ها:';renderSamples(d.samples)}catch(e){statusEl.textContent=e.message}finally{preview.disabled=running}});
+		 stop.addEventListener('click',()=>{paused=true;stop.disabled=true;statusEl.textContent='در حال توقف پس از دسته جاری…'});
+		 apply.addEventListener('click',async()=>{if(running)return;if(!confirm('قیمت همهٔ محصولات و تنوع‌های دارای قیمت در محدودهٔ انتخاب‌شده تغییر می‌کند. از نسخهٔ پشتیبان مطمئن هستید؟'))return;const phrase=prompt('برای تأیید عبارت «اعمال تغییر قیمت» را بنویسید:');if(phrase!=='اعمال تغییر قیمت')return;running=true;paused=false;[preview,apply,undoBtn].forEach(b=>b.disabled=true);stop.disabled=false;try{let job=await call('amphp_wc_price_start',{params:params(),confirm:phrase});let total=0;statusEl.textContent='شروع شد؛ محدوده: '+fa(job.count)+' قیمت.';while(!paused){const r=await call('amphp_wc_price_batch',{job:job.job});total=r.total;statusEl.textContent='تغییر یافته: '+fa(total)+' قیمت.';if(r.done){undoJob=r.undo_job||'';undoBtn.hidden=!undoJob;statusEl.textContent='پایان: '+fa(total)+' قیمت به‌روز شد. کش محصولات و فید ترب بازخوانی شد. تا ۱۲ ساعت می‌توانید با «بازگشت» قیمت‌های قبل را برگردانید.';break}await new Promise(resolve=>setTimeout(resolve,120))}if(paused)statusEl.textContent='متوقف شد؛ '+fa(total)+' قیمت تغییر کرده و باقی می‌ماند.';}catch(e){statusEl.textContent='متوقف شد: '+e.message+' تغییرات اعمال‌شده باقی می‌مانند.'}finally{running=false;[preview,apply,undoBtn].forEach(b=>b.disabled=false);stop.disabled=true}});
+		 undoBtn.addEventListener('click',async()=>{if(running||!undoJob)return;if(!confirm('قیمت‌های قبل از آخرین تغییر گروهی برگردانده شوند؟'))return;try{const r=await call('amphp_wc_price_undo',{job:undoJob});undoJob='';undoBtn.hidden=true;statusEl.textContent='بازگشت انجام شد: '+fa(r.restored)+' قیمت.'}catch(e){statusEl.textContent=e.message}});
+		 const purge=$('amphp-torob-purge'),purgeStatus=$('amphp-torob-purge-status');let purging=false;
+		 if(purge)purge.addEventListener('click',async()=>{if(purging)return;if(!confirm('نشانی محصولات غیرپروفایل به صف وب‌هوک افزونهٔ ترب اضافه شود تا ترب آن‌ها را کنار بگذارد؟'))return;purging=true;purge.disabled=true;try{const body=new URLSearchParams({action:'amphp_torob_purge_hidden',nonce:torobNonce});const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const data=await response.json();if(!response.ok||!data.success)throw new Error((data.data&&data.data.message)||'درخواست ناموفق بود');const d=data.data;purgeStatus.textContent='به صف وب‌هوک رفت: '+fa(d.queued)+' صفحه؛ رد شد: '+fa(d.skipped)+' محصول پروفایل.'+(d.done?' همهٔ محصولات پوشش داده شدند؛ افزونهٔ ترب طی چند دقیقه آن‌ها را برای ترب می‌فرستد.':' بقیه به‌صورت خودکار ادامه می‌یابد.');}catch(e){purgeStatus.textContent=e.message}finally{purging=false;purge.disabled=false}});
 		})();
 		</script>
 		<?php
@@ -801,6 +856,254 @@ class Scraper_Auto_Shop_Plugin {
 		return array( 'processed' => $processed, 'done' => $done );
 	}
 
+	/* ───────── v13.3.44: ویرایش درصدی گروهی قیمت محصولات ───────── */
+
+	public static function register_wc_price_routes() {
+		$permission = array( __CLASS__, 'wc_price_rest_permission' );
+		register_rest_route( 'amphp/v1', '/wc-price/preview', array(
+			'methods' => 'POST', 'permission_callback' => $permission,
+			'callback' => array( __CLASS__, 'rest_wc_price_preview' ),
+		) );
+		register_rest_route( 'amphp/v1', '/wc-price/start', array(
+			'methods' => 'POST', 'permission_callback' => $permission,
+			'callback' => array( __CLASS__, 'rest_wc_price_start' ),
+		) );
+		register_rest_route( 'amphp/v1', '/wc-price/batch', array(
+			'methods' => 'POST', 'permission_callback' => $permission,
+			'callback' => array( __CLASS__, 'rest_wc_price_batch' ),
+			'args' => array( 'job' => array( 'type' => 'string', 'required' => true ) ),
+		) );
+		register_rest_route( 'amphp/v1', '/wc-price/undo', array(
+			'methods' => 'POST', 'permission_callback' => $permission,
+			'callback' => array( __CLASS__, 'rest_wc_price_undo' ),
+			'args' => array( 'job' => array( 'type' => 'string', 'required' => true ) ),
+		) );
+	}
+
+	public static function wc_price_rest_permission() {
+		if ( ! is_user_logged_in() || ! current_user_can( 'manage_options' ) || ! current_user_can( 'edit_products' ) ) {
+			return new WP_Error( 'amphp_price_forbidden', 'دسترسی کافی ندارید.', array( 'status' => rest_authorization_required_code() ) );
+		}
+		if ( ! class_exists( 'WooCommerce' ) ) { return new WP_Error( 'amphp_price_woo_missing', 'ووکامرس فعال نیست.', array( 'status' => 400 ) ); }
+		return true;
+	}
+
+	public static function rest_wc_price_preview( $request ) { return self::wc_price_preview( $request->get_json_params() ?: $request->get_params() ); }
+	public static function rest_wc_price_start( $request ) { return self::wc_price_start( $request->get_json_params() ?: $request->get_params(), (string) $request->get_param( 'confirm' ) ); }
+	public static function rest_wc_price_batch( $request ) { return self::wc_price_batch( $request->get_param( 'job' ) ); }
+	public static function rest_wc_price_undo( $request ) { return self::wc_price_undo( $request->get_param( 'job' ) ); }
+
+	private static function wc_price_ajax_result( $result ) {
+		if ( is_wp_error( $result ) ) {
+			$data = $result->get_error_data();
+			wp_send_json_error( array( 'message' => $result->get_error_message(), 'processed' => (int) ( $data['processed'] ?? 0 ) ), (int) ( $data['status'] ?? 500 ) );
+		}
+		wp_send_json_success( $result );
+	}
+
+	/** Authorize an AJAX call and return its parameters (JSON in `params`, or the POST fields themselves). */
+	private static function wc_price_ajax_input() {
+		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'edit_products' ) ) { wp_send_json_error( array( 'message' => 'دسترسی کافی ندارید.' ), 403 ); }
+		check_ajax_referer( 'amphp_wc_price', 'nonce' );
+		if ( ! class_exists( 'WooCommerce' ) ) { wp_send_json_error( array( 'message' => 'ووکامرس فعال نیست.' ), 400 ); }
+		$input = json_decode( (string) wp_unslash( $_POST['params'] ?? '' ), true );
+		return is_array( $input ) ? $input : $_POST;
+	}
+
+	public static function ajax_wc_price_preview() { $input = self::wc_price_ajax_input(); self::wc_price_ajax_result( self::wc_price_preview( $input ) ); }
+	public static function ajax_wc_price_start() { $input = self::wc_price_ajax_input(); self::wc_price_ajax_result( self::wc_price_start( $input, (string) wp_unslash( $_POST['confirm'] ?? '' ) ) ); }
+	public static function ajax_wc_price_batch() { self::wc_price_ajax_input(); self::wc_price_ajax_result( self::wc_price_batch( (string) wp_unslash( $_POST['job'] ?? '' ) ) ); }
+	public static function ajax_wc_price_undo() { self::wc_price_ajax_input(); self::wc_price_ajax_result( self::wc_price_undo( (string) wp_unslash( $_POST['job'] ?? '' ) ) ); }
+
+	/** Validate bulk price parameters: mode, percent, rounding step and scope. */
+	private static function wc_price_params( $input ) {
+		$mode = sanitize_key( (string) ( $input['mode'] ?? '' ) );
+		if ( ! in_array( $mode, array( 'increase', 'decrease' ), true ) ) { return new WP_Error( 'amphp_price_mode', 'نوع تغییر (افزایش یا کاهش) نامعتبر است.', array( 'status' => 400 ) ); }
+		$percent = isset( $input['percent'] ) ? (float) $input['percent'] : 0;
+		if ( $percent <= 0 || $percent > 500 ) { return new WP_Error( 'amphp_price_percent', 'درصد باید عددی بزرگ‌تر از صفر و حداکثر ۵۰۰ باشد.', array( 'status' => 400 ) ); }
+		$round = isset( $input['round'] ) ? (int) $input['round'] : 0;
+		if ( ! in_array( $round, array( 0, 100, 1000, 10000 ), true ) ) { $round = 0; }
+		$scope = sanitize_key( (string) ( $input['scope'] ?? 'all' ) );
+		if ( ! in_array( $scope, array( 'all', 'instock' ), true ) ) { $scope = 'all'; }
+		return array( 'mode' => $mode, 'percent' => $percent, 'round' => $round, 'scope' => $scope );
+	}
+
+	/** One numeric price string through the percentage change; empty prices stay empty. */
+	private static function wc_price_scale( $price, array $params ) {
+		if ( $price === '' || null === $price || ! is_numeric( $price ) ) { return $price; }
+		$factor = 'increase' === $params['mode'] ? 1 + $params['percent'] / 100 : 1 - $params['percent'] / 100;
+		$value  = max( 0, (float) $price * $factor );
+		if ( $params['round'] > 0 ) { $value = round( $value / $params['round'] ) * $params['round']; }
+		return wc_format_decimal( $value, wc_get_price_decimals() );
+	}
+
+	/** Effective price as WooCommerce computes it: the sale price only while it is scheduled and lower than regular. */
+	private static function wc_price_effective( $regular, $sale, $date_from, $date_to ) {
+		if ( '' !== $sale && is_numeric( $sale ) ) {
+			$now      = time();
+			$from_ok  = empty( $date_from ) || ( $date_from instanceof \WC_DateTime && $date_from->getTimestamp() <= $now );
+			$to_ok    = empty( $date_to ) || ( $date_to instanceof \WC_DateTime && $date_to->getTimestamp() >= $now );
+			if ( $from_ok && $to_ok && ( '' === $regular || (float) $sale < (float) $regular ) ) { return $sale; }
+		}
+		return $regular;
+	}
+
+	/** Apply the change to one priced product or variation; returns the undo row, or null when nothing changed. */
+	private static function wc_price_update_product( $product_id, array $params ) {
+		$product = wc_get_product( $product_id );
+		if ( ! $product || ! $product->is_type( array( 'simple', 'external', 'variation' ) ) ) { return null; }
+		if ( 'instock' === $params['scope'] && ! $product->is_in_stock() ) { return null; }
+		$regular = (string) $product->get_regular_price( 'edit' );
+		$sale    = (string) $product->get_sale_price( 'edit' );
+		if ( $regular === '' && $sale === '' ) { return null; }
+		$new_regular = self::wc_price_scale( $regular, $params );
+		$new_sale    = self::wc_price_scale( $sale, $params );
+		if ( $new_regular === $regular && $new_sale === $sale ) { return null; }
+		$undo = array( (int) $product_id, $regular, $sale, (string) $product->get_price( 'edit' ) );
+		if ( $regular !== '' ) { $product->set_regular_price( $new_regular ); }
+		if ( $sale !== '' ) { $product->set_sale_price( $new_sale ); }
+		$product->set_price( self::wc_price_effective( $new_regular, $new_sale, $product->get_date_on_sale_from( 'edit' ), $product->get_date_on_sale_to( 'edit' ) ) );
+		$product->save();
+		return $undo;
+	}
+
+	/** Priced products and variations in scope (one aggregated meta query); null on database error. */
+	private static function wc_price_rows( array $params, $max_id = 0, $limit = 0 ) {
+		global $wpdb;
+		$max_sql   = $max_id > 0 ? $wpdb->prepare( ' AND p.ID <= %d', $max_id ) : '';
+		$scope_sql = 'instock' === $params['scope'] ? " AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} ps WHERE ps.post_id=p.ID AND ps.meta_key='_stock_status' AND ps.meta_value='outofstock')" : '';
+		$limit_sql = $limit > 0 ? $wpdb->prepare( ' LIMIT %d', $limit ) : '';
+		$rows      = $wpdb->get_results( "SELECT p.ID, p.post_title, p.post_type, MAX(CASE WHEN pm.meta_key='_regular_price' THEN pm.meta_value END) AS regular, MAX(CASE WHEN pm.meta_key='_sale_price' THEN pm.meta_value END) AS sale FROM {$wpdb->posts} p JOIN {$wpdb->postmeta} pm ON pm.post_id=p.ID AND pm.meta_key IN ('_regular_price','_sale_price') WHERE p.post_type IN ('product','product_variation') AND p.post_status<>'trash'{$max_sql}{$scope_sql} GROUP BY p.ID, p.post_title, p.post_type HAVING regular<>'' OR sale<>'' ORDER BY p.ID DESC{$limit_sql}", ARRAY_A );
+		if ( ! is_array( $rows ) || ! empty( $wpdb->last_error ) ) { return null; }
+		return $rows;
+	}
+
+	private static function wc_price_read_error() { return new WP_Error( 'amphp_price_read', 'خواندن محصولات ناموفق بود.', array( 'status' => 500 ) ); }
+
+	/** Dry run: how many prices change and a few before/after samples. */
+	private static function wc_price_preview( $input ) {
+		$params = self::wc_price_params( $input );
+		if ( is_wp_error( $params ) ) { return $params; }
+		$rows = self::wc_price_rows( $params, 0, 6 );
+		if ( null === $rows ) { return self::wc_price_read_error(); }
+		$samples = array();
+		foreach ( $rows as $row ) {
+			$regular = (string) ( $row['regular'] ?? '' );
+			$sale    = (string) ( $row['sale'] ?? '' );
+			$samples[] = array(
+				'id' => (int) $row['ID'],
+				'title' => (string) $row['post_title'] . ( 'product_variation' === $row['post_type'] ? ' (تنوع)' : '' ),
+				'regular_before' => $regular, 'regular' => self::wc_price_scale( $regular, $params ),
+				'sale_before' => $sale, 'sale' => self::wc_price_scale( $sale, $params ),
+			);
+		}
+		$all = self::wc_price_rows( $params, 0, 0 );
+		if ( null === $all ) { return self::wc_price_read_error(); }
+		return array( 'params' => $params, 'count' => count( $all ), 'samples' => $samples );
+	}
+
+	private static function wc_price_start( $input, $confirm ) {
+		$params = self::wc_price_params( $input );
+		if ( is_wp_error( $params ) ) { return $params; }
+		if ( 'اعمال تغییر قیمت' !== $confirm ) { return new WP_Error( 'amphp_price_confirm', 'عبارت تأیید معتبر نیست.', array( 'status' => 400 ) ); }
+		global $wpdb;
+		$max = (int) $wpdb->get_var( "SELECT MAX(ID) FROM {$wpdb->posts} WHERE post_type IN ('product','product_variation') AND post_status<>'trash'" );
+		$rows = self::wc_price_rows( $params, $max, 0 );
+		if ( null === $rows ) { return self::wc_price_read_error(); }
+		$token = wp_generate_password( 32, false, false );
+		$job   = array( 'user' => get_current_user_id(), 'max' => $max, 'params' => $params, 'undo' => array(), 'processed' => 0 );
+		if ( ! set_transient( 'amphp_wc_price_' . $token, $job, 6 * HOUR_IN_SECONDS ) ) { return new WP_Error( 'amphp_price_job', 'ثبت عملیات ناموفق بود.', array( 'status' => 500 ) ); }
+		return array( 'job' => $token, 'count' => count( $rows ), 'params' => $params );
+	}
+
+	/** One batch of 20 ids; keeps an undo log and re-syncs variable parents whose variations changed. */
+	private static function wc_price_batch( $token ) {
+		$token = (string) $token;
+		if ( ! preg_match( '/^[a-zA-Z0-9]{32}$/D', $token ) ) { return new WP_Error( 'amphp_price_bad_job', 'شناسه عملیات نامعتبر است.', array( 'status' => 400 ) ); }
+		$job = get_transient( 'amphp_wc_price_' . $token );
+		if ( ! is_array( $job ) || (int) ( $job['user'] ?? 0 ) !== get_current_user_id() ) { return new WP_Error( 'amphp_price_expired', 'عملیات منقضی شده یا متعلق به شما نیست؛ دوباره شروع کنید.', array( 'status' => 403 ) ); }
+		$lock     = 'amphp_wc_price_batch_lock';
+		$previous = (int) get_option( $lock, 0 );
+		if ( $previous && $previous < time() - 300 ) { delete_option( $lock ); }
+		if ( ! add_option( $lock, time(), '', false ) ) { return new WP_Error( 'amphp_price_busy', 'عملیات دیگری در حال اجراست؛ کمی بعد دوباره تلاش کنید.', array( 'status' => 409 ) ); }
+		$processed = 0; $error = ''; $done = false; $variables = array();
+		try {
+			global $wpdb;
+			$params = (array) ( $job['params'] ?? array() );
+			if ( ! $params ) {
+				$error = 'پارامترهای عملیات از دست رفته است.';
+			} else {
+				$ids = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type IN ('product','product_variation') AND post_status<>'trash' AND ID <= %d ORDER BY ID DESC LIMIT 20", (int) $job['max'] ) );
+				if ( ! is_array( $ids ) || ! empty( $wpdb->last_error ) ) { $error = 'خواندن دسته محصولات ناموفق بود.'; }
+				elseif ( ! $ids ) { $done = true; }
+				else {
+					/* Priced products stay in the table, so unlike the trash tool the batch must move
+					   the upper bound below the ids it just visited; otherwise it would loop forever. */
+					$job['max'] = max( 0, (int) min( array_map( 'intval', $ids ) ) - 1 );
+					foreach ( $ids as $id ) {
+						$id   = (int) $id;
+						$post = get_post( $id );
+						if ( ! $post || 'trash' === $post->post_status ) { continue; }
+						if ( ! current_user_can( 'edit_post', $id ) ) { $error = 'دسترسی ویرایش محصول #' . $id . ' وجود ندارد.'; break; }
+						if ( 'product_variation' === $post->post_type ) { $variables[] = (int) $post->post_parent; }
+						$undo = self::wc_price_update_product( $id, $params );
+						if ( null !== $undo ) {
+							if ( count( (array) $job['undo'] ) < 5000 ) { $job['undo'][] = $undo; }
+							$processed++;
+							$job['processed'] = (int) ( $job['processed'] ?? 0 ) + 1;
+						}
+					}
+				}
+			}
+		} catch ( \Throwable $e ) {
+			$error = 'خطا هنگام اعمال تغییر قیمت؛ لاگ سرور را بررسی کنید.';
+		} finally {
+			delete_option( $lock );
+		}
+		if ( $error !== '' ) { set_transient( 'amphp_wc_price_' . $token, $job, 6 * HOUR_IN_SECONDS ); return new WP_Error( 'amphp_price_batch_failed', $error, array( 'status' => 500, 'processed' => $processed ) ); }
+		foreach ( array_unique( $variables ) as $parent_id ) { try { if ( class_exists( 'WC_Product_Variable' ) ) { \WC_Product_Variable::sync( $parent_id ); } } catch ( \Throwable $e ) {} }
+		if ( $done ) {
+			set_transient( 'amphp_wc_price_undo_' . $token, array( 'user' => (int) $job['user'], 'undo' => (array) ( $job['undo'] ?? array() ), 'params' => $job['params'], 'at' => time() ), 12 * HOUR_IN_SECONDS );
+			delete_transient( 'amphp_wc_price_' . $token );
+			self::wc_price_clear_caches();
+		} else {
+			set_transient( 'amphp_wc_price_' . $token, $job, 6 * HOUR_IN_SECONDS );
+		}
+		return array( 'processed' => $processed, 'total' => (int) ( $job['processed'] ?? 0 ), 'done' => $done, 'undo_job' => $done ? $token : '' );
+	}
+
+	/** Product lists, lookup tables and the Torob snapshot key all depend on prices. */
+	private static function wc_price_clear_caches() {
+		if ( function_exists( 'wc_delete_product_transients' ) ) { wc_delete_product_transients(); }
+		if ( function_exists( 'wc_update_product_lookup_tables' ) ) { wc_update_product_lookup_tables(); }
+		delete_option( 'amphp_torob_cache_key' );
+		wp_cache_flush_group( 'product_cat' );
+		do_action( 'amphp_wc_prices_bulk_updated' );
+	}
+
+	/** Restore the prices recorded by a finished job. */
+	private static function wc_price_undo( $token ) {
+		$token = (string) $token;
+		if ( ! preg_match( '/^[a-zA-Z0-9]{32}$/D', $token ) ) { return new WP_Error( 'amphp_price_bad_job', 'شناسه عملیات نامعتبر است.', array( 'status' => 400 ) ); }
+		$job = get_transient( 'amphp_wc_price_undo_' . $token );
+		if ( ! is_array( $job ) || (int) ( $job['user'] ?? 0 ) !== get_current_user_id() ) { return new WP_Error( 'amphp_price_expired', 'ثبت بازگشت در دسترس نیست (منقضی شده یا متعلق به شما نیست).', array( 'status' => 403 ) ); }
+		$restored = 0; $variables = array();
+		foreach ( (array) ( $job['undo'] ?? array() ) as $row ) {
+			$id      = (int) ( $row[0] ?? 0 );
+			$product = $id ? wc_get_product( $id ) : null;
+			if ( ! $product ) { continue; }
+			$product->set_regular_price( (string) ( $row[1] ?? '' ) );
+			$product->set_sale_price( (string) ( $row[2] ?? '' ) );
+			$product->set_price( (string) ( $row[3] ?? '' ) );
+			$product->save();
+			if ( $product->is_type( 'variation' ) ) { $variables[] = (int) $product->get_parent_id(); }
+			$restored++;
+		}
+		foreach ( array_unique( $variables ) as $parent_id ) { try { if ( class_exists( 'WC_Product_Variable' ) ) { \WC_Product_Variable::sync( $parent_id ); } } catch ( \Throwable $e ) {} }
+		delete_transient( 'amphp_wc_price_undo_' . $token );
+		self::wc_price_clear_caches();
+		return array( 'restored' => $restored );
+	}
 
 	/**
 	 * Convert Persian / Arabic numerals to English ASCII digits.
@@ -1527,9 +1830,20 @@ class Scraper_Auto_Shop_Plugin {
 		if ( self::resolve_catalog_source() !== 'scraper' ) { return false; }
 		if ( defined( 'WP_CLI' ) && WP_CLI || function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) { return false; }
 		if ( ! empty( $GLOBALS['amphp_torob_feed_request'] ) ) { return true; }
+		/* v13.3.44: the official Torob plugin builds its admin "product data preview" with the very
+		   extractor Torob calls. That preview must show the profile-only catalog as well, even for
+		   administrators, otherwise hidden WooCommerce products look as if they were still sent. */
+		if ( self::profile_torob_plugin_context() ) { return true; }
 		if ( function_exists( 'current_user_can' ) && current_user_can( 'manage_woocommerce' ) ) { return false; }
 		if ( function_exists( 'is_admin' ) && is_admin() && ! ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) ) { return false; }
 		return true;
+	}
+
+	/** True while the official Torob plugin renders its own settings/preview page (menu slug torob-settings). */
+	public static function profile_torob_plugin_context() {
+		if ( ! function_exists( 'is_admin' ) || ! is_admin() || ! class_exists( 'Torob\TorobPlugin' ) ) { return false; }
+		$page = isset( $_GET['page'] ) && is_string( $_GET['page'] ) ? $_GET['page'] : '';
+		return $page === 'torob-settings';
 	}
 
 	/** Index WC parents in one database read; used before pagination, never stored as a stale cache. */
@@ -1580,9 +1894,15 @@ class Scraper_Auto_Shop_Plugin {
 		exit;
 	}
 
+	/** Any product-list route of the official Torob plugin (wcpe/v1/products, future versions, trailing paths). */
+	public static function profile_is_torob_feed_route( $request ) {
+		if ( ! is_object( $request ) || ! method_exists( $request, 'get_route' ) ) { return false; }
+		return (bool) preg_match( '#^/wcpe/v\d+/products(/.*)?$#', rtrim( (string) $request->get_route(), '/' ) );
+	}
+
 	/** Official WCPE feed also supports individual ID/slug lookups outside WP_Query. */
 	public static function profile_filter_torob_request( $response, $handler, $request ) {
-		if ( ! is_object( $request ) || rtrim( $request->get_route(), '/' ) !== '/wcpe/v1/products' || self::resolve_catalog_source() !== 'scraper' ) { return $response; }
+		if ( ! self::profile_is_torob_feed_route( $request ) || self::resolve_catalog_source() !== 'scraper' ) { return $response; }
 		$GLOBALS['amphp_torob_feed_request'] = true;
 		$ids = $request->get_param( 'products' );
 		if ( is_scalar( $ids ) && (string) $ids !== '' ) {
@@ -1608,8 +1928,103 @@ class Scraper_Auto_Shop_Plugin {
 	}
 
 	public static function profile_finish_torob_request( $response, $handler, $request ) {
-		if ( is_object( $request ) && rtrim( $request->get_route(), '/' ) === '/wcpe/v1/products' ) { unset( $GLOBALS['amphp_torob_feed_request'] ); }
+		if ( ! self::profile_is_torob_feed_route( $request ) ) { return $response; }
+		unset( $GLOBALS['amphp_torob_feed_request'] );
+		/* v13.3.44: defence in depth — the extractor may resolve products without WP_Query (caches,
+		   future plugin versions); every entry that is not an identifiable profile product is dropped. */
+		if ( is_object( $response ) && method_exists( $response, 'get_data' ) && method_exists( $response, 'set_data' ) && self::resolve_catalog_source() === 'scraper' ) {
+			$data = $response->get_data();
+			if ( is_array( $data ) && isset( $data['products'] ) && is_array( $data['products'] ) ) {
+				$kept = array(); $dropped = 0;
+				foreach ( $data['products'] as $item ) {
+					$pid = is_object( $item ) ? (int) ( $item->page_unique ?? 0 ) : ( is_array( $item ) ? (int) ( $item['page_unique'] ?? 0 ) : 0 );
+					if ( $pid > 0 && self::profile_wc_product_allowed( $pid ) ) { $kept[] = $item; } else { $dropped++; }
+				}
+				if ( $dropped > 0 ) {
+					$data['products'] = $kept;
+					if ( isset( $data['count'] ) ) { $data['count'] = max( 0, (int) $data['count'] - $dropped ); }
+					if ( empty( $kept ) ) { $data['max_pages'] = 0; if ( isset( $data['current_page'] ) ) { $data['current_page'] = 1; } }
+					$response->set_data( $data );
+				}
+			}
+		}
 		return $response;
+	}
+
+	/**
+	 * v13.3.44: Torob keeps every product page it ever crawled until it is told to look again.
+	 * Hidden WooCommerce products therefore stay in the merchant panel even though the feed no
+	 * longer lists them. The official Torob plugin owns a product-page webhook queue; handing it
+	 * the permalinks of hidden products makes Torob re-fetch them (they answer 404 now) and drop them.
+	 */
+	public static function torob_purge_available() {
+		return class_exists( 'Torob\ProductWebhook\QueueServices' ) && class_exists( 'Torob\ProductWebhook\WebhookItem' )
+			&& class_exists( 'Torob\Utils\Options' ) && method_exists( 'Torob\Utils\Options', 'isProductPageWebhookReady' );
+	}
+
+	public static function torob_purge_state( $update = null ) {
+		if ( null === $update ) {
+			$state = get_option( 'amphp_torob_purge_state', array() );
+			return is_array( $state ) ? $state : array( 'cursor' => 0, 'queued' => 0, 'skipped' => 0, 'done' => false, 'at' => 0 );
+		}
+		update_option( 'amphp_torob_purge_state', $update, false );
+		return $update;
+	}
+
+	public static function torob_schedule_purge_hidden( $delay = 60 ) {
+		if ( ! wp_next_scheduled( 'amphp_torob_purge_hidden' ) ) { wp_schedule_single_event( time() + max( 1, (int) $delay ), 'amphp_torob_purge_hidden' ); }
+	}
+
+	/** Queue one batch of hidden published products; returns the new state. */
+	public static function torob_purge_hidden_batch( $limit = 100 ) {
+		if ( self::resolve_catalog_source() !== 'scraper' ) { return new WP_Error( 'amphp_torob_purge_mode', 'حالت «فقط پروفایل‌های اسکرپر» فعال نیست.', array( 'status' => 400 ) ); }
+		if ( ! self::torob_purge_available() ) { return new WP_Error( 'amphp_torob_purge_unavailable', 'افزونهٔ رسمی ترب (صف وب‌هوک محصول) در دسترس نیست.', array( 'status' => 400 ) ); }
+		if ( ! \Torob\Utils\Options::isProductPageWebhookReady() ) { return new WP_Error( 'amphp_torob_purge_not_ready', 'وب‌هوک محصول در افزونهٔ ترب فعال یا از سمت ترب تأیید نشده است؛ ابتدا در «تنظیمات ترب» وب‌هوک را روشن کنید.', array( 'status' => 400 ) ); }
+		if ( ! function_exists( 'wc_get_product' ) ) { return new WP_Error( 'amphp_torob_purge_woo', 'ووکامرس فعال نیست.', array( 'status' => 400 ) ); }
+		global $wpdb;
+		$state  = self::torob_purge_state();
+		$cursor = max( 0, (int) ( $state['cursor'] ?? 0 ) );
+		$ids    = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type='product' AND post_status='publish' AND ID > %d ORDER BY ID ASC LIMIT %d", $cursor, max( 1, min( 100, (int) $limit ) ) ) );
+		if ( ! is_array( $ids ) || ! empty( $wpdb->last_error ) ) { return new WP_Error( 'amphp_torob_purge_read', 'خواندن محصولات ناموفق بود.', array( 'status' => 500 ) ); }
+		$services = new \Torob\ProductWebhook\QueueServices();
+		$queued   = 0; $skipped = 0;
+		foreach ( $ids as $id ) {
+			$cursor = max( $cursor, (int) $id );
+			if ( self::profile_wc_product_allowed( (int) $id ) ) { $skipped++; continue; }
+			$product = wc_get_product( (int) $id );
+			if ( ! $product ) { continue; }
+			try {
+				$services->queue_webhook_item( new \Torob\ProductWebhook\WebhookItem( (string) $id, (string) $product->get_permalink() ) );
+				$queued++;
+			} catch ( \Throwable $e ) { /* one bad product must not stop the sweep */ }
+		}
+		$state = array( 'cursor' => $cursor, 'queued' => (int) ( $state['queued'] ?? 0 ) + $queued, 'skipped' => (int) ( $state['skipped'] ?? 0 ) + $skipped, 'done' => count( $ids ) < max( 1, min( 100, (int) $limit ) ), 'at' => time() );
+		self::torob_purge_state( $state );
+		return $state;
+	}
+
+	public static function cron_torob_purge_hidden() {
+		$state = self::torob_purge_hidden_batch( 100 );
+		if ( is_wp_error( $state ) ) { error_log( 'AMPHP Torob purge: ' . $state->get_error_message() ); return; }
+		if ( empty( $state['done'] ) ) { self::torob_schedule_purge_hidden( 60 ); }
+	}
+
+	/** Shops that were already in profile-only mode never see the "switch" event: run one sweep after the update. */
+	public static function torob_purge_once_after_update() {
+		if ( get_option( 'amphp_torob_purge_v1344' ) ) { return; }
+		update_option( 'amphp_torob_purge_v1344', time(), false );
+		if ( self::resolve_catalog_source() === 'scraper' ) { self::torob_schedule_purge_hidden( 120 ); }
+	}
+
+	public static function ajax_torob_purge_hidden() {
+		if ( ! current_user_can( 'manage_options' ) ) { wp_send_json_error( array( 'message' => 'دسترسی کافی ندارید.' ), 403 ); }
+		check_ajax_referer( 'amphp_torob_purge', 'nonce' );
+		if ( empty( $_POST['reset'] ) ) { /* continue */ } else { self::torob_purge_state( array( 'cursor' => 0, 'queued' => 0, 'skipped' => 0, 'done' => false, 'at' => 0 ) ); }
+		$state = self::torob_purge_hidden_batch( 100 );
+		if ( is_wp_error( $state ) ) { wp_send_json_error( array( 'message' => $state->get_error_message() ), (int) ( $state->get_error_data()['status'] ?? 400 ) ); }
+		if ( empty( $state['done'] ) && ! wp_next_scheduled( 'amphp_torob_purge_hidden' ) ) { self::torob_schedule_purge_hidden( 30 ); }
+		$state['available'] = self::torob_purge_available();
+		wp_send_json_success( $state );
 	}
 
 	public static function profile_hide_store_api_item( $result, $server, $request ) {
@@ -6984,6 +7399,11 @@ class Scraper_Auto_Shop_Plugin {
 		// Persist (real events only)
 		self::save_analytics_data( $data );
 
+		// v13.3.44: a storefront product view runs the scraper's eligibility check (live source price/stock) like a Basalam view
+		if ( 'product_view' === $event_type ) {
+			try { self::storefront_maybe_schedule_view_eligibility( (array) $meta ); } catch ( \Throwable $e ) { error_log( 'AMPHP storefront view eligibility: ' . $e->getMessage() ); }
+		}
+
 		// Check and dispatch messenger notifications
 		$settings = self::get_settings();
 		if ( empty( $meta['_skip_notification'] ) ) self::maybe_send_analytics_messenger_notification( $event_type, $meta, $settings );
@@ -7345,11 +7765,296 @@ class Scraper_Auto_Shop_Plugin {
 				'_skip_notification' => true,
 			) ); } catch ( \Throwable $analytics_error ) { error_log( 'AMPHP order analytics: ' . $analytics_error->getMessage() ); }
 			foreach ( self::wc_order_notice_chunks( $lines, self::order_notice_text( $order->get_order_number(), 50 ) ) as $chunk ) self::send_message_to_messengers( $chunk, $settings );
+			/* v13.3.44: like a Basalam order, a storefront order must pass «بررسی واجد شرایط سفارش»
+			   in the scraper (profile purchase source, live source price/stock, profit policy). */
+			if ( ! empty( $settings['storefront_eligibility_orders'] ) && ! $order->get_meta( '_amphp_eligibility_requested', true ) && self::storefront_schedule_order_eligibility( $order ) ) {
+				$order->update_meta_data( '_amphp_eligibility_requested', time() );
+				$order->save_meta_data();
+			}
 		} catch ( \Throwable $e ) {
 			error_log( 'AMPHP order notification: ' . $e->getMessage() );
 		} finally {
 			delete_option( $lock );
 		}
+	}
+
+	/* ───────── v13.3.44: storefront orders & product views → the scraper's «بررسی واجد شرایط سفارش» (same pipeline as Basalam orders) ─────────
+	   The scraper cannot be included inside a WordPress request (it dispatches its own routes), so the addon
+	   calls its standalone endpoint over HTTP. Authentication is a shared secret kept in a file next to
+	   scraper4.php — never in code or in a public URL. */
+
+	/** Directory holding the scraper the addon bridges to (beside agent.php, or one level up for a sub-folder install). */
+	public static function storefront_bridge_dir() {
+		$dir = plugin_dir_path( __FILE__ );
+		if ( is_file( $dir . 'scraper4.php' ) ) { return rtrim( $dir, '/\\' ); }
+		$parent = dirname( rtrim( $dir, '/\\' ) );
+		if ( is_file( $parent . '/scraper4.php' ) ) { return $parent; }
+		return rtrim( $dir, '/\\' );
+	}
+
+	public static function storefront_bridge_url() {
+		$file = self::storefront_bridge_dir() . '/scraper4.php';
+		if ( ! is_file( $file ) || ! function_exists( 'plugins_url' ) ) { return ''; }
+		$url = plugins_url( 'scraper4.php', $file );
+		return $url ? (string) $url : '';
+	}
+
+	/** Shared secret file (.s4-storefront-bridge.php — a PHP file that only returns an array, so a direct HTTP request yields nothing).
+	 *  It lives next to scraper4.php and is created atomically and exclusively by whoever needs it first. */
+	public static function storefront_bridge_secret( $fresh = false ) {
+		static $secret = null;
+		if ( null !== $secret && ! $fresh ) { return $secret; }
+		$secret = '';
+		$file   = self::storefront_bridge_dir() . '/.s4-storefront-bridge.php';
+		$read   = static function ( $f ) {
+			if ( ! is_file( $f ) ) { return ''; }
+			$j = @include $f;
+			return is_array( $j ) && preg_match( '/^[a-f0-9]{64}$/D', (string) ( $j['secret'] ?? '' ) ) ? (string) $j['secret'] : '';
+		};
+		$secret = $read( $file );
+		if ( $secret === '' && is_writable( dirname( $file ) ) ) {
+			try { $new = bin2hex( random_bytes( 32 ) ); } catch ( \Exception $e ) { $new = hash( 'sha256', wp_generate_password( 64, true, true ) . microtime( true ) ); }
+			$tmp  = $file . '.tmp.' . getmypid() . '.' . wp_rand( 1000, 9999 );
+			$code = "<?php\nreturn array('secret'=>'" . $new . "','created_at'=>" . time() . ");\n";
+			if ( false !== @file_put_contents( $tmp, $code, LOCK_EX ) ) {
+				@chmod( $tmp, 0600 );
+				if ( @link( $tmp, $file ) ) { @unlink( $tmp ); @chmod( $file, 0600 ); $secret = $new; }
+				elseif ( is_file( $file ) ) { @unlink( $tmp ); $secret = $read( $file ); }
+				elseif ( @rename( $tmp, $file ) ) { @chmod( $file, 0600 ); $secret = $new; }
+				else { @unlink( $tmp ); $secret = $read( $file ); }
+			}
+		}
+		return $secret;
+	}
+
+	/** Call a scraper bridge action; returns the decoded JSON array or WP_Error. A 403 retries once with a re-read secret. */
+	public static function storefront_bridge_call( $action, array $payload, $timeout = 25 ) {
+		$url = self::storefront_bridge_url();
+		if ( $url === '' || self::storefront_bridge_secret() === '' ) { return new WP_Error( 'amphp_sf_bridge_missing', 'scraper4.php یا فایل راز مشترک پل ویترین (.s4-storefront-bridge.php) در دسترس نیست.' ); }
+		$attempt = 0;
+		do {
+			$secret   = self::storefront_bridge_secret( $attempt > 0 );
+			$response = wp_remote_post( $url, array(
+				'timeout'    => $timeout,
+				'headers'    => array( 'X-S4-Storefront-Token' => $secret ),
+				'body'       => array( 'procurement_api' => (string) $action, 'storefront_token' => $secret, 'payload' => wp_json_encode( $payload ) ),
+				'cookies'    => array(),
+				'user-agent' => 'AMPHP-Storefront-Bridge/13.3',
+			) );
+			if ( is_wp_error( $response ) ) { return $response; }
+			$code = (int) wp_remote_retrieve_response_code( $response );
+			$attempt++;
+		} while ( 403 === $code && $attempt < 2 );
+		if ( 403 === $code ) { return new WP_Error( 'amphp_sf_bridge_unauthorized', 'اسکرپر راز مشترک پل ویترین را قبول نکرد (HTTP 403).', array( 'status' => 403 ) ); }
+		$data = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+		if ( ! is_array( $data ) ) { return new WP_Error( 'amphp_sf_bridge_bad_response', 'پاسخ اسکرپر به پل ویترین نامعتبر بود (HTTP ' . $code . ').', array( 'status' => $code ) ); }
+		return $data;
+	}
+
+	/** Cached bridge handshake, used for the admin notice. */
+	public static function storefront_bridge_status() {
+		$cached = get_transient( 'amphp_sf_bridge_status' );
+		if ( is_array( $cached ) ) { return $cached; }
+		$res    = self::storefront_bridge_call( 'storefront_status', array(), 15 );
+		$status = is_wp_error( $res ) ? array( 'ok' => false, 'error' => $res->get_error_message() ) : (array) $res;
+		set_transient( 'amphp_sf_bridge_status', $status, HOUR_IN_SECONDS );
+		return $status;
+	}
+
+	/** Version of the standalone scraper beside the addon (public code_update_status endpoint), '' when unknown. */
+	public static function storefront_scraper_version() {
+		$cached = get_transient( 'amphp_sf_scraper_version' );
+		if ( is_string( $cached ) ) { return $cached; }
+		$url  = self::storefront_bridge_url();
+		$version = '';
+		if ( $url !== '' ) {
+			$res = wp_remote_get( add_query_arg( 'code_update_status', '1', $url ), array( 'timeout' => 10, 'cookies' => array() ) );
+			if ( ! is_wp_error( $res ) ) {
+				$data = json_decode( (string) wp_remote_retrieve_body( $res ), true );
+				if ( is_array( $data ) && isset( $data['version'] ) ) { $version = (string) $data['version']; }
+			}
+		}
+		set_transient( 'amphp_sf_scraper_version', $version, 6 * HOUR_IN_SECONDS );
+		return $version;
+	}
+
+	public static function storefront_bridge_admin_notices() {
+		if ( ! current_user_can( 'manage_options' ) || ! empty( self::get_settings()['hide_admin_nags'] ) ) { return; }
+		$settings = self::get_settings();
+		if ( empty( $settings['storefront_eligibility_orders'] ) && empty( $settings['storefront_eligibility_views'] ) ) { return; }
+		if ( get_transient( 'amphp_sf_bridge_notice_ok' ) ) { return; }
+		$status = self::storefront_bridge_status();
+		if ( ! empty( $status['ok'] ) && ! empty( $status['ready'] ) ) { set_transient( 'amphp_sf_bridge_notice_ok', 1, DAY_IN_SECONDS ); return; }
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		if ( $screen && ! empty( $screen->id ) && strpos( (string) $screen->id, 'scraper-auto-shop' ) === false && strpos( (string) $screen->id, 'amphp-wc' ) === false && strpos( (string) $screen->id, 'dashboard' ) === false ) { return; }
+		$version = self::storefront_scraper_version();
+		if ( $version !== '' && version_compare( $version, '10.765', '<' ) ) {
+			$message = 'برای بررسی واجد شرایط سفارش‌ها و بازدیدهای ویترین (مثل سفارش‌های باسلام)، scraper4.php را به نسخهٔ 10.765 یا جدیدتر به‌روز کنید. نسخهٔ فعلی اسکرپر: ' . $version;
+		} else {
+			$message = 'پل «بررسی واجد شرایط سفارش» ویترین به اسکرپر برقرار نشد: ' . (string) ( $status['error'] ?? 'خطای نامشخص' ) . ' — scraper4.php باید کنار افزونه باشد و فایل .s4-storefront-bridge.php در همان پوشه قابل خواندن و نوشتن باشد.';
+		}
+		echo '<div class="notice notice-warning"><p>' . esc_html( $message ) . '</p></div>';
+	}
+
+	/** Exact profile/product hints for a WooCommerce product created or synced by the storefront. */
+	public static function storefront_product_hint( $product_id ) {
+		$hint   = array( 'profile_key' => '', 'product_key' => '', 'url' => '', 'source_title' => '', 'stable_id' => '' );
+		$product = $product_id && function_exists( 'wc_get_product' ) ? wc_get_product( $product_id ) : null;
+		if ( ! $product ) { return $hint; }
+		if ( $product->is_type( 'variation' ) ) { $parent = wc_get_product( $product->get_parent_id() ); if ( $parent ) { $product = $parent; } }
+		$stable = (string) get_post_meta( $product->get_id(), '_scraped_hash', true );
+		if ( $stable === '' ) { $stable = (string) get_post_meta( $product->get_id(), '_amphp_profile_id', true ); }
+		$hint['stable_id'] = $stable;
+		$raw = $stable !== '' ? self::find_raw_scraped_product( $stable ) : null;
+		if ( $raw ) {
+			$hint['profile_key']  = (string) $raw['profile_key'];
+			$hint['product_key']  = (string) ( $raw['entry_pair'] ? $raw['pair_key'] : $raw['entry_key'] );
+			$hint['url']          = (string) ( $raw['raw']['link'] ?? $raw['raw']['url'] ?? '' );
+			$hint['source_title'] = (string) ( $raw['raw']['title'] ?? $raw['raw']['name'] ?? '' );
+		}
+		return $hint;
+	}
+
+	/** Convert a WooCommerce order into the scraper's order shape (channel storefront). Prices are integers in Toman. */
+	public static function storefront_order_payload( $order ) {
+		$settings = self::get_settings();
+		$shop     = trim( (string) ( $settings['shop_title'] ?? '' ) );
+		if ( $shop === '' && function_exists( 'get_bloginfo' ) ) { $shop = (string) get_bloginfo( 'name' ); }
+		$items = array();
+		foreach ( (array) $order->get_items( 'line_item' ) as $item ) {
+			if ( ! is_object( $item ) || ! method_exists( $item, 'get_quantity' ) ) { continue; }
+			$qty     = max( 1, (int) $item->get_quantity() );
+			$total   = (float) $item->get_total();
+			$unit    = (int) round( $total / $qty );
+			$pid     = (int) $item->get_variation_id() ?: (int) $item->get_product_id();
+			$product = $pid && function_exists( 'wc_get_product' ) ? wc_get_product( $pid ) : null;
+			$variant = array();
+			foreach ( (array) $item->get_meta_data() as $meta ) {
+				$key = (string) ( $meta->key ?? '' );
+				if ( $key === '' || $key[0] === '_' ) { continue; }
+				$variant[] = wp_strip_all_tags( (string) ( $meta->value ?? '' ) );
+			}
+			$items[] = array_merge( array(
+				'title'         => trim( (string) $item->get_name() ),
+				'qty'           => $qty,
+				'unit_price'    => $unit,
+				'sku'           => $product ? (string) $product->get_sku() : '',
+				'variant'       => trim( implode( ' / ', array_filter( $variant ) ) ),
+				'wc_product_id' => $pid,
+				'image'         => $product && $product->get_image_id() ? (string) wp_get_attachment_image_url( (int) $product->get_image_id(), 'thumbnail' ) : '',
+			), self::storefront_product_hint( $pid ) );
+		}
+		$ship = static function ( $order, $key ) {
+			$getter = 'get_shipping_' . $key;
+			$value  = method_exists( $order, $getter ) ? trim( (string) $order->{$getter}() ) : '';
+			if ( $value === '' ) { $bgetter = 'get_billing_' . $key; $value = method_exists( $order, $bgetter ) ? trim( (string) $order->{$bgetter}() ) : ''; }
+			return $value;
+		};
+		return array(
+			'uid'            => 'storefront:wc_' . (int) $order->get_id(),
+			'order_id'       => (int) $order->get_id(),
+			'display_number' => (string) $order->get_order_number(),
+			'customer'       => trim( (string) $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() ),
+			'phone'          => (string) $order->get_billing_phone(),
+			'province'       => $ship( $order, 'state' ),
+			'city'           => $ship( $order, 'city' ),
+			'address'        => trim( $ship( $order, 'address_1' ) . ' ' . $ship( $order, 'address_2' ) ),
+			'postal_code'    => $ship( $order, 'postcode' ),
+			'status'         => (string) $order->get_status(),
+			'shop_name'      => $shop,
+			'items'          => $items,
+		);
+	}
+
+	public static function storefront_schedule_order_eligibility( $order ) {
+		if ( ! is_object( $order ) || ! method_exists( $order, 'get_id' ) || ! function_exists( 'wp_schedule_single_event' ) ) { return false; }
+		$id      = absint( $order->get_id() );
+		$payload = self::storefront_order_payload( $order );
+		if ( ! $id || empty( $payload['items'] ) ) { return false; }
+		$payload['_attempts'] = 0;
+		set_transient( 'amphp_sf_elig_order_' . $id, $payload, DAY_IN_SECONDS );
+		if ( ! wp_next_scheduled( 'amphp_storefront_eligibility_order', array( $id ) ) ) {
+			wp_schedule_single_event( time() + 5, 'amphp_storefront_eligibility_order', array( $id ) );
+		}
+		return true;
+	}
+
+	/** Cron: send the storefront order to the scraper's eligibility pipeline; retries three times on transport errors. */
+	public static function cron_storefront_eligibility_order( $order_id ) {
+		$order_id = absint( $order_id );
+		$payload  = get_transient( 'amphp_sf_elig_order_' . $order_id );
+		if ( ! is_array( $payload ) && function_exists( 'wc_get_order' ) ) {
+			$order   = wc_get_order( $order_id );
+			$payload = $order ? self::storefront_order_payload( $order ) : null;
+		}
+		if ( ! is_array( $payload ) || empty( $payload['items'] ) ) { return; }
+		$attempts = (int) ( $payload['_attempts'] ?? 0 );
+		$res      = self::storefront_bridge_call( 'storefront_order', array( 'order' => $payload, 'shop_name' => (string) ( $payload['shop_name'] ?? '' ) ), 60 );
+		if ( is_wp_error( $res ) || empty( $res['ok'] ) ) {
+			$message = is_wp_error( $res ) ? $res->get_error_message() : (string) ( $res['error'] ?? 'پاسخ نامعتبر اسکرپر' );
+			error_log( 'AMPHP storefront eligibility (order #' . $order_id . ', attempt ' . ( $attempts + 1 ) . '): ' . $message );
+			$fatal = is_wp_error( $res ) && in_array( $res->get_error_code(), array( 'amphp_sf_bridge_missing', 'amphp_sf_bridge_unauthorized' ), true );
+			if ( $attempts < 3 && ! $fatal ) {
+				$payload['_attempts'] = $attempts + 1;
+				set_transient( 'amphp_sf_elig_order_' . $order_id, $payload, DAY_IN_SECONDS );
+				wp_schedule_single_event( time() + 120 * ( $attempts + 1 ), 'amphp_storefront_eligibility_order', array( $order_id ) );
+			}
+			return;
+		}
+		delete_transient( 'amphp_sf_elig_order_' . $order_id );
+		if ( function_exists( 'wc_get_order' ) ) {
+			$order = wc_get_order( $order_id );
+			if ( $order ) {
+				try {
+					$order->update_meta_data( '_amphp_eligibility_result', wp_json_encode( array( 'eligible' => ! empty( $res['eligible'] ), 'uid' => (string) ( $res['uid'] ?? '' ), 'at' => time() ) ) );
+					$order->save_meta_data();
+				} catch ( \Throwable $e ) {}
+			}
+		}
+	}
+
+	/** A storefront product view: at most one eligibility check per product per 15 minutes, then via cron. */
+	public static function storefront_maybe_schedule_view_eligibility( $meta ) {
+		$settings = self::get_settings();
+		if ( empty( $settings['storefront_eligibility_views'] ) ) { return; }
+		$stable = trim( (string) ( $meta['product_id'] ?? '' ) );
+		$hint   = self::storefront_product_hint( is_numeric( $stable ) ? (int) $stable : 0 );
+		if ( $hint['profile_key'] === '' && $stable !== '' ) {
+			$raw = self::find_raw_scraped_product( $stable );
+			if ( $raw ) {
+				$hint['profile_key']  = (string) $raw['profile_key'];
+				$hint['product_key']  = (string) ( $raw['entry_pair'] ? $raw['pair_key'] : $raw['entry_key'] );
+				$hint['url']          = (string) ( $raw['raw']['link'] ?? $raw['raw']['url'] ?? '' );
+				$hint['source_title'] = (string) ( $raw['raw']['title'] ?? $raw['raw']['name'] ?? '' );
+				$hint['stable_id']    = $stable;
+			}
+		}
+		$title = trim( (string) ( $meta['product_title'] ?? '' ) );
+		if ( $hint['profile_key'] === '' && $title === '' ) { return; }
+		$key = substr( hash( 'sha256', $hint['profile_key'] . '|' . $hint['product_key'] . '|' . $stable ), 0, 32 );
+		if ( ! set_transient( 'amphp_sf_elig_view_gate_' . $key, 1, 15 * MINUTE_IN_SECONDS ) ) { return; }
+		$shop = trim( (string) ( $settings['shop_title'] ?? '' ) );
+		if ( $shop === '' && function_exists( 'get_bloginfo' ) ) { $shop = (string) get_bloginfo( 'name' ); }
+		$hint['title']      = $title !== '' ? $title : $hint['source_title'];
+		$hint['sale_price'] = (int) round( (float) ( $meta['price'] ?? 0 ) );
+		$hint['view_key']   = $key;
+		set_transient( 'amphp_sf_elig_view_' . $key, array( 'hint' => $hint, 'shop_name' => $shop ), 2 * HOUR_IN_SECONDS );
+		if ( ! wp_next_scheduled( 'amphp_storefront_eligibility_view', array( $key ) ) ) {
+			wp_schedule_single_event( time() + 5, 'amphp_storefront_eligibility_view', array( $key ) );
+		}
+	}
+
+	public static function cron_storefront_eligibility_view( $key ) {
+		$key     = (string) $key;
+		if ( ! preg_match( '/^[a-f0-9]{32}$/D', $key ) ) { return; }
+		$payload = get_transient( 'amphp_sf_elig_view_' . $key );
+		if ( ! is_array( $payload ) || empty( $payload['hint'] ) ) { return; }
+		$res = self::storefront_bridge_call( 'storefront_view', array( 'hint' => (array) $payload['hint'], 'shop_name' => (string) ( $payload['shop_name'] ?? '' ) ), 45 );
+		if ( is_wp_error( $res ) || empty( $res['ok'] ) ) {
+			error_log( 'AMPHP storefront eligibility (view): ' . ( is_wp_error( $res ) ? $res->get_error_message() : (string) ( $res['error'] ?? 'پاسخ نامعتبر' ) ) );
+			return;
+		}
+		delete_transient( 'amphp_sf_elig_view_' . $key );
 	}
 
 
@@ -12254,6 +12959,8 @@ public static function get_embedded_storefront_assets() {
 			if ( ! in_array( $__post_cs, array( 'scraper', 'woocommerce', 'merge' ), true ) ) {
 				$__post_cs = ! empty( $_POST['enable_scraped_products'] ) ? 'scraper' : 'woocommerce';
 			}
+			/* v13.3.44: با روشن‌شدن حالت «فقط پروفایل‌ها»، صفحات ووکامرسِ اکنون پنهان باید از فهرست ترب نیز برداشته شوند */
+			if ( $__post_cs === 'scraper' && self::resolve_catalog_source() !== 'scraper' ) { self::torob_schedule_purge_hidden( 60 ); }
 			$__post_mp = sanitize_key( $_POST['catalog_merge_prefer'] ?? 'scraper' );
 			if ( ! in_array( $__post_mp, array( 'scraper', 'woocommerce', 'keep_both' ), true ) ) {
 				$__post_mp = 'scraper';
@@ -12286,6 +12993,9 @@ public static function get_embedded_storefront_assets() {
 				'notif_event_add_to_cart'     => ! empty( $_POST['notif_event_add_to_cart'] ),
 				'notif_event_checkout_step'   => ! empty( $_POST['notif_event_checkout_step'] ),
 				'notif_event_order_placed'    => ! empty( $_POST['notif_event_order_placed'] ),
+				// v13.3.44: default on; an older cached form without the marker keeps the previous value
+				'storefront_eligibility_orders' => isset( $_POST['storefront_eligibility_form'] ) ? ! empty( $_POST['storefront_eligibility_orders'] ) : ! empty( self::get_settings()['storefront_eligibility_orders'] ),
+				'storefront_eligibility_views'  => isset( $_POST['storefront_eligibility_form'] ) ? ! empty( $_POST['storefront_eligibility_views'] ) : ! empty( self::get_settings()['storefront_eligibility_views'] ),
 				'analytics_source'            => in_array( $_POST['analytics_source'] ?? '', array( 'internal', 'wordpress', 'hybrid' ), true ) ? $_POST['analytics_source'] : 'hybrid',
 				'hide_admin_nags'             => ! empty( $_POST['hide_admin_nags'] ),
 				'shop_subtitle'               => sanitize_text_field( $_POST['shop_subtitle'] ?? '' ),
@@ -15160,6 +15870,23 @@ public static function get_embedded_storefront_assets() {
 									</div>
 								</label>
 
+								<!-- v13.3.44: بررسی واجد شرایط سفارش برای ویترین (مثل سفارش باسلام) -->
+								<input type="hidden" name="storefront_eligibility_form" value="1">
+								<label style="background:#ecfdf5; border:1.5px solid #10b981; border-radius:12px; padding:14px; cursor:pointer; display:flex; align-items:flex-start; gap:10px;">
+									<input type="checkbox" name="storefront_eligibility_orders" value="1" <?php checked( ! empty( $opts['storefront_eligibility_orders'] ) ); ?> style="width:18px; height:18px; accent-color:#059669; margin-top:2px;">
+									<div>
+										<strong style="font-size:0.92rem; color:#065f46; display:block;">✅ بررسی واجد شرایط سفارش‌های ویترین (مثل سفارش باسلام)</strong>
+										<span style="font-size:0.78rem; color:#64748b;">سفارش ثبت‌شدهٔ ویترین با همان موتور باسلام در اسکرپر بررسی می‌شود: پروفایل تأمین‌کننده، قیمت خرید تازه از مبدأ، کمیسیون و حداقل سود؛ کارت خرید در «مرکز تأمین» ساخته می‌شود و نتیجه با تیک «بررسی واجد شرایط سفارش» در رویدادهای اسکرپر پیام می‌شود. نیازمند scraper4 نسخهٔ 10.765 به بالا.</span>
+									</div>
+								</label>
+								<label style="background:#f0fdfa; border:1.5px solid #14b8a6; border-radius:12px; padding:14px; cursor:pointer; display:flex; align-items:flex-start; gap:10px;">
+									<input type="checkbox" name="storefront_eligibility_views" value="1" <?php checked( ! empty( $opts['storefront_eligibility_views'] ) ); ?> style="width:18px; height:18px; accent-color:#0d9488; margin-top:2px;">
+									<div>
+										<strong style="font-size:0.92rem; color:#134e4a; display:block;">🔎 بررسی واجد شرایط هنگام بازدید محصول در ویترین</strong>
+										<span style="font-size:0.78rem; color:#64748b;">برای هر محصول حداکثر یک بار در ۱۵ دقیقه، قیمت و موجودی تازهٔ مبدأ خوانده می‌شود و واجد شرایط بودن با قیمت فروش ویترین با تیک «مشاهدهٔ محصول توسط مشتری» در رویدادهای اسکرپر پیام می‌شود.</span>
+									</div>
+								</label>
+
 								<!-- 3. Add to Cart -->
 								<label style="background:#ffffff; border:1.5px solid #10b981; border-radius:12px; padding:14px; cursor:pointer; display:flex; align-items:flex-start; gap:10px;">
 									<input type="checkbox" name="notif_event_add_to_cart" value="1" <?php checked( ! empty( $opts['notif_event_add_to_cart'] ) ); ?> style="width:18px; height:18px; accent-color:#10b981; margin-top:2px;">
@@ -15297,6 +16024,7 @@ public static function get_embedded_storefront_assets() {
 						<div class="admin-card" style="border:1px solid #93c5fd;padding:16px;margin-bottom:18px;border-radius:12px;">
 							<h3 style="margin:0 0 8px">فید مستقیم محصولات پروفایل برای ترب</h3>
 							<p>این نشانی Product API v3 فقط با توکن امضاشدهٔ ترب پاسخ می‌دهد. نشانی را پس از نصب و آزمایش به پشتیبانی ترب بدهید؛ مسیر قدیمی ووکامرس به‌صورت خودکار جایگزین نمی‌شود.</p>
+													<p class="description">در حالت «فقط پروفایل‌های اسکرپر»، مسیر قدیمی (افزونهٔ رسمی ترب) نیز تنها محصولات قابل‌شناسایی در پروفایل‌ها را می‌فرستد و «پیش‌نمایش اطلاعات محصولات» افزونهٔ ترب همین فهرست را نشان می‌دهد. ترب صفحات ووکامرسی را که پیش‌تر خزیده باشد تا یک بازخوانی نگه می‌دارد؛ برای کنار گذاشتن آن‌ها یک بار «اعلان حذف محصولات غیرپروفایل به ترب» را در صفحهٔ «مدیریت سبک محصولات ووکامرس» اجرا کنید.</p>
 							<code dir="ltr" style="display:inline-block;word-break:break-all"><?php echo esc_html( rest_url( 'amphp/v1/torob/products' ) ); ?></code>
 							<p class="description">نیازمند حالت «فقط پروفایل‌ها»، ویترین React، PHP sodium و zlib است. بارگذاری اولین فید ممکن است روی کاتالوگ بزرگ منابع زیادی مصرف کند؛ محصولات بدون قیمت معتبر ناموجود ارسال می‌شوند.</p>
 						</div>
