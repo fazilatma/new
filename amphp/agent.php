@@ -8354,15 +8354,31 @@ class Scraper_Auto_Shop_Plugin {
 	}
 
 	/** Convert a WooCommerce order into the scraper's order shape (channel storefront). Prices are integers in Toman. */
+	private static function storefront_order_amount_toman( $value, $currency = 'IRT' ) {
+		$amount = (int) round( (float) $value );
+		$currency = strtoupper( trim( (string) $currency ) );
+		if ( in_array( $currency, array( 'IRR', 'RIAL' ), true ) ) {
+			return $amount > 0 ? intdiv( $amount, 10 ) : 0;
+		}
+		if ( 'IRHT' === $currency ) {
+			return max( 0, $amount * 1000 );
+		}
+		return max( 0, $amount );
+	}
+
 	public static function storefront_order_payload( $order ) {
 		$settings = self::get_settings();
+		$currency = method_exists( $order, 'get_currency' ) ? (string) $order->get_currency() : 'IRT';
+		$to_toman = static function ( $value ) use ( $currency ) {
+			return self::storefront_order_amount_toman( $value, $currency );
+		};
 		$shop     = trim( (string) ( $settings['shop_title'] ?? '' ) );
 		if ( $shop === '' && function_exists( 'get_bloginfo' ) ) { $shop = (string) get_bloginfo( 'name' ); }
 		$items = array();
 		foreach ( (array) $order->get_items( 'line_item' ) as $item ) {
 			if ( ! is_object( $item ) || ! method_exists( $item, 'get_quantity' ) ) { continue; }
 			$qty     = max( 1, (int) $item->get_quantity() );
-			$total   = (float) $item->get_total();
+			$total   = $to_toman( $item->get_total() );
 			$unit    = (int) round( $total / $qty );
 			$pid     = (int) $item->get_variation_id() ?: (int) $item->get_product_id();
 			$product = $pid && function_exists( 'wc_get_product' ) ? wc_get_product( $pid ) : null;
@@ -8398,6 +8414,8 @@ class Scraper_Auto_Shop_Plugin {
 			'city'           => $ship( $order, 'city' ),
 			'address'        => trim( $ship( $order, 'address_1' ) . ' ' . $ship( $order, 'address_2' ) ),
 			'postal_code'    => $ship( $order, 'postcode' ),
+			// Use the same WooCommerce-currency → Toman conversion as unit_price.
+			'shipping_cost'  => method_exists( $order, 'get_shipping_total' ) ? $to_toman( $order->get_shipping_total() ) : 0,
 			'status'         => (string) $order->get_status(),
 			'shop_name'      => $shop,
 			'items'          => $items,

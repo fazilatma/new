@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.766';
+const APP_VERSION = '10.767';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -22383,6 +22383,9 @@ function vc_is_allowed_update_branch(string $branch,array $configured):bool{
 function vc_migrate_legacy_branch_config(array $c): array {
     $canonical=defined('S4_CODE_UPDATE_BRANCH')?(string)S4_CODE_UPDATE_BRANCH:'arena/01a0ebf7-new';
     $keepLegacy='arena/e868e86a-new';
+    /* A branch selected in the panel is user data, not an alias. Preserve every
+       configured name; only the explicit legacy migration below may add the
+       current canonical branch. */
     /* v10.743: sessions whose work is already merged into the canonical branch.
        Their saved selection is transferred without discarding custom branches. */
     $sourceSessions=array_values(array_diff(['arena/ae9391a9-new','arena/821be8f1-new','arena/be64d982-new'],[$canonical]));
@@ -22412,7 +22415,9 @@ function vc_migrate_legacy_branch_config(array $c): array {
     if($hasKeepLegacy)$addBranch($keepLegacy,$next);
     $addBranch($canonical,$next);
     $c['branches']=vc_normalize_branches($next);
-    $c['branch']=in_array($curBranch,$c['branches'],true)?$curBranch:$canonical;
+    /* Do not rewrite the selected branch or pin merely because another branch
+       is canonical; the UI's exact branch choice remains authoritative. */
+    $c['branch']=$curBranch!==''?$curBranch:$canonical;
     if($pin!==''&&!in_array($pin,$c['branches'],true)){$c['pinned_branch']='';$c['pinned_at']=0;$c['pinned_max_unix']=0;}
     return ['config'=>$c,'changed'=>$c!==$before];
 }
@@ -23290,9 +23295,18 @@ if (isset($_GET['vc_settings'])) {
     $vcIsPost = (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST');
     $src = $vcIsPost ? $_POST : $_GET;
     if ($vcIsPost || array_intersect(array_keys($_GET), $vcSaveKeys)) {
+        /* Keep the POST contract explicit for branch pinning, while retaining
+           the GET fallback used by hosts that reject form POSTs. */
+        if (!empty($_POST['pin_only']) || !empty($_POST['unpin_only'])) {
+            $src = $_POST;
+            $pinB=trim((string)($_POST['pin_branch'] ?? ''));
+        } elseif (!$vcIsPost && (!empty($_GET['pin_only']) || !empty($_GET['unpin_only']))) {
+            $src = $_GET;
+            $pinB=trim((string)($_GET['pin_branch'] ?? ''));
+        }
         if (!empty($src['pin_only']) || !empty($src['unpin_only'])) {
             if (!empty($src['pin_only'])) {
-                $pinB=trim((string)($src['pin_branch'] ?? ''));
+                if (!isset($pinB)) $pinB=trim((string)($src['pin_branch'] ?? ''));
                 if($pinB===''||!vc_is_allowed_update_branch($pinB,$c['branches'])){
                     http_response_code(422);echo json_encode(['ok'=>false,'error'=>'branch_not_configured'],JSON_UNESCAPED_UNICODE);exit;
                 }
@@ -23324,7 +23338,8 @@ if (isset($_GET['vc_settings'])) {
                 $c['branch']=$vcAdd;
             }
         }
-        if(isset($src['check_on_load']))$c['check_on_load']=!empty($src['check_on_load']);
+        if(isset($_POST['check_on_load']))$c['check_on_load']=!empty($_POST['check_on_load']);
+        elseif(isset($src['check_on_load']))$c['check_on_load']=!empty($src['check_on_load']);
         if (isset($src['repo']))        $c['repo']        = trim((string)$src['repo']);
         if (isset($src['branches'])) {
             $decoded=json_decode((string)$src['branches'],true);
@@ -56042,6 +56057,57 @@ if (isset($_GET['selftest'])) {
         &&vc_normalize_branches(['arena/5492d2fa-new','','arena/5492d2fa-new','arena/01a0ebf7-new'])===['arena/5492d2fa-new','arena/01a0ebf7-new']
         &&vc_is_allowed_update_branch('arena/5492d2fa-new',['arena/5492d2fa-new'])===true
         &&vc_is_allowed_update_branch('arena/5492d2fa-new',['arena/01a0ebf7-new'])===false);
+    $__qtyShip767Profiles = [
+        'qty-767' => ['name' => 'تأمین‌کننده تست', 'titleSuffix' => '(کد:۷۶۷)', 'products' => [
+            'shoe-767' => ['title' => 'کفش تست', 'price' => 50000, 'stock' => 8, 'link' => 'https://example.com/767'],
+        ]],
+    ];
+    $__qtyShip767 = s4ProcurementEvaluateBslOrder([
+        'shipping_cost' => 30000,
+        'items' => [['title' => 'کفش تست (کد:۷۶۷)', 'unit_price' => 200000, 'qty' => 3, 'commission' => 10000]],
+    ], ['bsl_commission_pct' => 15, 'fixed_cost_per_item' => 0, 'min_margin_pct' => 5, 'min_net_profit_toman' => 0], $__qtyShip767Profiles);
+    $__qtyShip767Row = (array)($__qtyShip767['rows'][0] ?? []);
+    $__qtyShip767Sum = (array)($__qtyShip767['summary'] ?? []);
+    $add('10.767','محاسبهٔ سفارش چندتایی، هزینهٔ خرید را در تعداد ضرب و هزینهٔ ارسال کل را یک‌بار به خرید و کارمزد کل اضافه می‌کند',
+        (int)($__qtyShip767Row['qty'] ?? 0) === 3
+        &&(int)($__qtyShip767Row['shipping_cost_total'] ?? 0) === 30000
+        &&(int)($__qtyShip767Row['shipping_cost_unit'] ?? 0) === 10000
+        &&(int)($__qtyShip767Row['effective_cost_unit'] ?? 0) === 60000
+        &&(int)($__qtyShip767Row['net_profit_total'] ?? 0) === 390000
+        &&(int)($__qtyShip767Sum['source_cost'] ?? 0) === 150000
+        &&(int)($__qtyShip767Sum['shipping_cost'] ?? 0) === 30000
+        &&(int)($__qtyShip767Sum['commission'] ?? 0) === 30000
+        &&(int)($__qtyShip767Sum['purchase_total'] ?? 0) === 180000
+        &&(int)($__qtyShip767Sum['net_profit'] ?? 0) === 390000
+        &&strpos($selfSrc,'function s4ProcurementOrderShipping(')!==false
+        &&strpos($selfSrc,'shipping_cost_total')!==false
+        &&version_compare(APP_VERSION,'10.767','>='));
+    $__multiQtyShip767 = s4ProcurementEvaluateBslOrder([
+        'shipping_cost' => 30000,
+        'items' => [
+            ['title' => 'کفش تست (کد:۷۶۷)', 'unit_price' => 200000, 'qty' => 2, 'commission' => 10000],
+            ['title' => 'کفش تست (کد:۷۶۷)', 'unit_price' => 100000, 'qty' => 1, 'commission' => 5000],
+        ],
+    ], ['bsl_commission_pct' => 15, 'fixed_cost_per_item' => 0, 'min_margin_pct' => 5, 'min_net_profit_toman' => 0], $__qtyShip767Profiles);
+    $__multiQtyShip767Sum = (array)($__multiQtyShip767['summary'] ?? []);
+    $__multiQtyShip767Shipping = 0;
+    foreach ((array)($__multiQtyShip767['rows'] ?? []) as $__multiQtyShip767Row) {
+        $__multiQtyShip767Shipping += (int)($__multiQtyShip767Row['shipping_cost_total'] ?? 0);
+    }
+    $add('10.767','هزینهٔ ارسال یک سفارش چندقلمی فقط یک‌بار بین ردیف‌ها توزیع می‌شود',
+        $__multiQtyShip767Shipping === 30000
+        &&(int)($__multiQtyShip767Sum['shipping_cost'] ?? 0) === 30000
+        &&(int)($__multiQtyShip767Sum['net_profit'] ?? 0) === 295000
+        &&(int)($__multiQtyShip767Sum['purchase_total'] ?? 0) === 180000);
+    $__storefrontQtyShip767 = s4StorefrontEvaluateOrder([
+        'channel' => 'storefront',
+        'shipping_cost' => 30000,
+        'items' => [['title' => 'کفش تست (کد:۷۶۷)', 'unit_price' => 200000, 'qty' => 3, 'commission' => 10000]],
+    ], ['bsl_commission_pct' => 15, 'fixed_cost_per_item' => 0, 'min_margin_pct' => 5, 'min_net_profit_toman' => 0], $__qtyShip767Profiles, false);
+    $add('10.767','ارزیابی سفارش ویترین همان قرارداد ارسال کل و سود سفارش باسلام را با live=false حفظ می‌کند',
+        (int)($__storefrontQtyShip767['summary']['shipping_cost'] ?? 0) === 30000
+        &&(int)($__storefrontQtyShip767['summary']['net_profit'] ?? 0) === 390000
+        &&(int)($__storefrontQtyShip767['rows'][0]['shipping_cost_total'] ?? 0) === 30000);
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -83676,7 +83742,344 @@ function s4ProcurementProfitMetrics(int $sale,int $cost,int $commission,int $fix
    حل شده است؛ پیش از این در حالت «سفارش» (تعداد>۱) مبنای کل سفارش بود و عدد نمایشی
    با سود هر عدد و قیمت پیشنهادی نمی‌خواند. مبنای کل سفارش جداگانه برگردانده می‌شود. */
 $margin=$sale>0?(($net/$sale)*100.0):0;$marginOrder=$sale>0?(($netTotal/($sale*$qty))*100.0):0;$commPct=(float)($settings['bsl_commission_pct']??15);$tMargin=$targetMarginPct>=0.0?round(max(0.0,min(95.0,$targetMarginPct)),2):s4ProcurementItemTargetMargin([],$settings);$expComm=$explicitCommission>=0?$explicitCommission:(($sale>0&&$commission>0&&$commission===(int)round($sale*($commPct/100.0)))?0:max(0,$commission));$rec=s4ProcurementRecommendedPrice($effectiveCost,$fixed,$commPct,$expComm,$sale,$tMargin);return['gross_profit_unit'=>$gross,'net_profit_unit'=>$net,'net_margin_pct'=>round($margin,2),'net_margin_pct_order'=>round($marginOrder,2),'net_profit_total'=>$netTotal,'base_cost_unit'=>$cost,'shipping_cost_total'=>$shippingTotal,'shipping_cost_unit'=>$shippingUnit,'effective_cost_unit'=>$effectiveCost,'eligible_profit'=>$sale>0&&$cost>0&&$margin>=(float)($settings['min_margin_pct']??10)&&$net>=(int)($settings['min_net_profit_toman']??0),'recommended_price'=>(int)$rec['recommended_price'],'recommended_margin_pct'=>(float)$rec['target_margin_pct'],'recommended_net_profit_unit'=>(int)$rec['net_profit_unit'],'recommended_commission_pct'=>(float)$rec['effective_commission_pct'],'recommended_commission_amount'=>(int)$rec['commission_amount']];}
-function s4ProcurementEvaluateBslOrder(array $order,?array $settings=null,?array $profilesOverride=null):array{static $profileCache=null;$settings=$settings??s4ProcurementLoad()['settings'];if($profilesOverride!==null){$profiles=$profilesOverride;}else{if($profileCache===null)$profileCache=loadProfiles();$profiles=$profileCache;}$rows=[];$totalSale=0;$totalCost=0;$totalCommission=0;$totalFixed=0;$totalNet=0;$allEligible=true;foreach(array_values((array)($order['items']??[]))as$i=>$item){if(!is_array($item))continue;$item['_order_vendor_id']=(int)($order['vendor_id']??0);$qty=max(1,(int)($item['qty']??1));$sale=max(0,(int)($item['unit_price']??0));$resolved=s4ProcurementResolveProfileBySuffix($item,$profiles);$candidate=!empty($resolved['ok'])?s4ProcurementProfileCandidateForItem($resolved,$item):null;if(!$candidate&&($resolved['method']??'')==='storefront_hint'&&is_array($resolved['product']??null))$candidate=s4ProcurementCandidate((string)$resolved['profile_key'],(string)($resolved['product_key']??''),(array)$resolved['product'],1.0,'تطابق مستقیم محصول/نقشه');if((empty($resolved['ok'])||!$candidate)&&function_exists('s4UrgentResolveProfileAndProduct')){$ur=s4UrgentResolveProfileAndProduct($item,$profiles);if(!empty($ur['ok'])&&!empty($ur['profile_key'])&&isset($profiles[$ur['profile_key']])){$resolved=['ok'=>true,'profile_key'=>(string)$ur['profile_key'],'profile_name'=>(string)($ur['profile']['name']??$ur['profile_key']),'supplier_url'=>(string)($ur['profile']['url']??''),'suffix'=>(string)($ur['profile']['titleSuffix']??''),'profile'=>$ur['profile'],'hits'=>[]];$candidate=s4ProcurementProfileCandidateForItem($resolved,$item);if(!$candidate&&!empty($ur['product'])&&is_array($ur['product'])){$candidate=s4ProcurementCandidate((string)$ur['profile_key'],(string)($ur['product_key']??''),$ur['product'],(float)($ur['score']??0.92),'تطابق مستقیم محصول/نقشه');}}}$cost=max(0,(int)($candidate['price']??0));$actualCommission=max(0,(int)($item['commission']??$item['commission_amount']??0));$commission=$actualCommission>0?$actualCommission:(int)round($sale*((float)($settings['bsl_commission_pct']??15)/100));$fixed=max(0,(int)($settings['fixed_cost_per_item']??0));$commPct=(float)($settings['bsl_commission_pct']??15);$targetMargin=s4ProcurementItemTargetMargin($item,$settings);$profit=s4ProcurementProfitMetrics($sale,$cost,$commission,$fixed,$qty,$settings,$actualCommission,$targetMargin);$net=(int)$profit['net_profit_unit'];$margin=(float)$profit['net_margin_pct'];$selectedVariant=is_array($candidate['selected_variant']??null)?$candidate['selected_variant']:null;$stockOk=$candidate===null?false:($selectedVariant!==null?((int)($selectedVariant['stock']??0)>0||!array_key_exists('stock',$selectedVariant)):((int)($candidate['stock']??0)>0||!array_key_exists('stock',$candidate)));$eligible=!empty($resolved['ok'])&&$candidate!==null&&$stockOk&&!empty($profit['eligible_profit']);$reasons=[];if(empty($resolved['ok']))$reasons[]=(string)($resolved['error']??'پروفایل پیدا نشد');elseif(!$candidate)$reasons[]='محصول در پروفایل تأمین‌کننده پیدا نشد';if($sale<=0)$reasons[]='قیمت فروش نامعتبر';if($candidate&&$cost<=0)$reasons[]='قیمت خرید نامعتبر';if($candidate&&!$stockOk)$reasons[]='موجودی منبع صفر است';if($margin<(float)($settings['min_margin_pct']??10))$reasons[]='درصد سود خالص کمتر از حداقل';if($net<(int)($settings['min_net_profit_toman']??0))$reasons[]='مبلغ سود خالص کمتر از حداقل';$evRow=s4ProcurementEnrichVariations((array)($candidate['variations']??[]),$sale,$commission,$fixed,$qty,$settings,$cost,$actualCommission,$targetMargin);if(is_array($candidate)){$candidate['variations']=$evRow['variations'];$candidate['price_min']=$evRow['price_min'];$candidate['price_max']=$evRow['price_max'];$candidate['price_varies']=$evRow['price_varies'];$candidate['recommended_price_min']=$evRow['recommended_price_min'];$candidate['recommended_price_max']=$evRow['recommended_price_max'];}$hitsList=array_values((array)($resolved['hits']??[]));foreach($hitsList as&$hitRef){$hc=is_array($hitRef['candidate']??null)?$hitRef['candidate']:null;$hCost=max(0,(int)($hc['price']??0));$hProfit=s4ProcurementProfitMetrics($sale,$hCost,$commission,$fixed,$qty,$settings,$actualCommission,$targetMargin);$hev=s4ProcurementEnrichVariations((array)($hc['variations']??[]),$sale,$commission,$fixed,$qty,$settings,$hCost,$actualCommission,$targetMargin);if(is_array($hc)){$hc['variations']=$hev['variations'];$hc['price_min']=$hev['price_min'];$hc['price_max']=$hev['price_max'];$hc['price_varies']=$hev['price_varies'];$hc['recommended_price_min']=$hev['recommended_price_min'];$hc['recommended_price_max']=$hev['recommended_price_max'];$hitRef['candidate']=$hc;}$hitRef['sale_unit']=$sale;$hitRef['cost_unit']=$hCost;$hitRef['commission_unit']=$commission;$hitRef['explicit_commission_unit']=$actualCommission;$hitRef['commission_pct']=$commPct;$hitRef['fixed_cost_unit']=$fixed;$hitRef['profit']=$hProfit;$hitRef['recommended_price']=(int)($hProfit['recommended_price']??0);$hitRef['recommended_margin_pct']=(float)($hProfit['recommended_margin_pct']??$targetMargin);$hitRef['recommended_net_profit_unit']=(int)($hProfit['recommended_net_profit_unit']??0);$hitRef['recommended_commission_pct']=(float)($hProfit['recommended_commission_pct']??$commPct);$hitRef['recommended_price_min']=$hev['recommended_price_min'];$hitRef['recommended_price_max']=$hev['recommended_price_max'];$hitRef['variations']=$hev['variations'];$hitRef['price_min']=$hev['price_min'];$hitRef['price_max']=$hev['price_max'];$hitRef['price_varies']=$hev['price_varies'];$hitRef['eligible']=$hc!==null&&$hCost>0&&((int)($hc['stock']??0)>0)&&!empty($hProfit['eligible_profit']);}unset($hitRef);$rows[]=['index'=>$i,'item'=>$item,'profile_key'=>(string)($resolved['profile_key']??''),'profile_name'=>(string)($resolved['profile_name']??''),'supplier_url'=>(string)($resolved['supplier_url']??''),'suffix'=>(string)($resolved['suffix']??''),'resolution_hits'=>$hitsList,'candidate'=>$candidate,'variations'=>$evRow['variations'],'price_min'=>$evRow['price_min'],'price_max'=>$evRow['price_max'],'price_varies'=>$evRow['price_varies'],'recommended_price'=>(int)($profit['recommended_price']??0),'recommended_margin_pct'=>(float)($profit['recommended_margin_pct']??$targetMargin),'recommended_net_profit_unit'=>(int)($profit['recommended_net_profit_unit']??0),'recommended_commission_pct'=>(float)($profit['recommended_commission_pct']??$commPct),'recommended_price_min'=>$evRow['recommended_price_min'],'recommended_price_max'=>$evRow['recommended_price_max'],'qty'=>$qty,'sale_unit'=>$sale,'cost_unit'=>$cost,'commission_unit'=>$commission,'explicit_commission_unit'=>$actualCommission,'commission_pct'=>$commPct,'fixed_cost_unit'=>$fixed,'gross_profit_unit'=>$sale-$cost,'net_profit_unit'=>$net,'net_margin_pct'=>round($margin,2),'net_profit_total'=>$net*$qty,'eligible'=>$eligible,'reasons'=>$reasons];$totalSale+=$sale*$qty;$totalCost+=$cost*$qty;$totalCommission+=$commission*$qty;$totalFixed+=$fixed*$qty;$totalNet+=$net*$qty;if(!$eligible)$allEligible=false;}unset($profiles);$overallMargin=$totalSale>0?$totalNet/$totalSale*100:0;return['ok'=>true,'eligible'=>$rows!==[]&&$allEligible,'rows'=>$rows,'summary'=>['sale'=>$totalSale,'source_cost'=>$totalCost,'commission'=>$totalCommission,'fixed_cost'=>$totalFixed,'gross_profit'=>$totalSale-$totalCost,'net_profit'=>$totalNet,'net_margin_pct'=>round($overallMargin,2)],'policy'=>['commission_pct'=>(float)($settings['bsl_commission_pct']??15),'min_margin_pct'=>(float)($settings['min_margin_pct']??10),'min_net_profit_toman'=>(int)($settings['min_net_profit_toman']??0),'auto_dispatch_bsl'=>!empty($settings['auto_dispatch_bsl'])]];}
+function s4ProcurementOrderShipping(array $order, array $settings = []): array {
+    /* An actual order carries one shipping charge for the whole order. Keep it
+       separate from the per-item inquiry fallback so quantity never turns one
+       order charge into N charges. */
+    $scalarKeys = [
+        'shipping_cost', 'shipping_total', 'shipping_fee', 'shipping_amount',
+        'delivery_cost', 'delivery_fee', 'send_price', 'post_price',
+    ];
+    foreach ($scalarKeys as $key) {
+        if (!array_key_exists($key, $order) || is_array($order[$key]) || $order[$key] === null) continue;
+        if (is_string($order[$key]) && trim($order[$key]) === '') continue;
+        return [
+            'has_order_shipping' => true,
+            'shipping_cost_total' => max(0, s4ProcurementParseIntInput($order[$key], 0)),
+        ];
+    }
+    foreach (['shipping', 'delivery', 'post'] as $containerKey) {
+        if (!is_array($order[$containerKey] ?? null)) continue;
+        foreach (['cost', 'fee', 'amount', 'total', 'price'] as $key) {
+            if (!array_key_exists($key, $order[$containerKey]) || $order[$containerKey][$key] === null) continue;
+            if (is_array($order[$containerKey][$key])) continue;
+            if (is_string($order[$containerKey][$key]) && trim($order[$containerKey][$key]) === '') continue;
+            return [
+                'has_order_shipping' => true,
+                'shipping_cost_total' => max(0, s4ProcurementParseIntInput($order[$containerKey][$key], 0)),
+            ];
+        }
+    }
+    $orderMode = strtolower(trim((string)($order['inquiry_mode'] ?? '')));
+    if ($orderMode === 'order' || !empty($order['is_order_inquiry'])) {
+        return [
+            'has_order_shipping' => true,
+            'shipping_cost_total' => max(0, (int)($settings['default_order_shipping_cost'] ?? 150000)),
+        ];
+    }
+    return ['has_order_shipping' => false, 'shipping_cost_total' => 0];
+}
+
+/** Allocate one order-level charge to rows once; every caller uses this same ledger. */
+function s4ProcurementOrderShippingAllocations(array $order, array $settings = []): array {
+    $shipping = s4ProcurementOrderShipping($order, $settings);
+    $allocations = [];
+    if (empty($shipping['has_order_shipping'])) {
+        return ['has_order_shipping' => false, 'shipping_cost_total' => 0, 'allocations' => $allocations];
+    }
+    $items = array_values((array)($order['items'] ?? []));
+    $basisTotal = 0;
+    $qtyTotal = 0;
+    $basisByIndex = [];
+    foreach ($items as $idx => $item) {
+        if (!is_array($item)) continue;
+        $qty = max(1, (int)($item['qty'] ?? $item['quantity'] ?? 1));
+        $sale = max(0, (int)($item['unit_price'] ?? $item['sale_unit_price'] ?? 0));
+        $basisByIndex[$idx] = $sale * $qty;
+        $basisTotal += $basisByIndex[$idx];
+        $qtyTotal += $qty;
+    }
+    $positions = array_keys($basisByIndex);
+    $remaining = (int)$shipping['shipping_cost_total'];
+    foreach ($positions as $position => $idx) {
+        $last = $position === count($positions) - 1;
+        if ($last) {
+            $share = $remaining;
+        } elseif ($basisTotal > 0) {
+            $share = (int)round($shipping['shipping_cost_total'] * $basisByIndex[$idx] / $basisTotal);
+            $share = max(0, min($remaining, $share));
+        } elseif ($qtyTotal > 0) {
+            $share = (int)round($shipping['shipping_cost_total'] * max(1, (int)($items[$idx]['qty'] ?? 1)) / $qtyTotal);
+            $share = max(0, min($remaining, $share));
+        } else {
+            $share = 0;
+        }
+        $allocations[$idx] = $share;
+        $remaining -= $share;
+    }
+    return [
+        'has_order_shipping' => true,
+        'shipping_cost_total' => (int)$shipping['shipping_cost_total'],
+        'allocations' => $allocations,
+    ];
+}
+
+function s4ProcurementEvaluateBslOrder(array $order, ?array $settings = null, ?array $profilesOverride = null): array {
+    static $profileCache = null;
+    $settings = $settings ?? s4ProcurementLoad()['settings'];
+    if ($profilesOverride !== null) {
+        $profiles = $profilesOverride;
+    } else {
+        if ($profileCache === null) $profileCache = loadProfiles();
+        $profiles = $profileCache;
+    }
+
+    $orderItems = array_values((array)($order['items'] ?? []));
+    $orderShipping = s4ProcurementOrderShippingAllocations($order, $settings);
+    $shippingAllocations = (array)($orderShipping['allocations'] ?? []);
+
+    $rows = [];
+    $totalSale = 0;
+    $totalCost = 0;
+    $totalShipping = 0;
+    $totalCommission = 0;
+    $totalFixed = 0;
+    $totalNet = 0;
+    $allEligible = true;
+
+    foreach ($orderItems as $i => $item) {
+        if (!is_array($item)) continue;
+        $item['_order_vendor_id'] = (int)($order['vendor_id'] ?? 0);
+        $qty = max(1, (int)($item['qty'] ?? $item['quantity'] ?? 1));
+        $sale = max(0, (int)($item['unit_price'] ?? $item['sale_unit_price'] ?? 0));
+
+        /* Prefer the one shipping charge on a real order. If this is the
+           standalone eligibility form, retain its per-item order settings. */
+        if (!empty($orderShipping['has_order_shipping'])) {
+            $shippingTotal = max(0, (int)($shippingAllocations[$i] ?? 0));
+            $item['inquiry_mode'] = 'order';
+            $item['shipping_cost'] = $shippingTotal;
+        } else {
+            $inquiryShipping = s4ProcurementItemInquiryShipping($item, $settings);
+            $shippingTotal = max(0, (int)($inquiryShipping['shipping_cost_total'] ?? 0));
+            if (($inquiryShipping['inquiry_mode'] ?? 'question') === 'order') {
+                $item['inquiry_mode'] = 'order';
+                $item['shipping_cost'] = $shippingTotal;
+            }
+        }
+        $shippingUnit = $shippingTotal > 0 ? (int)round($shippingTotal / $qty) : 0;
+        $inquiryMode = (($item['inquiry_mode'] ?? '') === 'order') ? 'order' : 'question';
+
+        $resolved = s4ProcurementResolveProfileBySuffix($item, $profiles);
+        $candidate = !empty($resolved['ok']) ? s4ProcurementProfileCandidateForItem($resolved, $item) : null;
+        if (!$candidate && ($resolved['method'] ?? '') === 'storefront_hint' && is_array($resolved['product'] ?? null)) {
+            $candidate = s4ProcurementCandidate(
+                (string)$resolved['profile_key'],
+                (string)($resolved['product_key'] ?? ''),
+                (array)$resolved['product'],
+                1.0,
+                'تطابق مستقیم محصول/نقشه'
+            );
+        }
+        if ((empty($resolved['ok']) || !$candidate) && function_exists('s4UrgentResolveProfileAndProduct')) {
+            $ur = s4UrgentResolveProfileAndProduct($item, $profiles);
+            if (!empty($ur['ok']) && !empty($ur['profile_key']) && isset($profiles[$ur['profile_key']])) {
+                $resolved = [
+                    'ok' => true,
+                    'profile_key' => (string)$ur['profile_key'],
+                    'profile_name' => (string)($ur['profile']['name'] ?? $ur['profile_key']),
+                    'supplier_url' => (string)($ur['profile']['url'] ?? ''),
+                    'suffix' => (string)($ur['profile']['titleSuffix'] ?? ''),
+                    'profile' => $ur['profile'],
+                    'hits' => [],
+                ];
+                $candidate = s4ProcurementProfileCandidateForItem($resolved, $item);
+                if (!$candidate && !empty($ur['product']) && is_array($ur['product'])) {
+                    $candidate = s4ProcurementCandidate(
+                        (string)$ur['profile_key'],
+                        (string)($ur['product_key'] ?? ''),
+                        $ur['product'],
+                        (float)($ur['score'] ?? 0.92),
+                        'تطابق مستقیم محصول/نقشه'
+                    );
+                }
+            }
+        }
+
+        $cost = max(0, (int)($candidate['price'] ?? 0));
+        $actualCommission = max(0, (int)($item['commission'] ?? $item['commission_amount'] ?? 0));
+        $commission = $actualCommission > 0
+            ? $actualCommission
+            : (int)round($sale * ((float)($settings['bsl_commission_pct'] ?? 15) / 100));
+        $fixed = max(0, (int)($settings['fixed_cost_per_item'] ?? 0));
+        $commPct = (float)($settings['bsl_commission_pct'] ?? 15);
+        $targetMargin = s4ProcurementItemTargetMargin($item, $settings);
+        $profit = s4ProcurementProfitMetrics(
+            $sale, $cost, $commission, $fixed, $qty, $settings,
+            $actualCommission, $targetMargin, $shippingTotal
+        );
+        $net = (int)($profit['net_profit_unit'] ?? 0);
+        $margin = (float)($profit['net_margin_pct'] ?? 0);
+        $selectedVariant = is_array($candidate['selected_variant'] ?? null) ? $candidate['selected_variant'] : null;
+        $stockOk = $candidate === null
+            ? false
+            : ($selectedVariant !== null
+                ? ((int)($selectedVariant['stock'] ?? 0) > 0 || !array_key_exists('stock', $selectedVariant))
+                : ((int)($candidate['stock'] ?? 0) > 0 || !array_key_exists('stock', $candidate)));
+        $eligible = !empty($resolved['ok']) && $candidate !== null && $stockOk && !empty($profit['eligible_profit']);
+
+        $reasons = [];
+        if (empty($resolved['ok'])) $reasons[] = (string)($resolved['error'] ?? 'پروفایل پیدا نشد');
+        elseif (!$candidate) $reasons[] = 'محصول در پروفایل تأمین‌کننده پیدا نشد';
+        if ($sale <= 0) $reasons[] = 'قیمت فروش نامعتبر';
+        if ($candidate && $cost <= 0) $reasons[] = 'قیمت خرید نامعتبر';
+        if ($candidate && !$stockOk) $reasons[] = 'موجودی منبع صفر است';
+        if ($margin < (float)($settings['min_margin_pct'] ?? 10)) $reasons[] = 'درصد سود خالص کمتر از حداقل';
+        if ($net < (int)($settings['min_net_profit_toman'] ?? 0)) $reasons[] = 'مبلغ سود خالص کمتر از حداقل';
+
+        $evRow = s4ProcurementEnrichVariations(
+            (array)($candidate['variations'] ?? []),
+            $sale, $commission, $fixed, $qty, $settings, $cost,
+            $actualCommission, $targetMargin, $shippingTotal
+        );
+        if (is_array($candidate)) {
+            $candidate['variations'] = $evRow['variations'];
+            $candidate['price_min'] = $evRow['price_min'];
+            $candidate['price_max'] = $evRow['price_max'];
+            $candidate['price_varies'] = $evRow['price_varies'];
+            $candidate['recommended_price_min'] = $evRow['recommended_price_min'];
+            $candidate['recommended_price_max'] = $evRow['recommended_price_max'];
+        }
+
+        $hitsList = array_values((array)($resolved['hits'] ?? []));
+        foreach ($hitsList as &$hitRef) {
+            $hc = is_array($hitRef['candidate'] ?? null) ? $hitRef['candidate'] : null;
+            $hCost = max(0, (int)($hc['price'] ?? 0));
+            $hProfit = s4ProcurementProfitMetrics(
+                $sale, $hCost, $commission, $fixed, $qty, $settings,
+                $actualCommission, $targetMargin, $shippingTotal
+            );
+            $hev = s4ProcurementEnrichVariations(
+                (array)($hc['variations'] ?? []),
+                $sale, $commission, $fixed, $qty, $settings, $hCost,
+                $actualCommission, $targetMargin, $shippingTotal
+            );
+            if (is_array($hc)) {
+                $hc['variations'] = $hev['variations'];
+                $hc['price_min'] = $hev['price_min'];
+                $hc['price_max'] = $hev['price_max'];
+                $hc['price_varies'] = $hev['price_varies'];
+                $hc['recommended_price_min'] = $hev['recommended_price_min'];
+                $hc['recommended_price_max'] = $hev['recommended_price_max'];
+                $hitRef['candidate'] = $hc;
+            }
+            $hitRef['sale_unit'] = $sale;
+            $hitRef['cost_unit'] = $hCost;
+            $hitRef['shipping_cost_total'] = $hCost > 0 ? $shippingTotal : 0;
+            $hitRef['shipping_cost_unit'] = $hCost > 0 ? $shippingUnit : 0;
+            $hitRef['effective_cost_unit'] = (int)($hProfit['effective_cost_unit'] ?? 0);
+            $hitRef['qty'] = $qty;
+            $hitRef['inquiry_mode'] = $inquiryMode;
+            $hitRef['commission_unit'] = $commission;
+            $hitRef['explicit_commission_unit'] = $actualCommission;
+            $hitRef['commission_pct'] = $commPct;
+            $hitRef['fixed_cost_unit'] = $fixed;
+            $hitRef['profit'] = $hProfit;
+            $hitRef['recommended_price'] = (int)($hProfit['recommended_price'] ?? 0);
+            $hitRef['recommended_margin_pct'] = (float)($hProfit['recommended_margin_pct'] ?? $targetMargin);
+            $hitRef['recommended_net_profit_unit'] = (int)($hProfit['recommended_net_profit_unit'] ?? 0);
+            $hitRef['recommended_commission_pct'] = (float)($hProfit['recommended_commission_pct'] ?? $commPct);
+            $hitRef['recommended_price_min'] = $hev['recommended_price_min'];
+            $hitRef['recommended_price_max'] = $hev['recommended_price_max'];
+            $hitRef['variations'] = $hev['variations'];
+            $hitRef['price_min'] = $hev['price_min'];
+            $hitRef['price_max'] = $hev['price_max'];
+            $hitRef['price_varies'] = $hev['price_varies'];
+            $hitRef['eligible'] = $hc !== null && $hCost > 0
+                && ((int)($hc['stock'] ?? 0) > 0)
+                && !empty($hProfit['eligible_profit']);
+        }
+        unset($hitRef);
+
+        $rowShippingTotal = $cost > 0 ? $shippingTotal : 0;
+        $rowShippingUnit = $cost > 0 ? $shippingUnit : 0;
+        $rows[] = [
+            'index' => $i,
+            'item' => $item,
+            'profile_key' => (string)($resolved['profile_key'] ?? ''),
+            'profile_name' => (string)($resolved['profile_name'] ?? ''),
+            'supplier_url' => (string)($resolved['supplier_url'] ?? ''),
+            'suffix' => (string)($resolved['suffix'] ?? ''),
+            'resolution_hits' => $hitsList,
+            'candidate' => $candidate,
+            'variations' => $evRow['variations'],
+            'price_min' => $evRow['price_min'],
+            'price_max' => $evRow['price_max'],
+            'price_varies' => $evRow['price_varies'],
+            'recommended_price' => (int)($profit['recommended_price'] ?? 0),
+            'recommended_margin_pct' => (float)($profit['recommended_margin_pct'] ?? $targetMargin),
+            'recommended_net_profit_unit' => (int)($profit['recommended_net_profit_unit'] ?? 0),
+            'recommended_commission_pct' => (float)($profit['recommended_commission_pct'] ?? $commPct),
+            'recommended_price_min' => $evRow['recommended_price_min'],
+            'recommended_price_max' => $evRow['recommended_price_max'],
+            'qty' => $qty,
+            'sale_unit' => $sale,
+            'cost_unit' => $cost,
+            'shipping_cost_total' => $rowShippingTotal,
+            'shipping_cost_unit' => $rowShippingUnit,
+            'effective_cost_unit' => (int)($profit['effective_cost_unit'] ?? 0),
+            'inquiry_mode' => $inquiryMode,
+            'commission_unit' => $commission,
+            'commission_total' => $commission * $qty,
+            'explicit_commission_unit' => $actualCommission,
+            'commission_pct' => $commPct,
+            'fixed_cost_unit' => $fixed,
+            'fixed_cost_total' => $fixed * $qty,
+            'gross_profit_unit' => (int)($profit['gross_profit_unit'] ?? ($sale - $cost - $shippingUnit)),
+            'net_profit_unit' => $net,
+            'net_margin_pct' => round($margin, 2),
+            'net_profit_total' => (int)($profit['net_profit_total'] ?? ($net * $qty)),
+            'eligible' => $eligible,
+            'reasons' => $reasons,
+        ];
+
+        $totalSale += $sale * $qty;
+        $totalCost += $cost * $qty;
+        $totalShipping += $rowShippingTotal;
+        $totalCommission += $commission * $qty;
+        $totalFixed += $fixed * $qty;
+        $totalNet += (int)($profit['net_profit_total'] ?? ($net * $qty));
+        if (!$eligible) $allEligible = false;
+    }
+    unset($profiles);
+
+    $overallMargin = $totalSale > 0 ? $totalNet / $totalSale * 100 : 0;
+    $purchaseWithShipping = $totalCost + $totalShipping;
+    $totalCostWithFees = $purchaseWithShipping + $totalCommission + $totalFixed;
+    return [
+        'ok' => true,
+        'eligible' => $rows !== [] && $allEligible,
+        'rows' => $rows,
+        'summary' => [
+            'sale' => $totalSale,
+            'source_cost' => $totalCost,
+            'shipping_cost' => $totalShipping,
+            'purchase_total' => $purchaseWithShipping,
+            'commission' => $totalCommission,
+            'fixed_cost' => $totalFixed,
+            'total_cost' => $totalCostWithFees,
+            'gross_profit' => $totalSale - $purchaseWithShipping,
+            'net_profit' => $totalNet,
+            'net_margin_pct' => round($overallMargin, 2),
+        ],
+        'policy' => [
+            'commission_pct' => (float)($settings['bsl_commission_pct'] ?? 15),
+            'min_margin_pct' => (float)($settings['min_margin_pct'] ?? 10),
+            'min_net_profit_toman' => (int)($settings['min_net_profit_toman'] ?? 0),
+            'auto_dispatch_bsl' => !empty($settings['auto_dispatch_bsl']),
+        ],
+    ];
+}
 
 /* -------------------------------------------------------------------------
  * v10.723: استعلام فوری محصول (از چت یا سفارش جدید باسلام)،
@@ -85038,6 +85441,10 @@ function s4UrgentPickBestProcurementOption(array $itemHint, array $cn, array $pr
     $saleForEval = max(0, (int)($itemHint['unit_price'] ?? $itemHint['sale_unit_price'] ?? $ownPriceToman));
     $qty = max(1, (int)($itemHint['qty'] ?? 1));
     $commission = max(0, (int)($itemHint['commission'] ?? $itemHint['commission_amount'] ?? 0));
+    $inquiryShipping = s4ProcurementItemInquiryShipping($itemHint, $procCfg);
+    $inquiryMode = (string)($inquiryShipping['inquiry_mode'] ?? 'question');
+    $shippingTotal = max(0, (int)($inquiryShipping['shipping_cost_total'] ?? 0));
+    $shippingUnit = $shippingTotal > 0 ? (int)round($shippingTotal / $qty) : 0;
 
     $baseProbe = [
         'title' => $cleanTitle,
@@ -85046,8 +85453,8 @@ function s4UrgentPickBestProcurementOption(array $itemHint, array $cn, array $pr
         'unit_price' => $saleForEval,
         'qty' => $qty,
         'commission' => $commission,
-        'inquiry_mode' => 'question',
-        'shipping_cost' => 0,
+        'inquiry_mode' => $inquiryMode,
+        'shipping_cost' => $shippingTotal,
     ];
 
     $selCtx = [
@@ -85108,8 +85515,9 @@ function s4UrgentPickBestProcurementOption(array $itemHint, array $cn, array $pr
         $targetMargin = function_exists('s4ProcurementItemTargetMargin') ? s4ProcurementItemTargetMargin($baseProbe, $procCfg) : (float)($procCfg['recommended_margin_pct'] ?? 14.0);
         $commPct = (float)($procCfg['bsl_commission_pct'] ?? 15.0);
         $fixedCost = max(0, (int)($procCfg['fixed_cost_per_item'] ?? 0));
+        $effectiveCostUnit = $costUnit + $shippingUnit;
         $recArr = function_exists('s4ProcurementRecommendedPrice')
-            ? s4ProcurementRecommendedPrice($costUnit, $fixedCost, $commPct, 0, $saleForEval, $targetMargin)
+            ? s4ProcurementRecommendedPrice($effectiveCostUnit, $fixedCost, $commPct, 0, $saleForEval, $targetMargin)
             : ['recommended_price' => 0];
         $recPrice = max(0, (int)($recArr['recommended_price'] ?? 0));
     }
@@ -85166,6 +85574,11 @@ function s4UrgentPickBestProcurementOption(array $itemHint, array $cn, array $pr
         'best_row' => $bestRow,
         'candidate' => $cand,
         'cost_unit' => $costUnit,
+        'shipping_cost_total' => $costUnit > 0 ? $shippingTotal : 0,
+        'shipping_cost_unit' => $costUnit > 0 ? $shippingUnit : 0,
+        'effective_cost_unit' => $costUnit > 0 ? $costUnit + $shippingUnit : 0,
+        'qty' => $qty,
+        'inquiry_mode' => $inquiryMode,
         'recommended_price' => $recPrice,
         'target_price_toman' => $targetPriceToman,
         'in_stock' => $inStock,
@@ -85925,17 +86338,23 @@ function s4UrgentEvaluateChatProductEligibility(
     }
 
     $commissionUnit = $saleUnit > 0 ? (int)round($saleUnit * ($commPct / 100)) : 0;
+    $qty = max(1, (int)($hint['qty'] ?? 1));
+    $chatShipping = s4ProcurementItemInquiryShipping($hint, $procCfg);
+    $inquiryMode = (string)($chatShipping['inquiry_mode'] ?? 'question');
+    $shippingTotal = max(0, (int)($chatShipping['shipping_cost_total'] ?? 0));
+    $shippingUnit = $shippingTotal > 0 ? (int)round($shippingTotal / $qty) : 0;
 
-    $scoreOption = static function (array $opt) use ($saleUnit, $commissionUnit, $fixedCost, $procCfg, $commPct, $minMargin, $minNet, $targetMargin): array {
+    $scoreOption = static function (array $opt) use ($saleUnit, $commissionUnit, $fixedCost, $procCfg, $commPct, $minMargin, $minNet, $targetMargin, $qty, $shippingTotal): array {
         $cost = max(0, (int)($opt['cost_unit'] ?? 0));
         $inStock = !empty($opt['in_stock']) && ((int)($opt['stock'] ?? 0) > 0 || !isset($opt['stock']));
         $stock = $inStock ? max(1, (int)($opt['stock'] ?? 1)) : 0;
         $profit = function_exists('s4ProcurementProfitMetrics')
-            ? s4ProcurementProfitMetrics($saleUnit, $cost, $commissionUnit, $fixedCost, 1, $procCfg, 0, $targetMargin)
+            ? s4ProcurementProfitMetrics($saleUnit, $cost, $commissionUnit, $fixedCost, $qty, $procCfg, 0, $targetMargin, $shippingTotal)
             : [
-                'gross_profit_unit' => $saleUnit - $cost,
-                'net_profit_unit' => $saleUnit - $cost - $commissionUnit - $fixedCost,
-                'net_margin_pct' => $saleUnit > 0 ? round(($saleUnit - $cost - $commissionUnit - $fixedCost) / $saleUnit * 100, 2) : 0,
+                'gross_profit_unit' => $saleUnit - $cost - $shippingTotal / max(1, $qty),
+                'net_profit_unit' => $saleUnit - $cost - $shippingTotal / max(1, $qty) - $commissionUnit - $fixedCost,
+                'net_profit_total' => ($saleUnit - $cost - $commissionUnit - $fixedCost) * $qty - $shippingTotal,
+                'net_margin_pct' => $saleUnit > 0 ? round(($saleUnit - $cost - $shippingTotal / max(1, $qty) - $commissionUnit - $fixedCost) / $saleUnit * 100, 2) : 0,
                 'eligible_profit' => false,
                 'recommended_price' => 0,
                 'recommended_margin_pct' => $targetMargin,
@@ -85958,9 +86377,15 @@ function s4UrgentEvaluateChatProductEligibility(
             'source_platform' => (string)($opt['source_platform'] ?? ''),
             'supplier_url' => (string)($opt['supplier_url'] ?? ''),
             'cost_unit' => $cost,
+            'shipping_cost_total' => $cost > 0 ? $shippingTotal : 0,
+            'shipping_cost_unit' => $cost > 0 ? $shippingUnit : 0,
+            'effective_cost_unit' => (int)($profit['effective_cost_unit'] ?? ($cost + $shippingUnit)),
+            'qty' => $qty,
+            'inquiry_mode' => $inquiryMode,
             'in_stock' => $inStock,
             'stock' => $stock,
             'net_profit_unit' => $netU,
+            'net_profit_total' => (int)($profit['net_profit_total'] ?? ($netU * $qty)),
             'net_margin_pct' => round($marg, 2),
             'recommended_price' => $recP,
             'recommended_margin_pct' => (float)($profit['recommended_margin_pct'] ?? $targetMargin),
@@ -86245,6 +86670,8 @@ function s4UrgentMergeProcurementRowIntoEval(array &$eval, int $rowIndex, array 
     $targetMargin = function_exists('s4ProcurementItemTargetMargin')
         ? s4ProcurementItemTargetMargin($item, $settings)
         : (float)($settings['recommended_margin_pct'] ?? 14);
+    $shippingTotal = max(0, (int)($row['shipping_cost_total'] ?? $item['shipping_cost'] ?? 0));
+    $shippingUnit = $shippingTotal > 0 ? (int)round($shippingTotal / $qty) : 0;
 
     $cand = is_array($bestOpt['candidate'] ?? null) ? $bestOpt['candidate'] : [];
     $cost = max(0, (int)($bestOpt['cost_unit'] ?? $cand['price'] ?? 0));
@@ -86252,8 +86679,8 @@ function s4UrgentMergeProcurementRowIntoEval(array &$eval, int $rowIndex, array 
     $platLabel = (string)($bestOpt['platform_label'] ?? 'بررسی واجد شرایط');
 
     $profit = function_exists('s4ProcurementProfitMetrics')
-        ? s4ProcurementProfitMetrics($sale, $cost, $commission, $fixed, $qty, $settings, $actualComm, $targetMargin)
-        : ['gross_profit_unit' => $sale - $cost, 'net_profit_unit' => $sale - $cost - $commission - $fixed, 'net_margin_pct' => $sale > 0 ? round(($sale - $cost - $commission - $fixed) / $sale * 100, 2) : 0, 'eligible_profit' => false, 'recommended_price' => (int)($bestOpt['recommended_price'] ?? 0)];
+        ? s4ProcurementProfitMetrics($sale, $cost, $commission, $fixed, $qty, $settings, $actualComm, $targetMargin, $shippingTotal)
+        : ['gross_profit_unit' => $sale - $cost - $shippingUnit, 'net_profit_unit' => $sale - $cost - $shippingUnit - $commission - $fixed, 'net_profit_total' => ($sale - $cost - $commission - $fixed) * $qty - $shippingTotal, 'net_margin_pct' => $sale > 0 ? round(($sale - $cost - $shippingUnit - $commission - $fixed) / $sale * 100, 2) : 0, 'eligible_profit' => false, 'recommended_price' => (int)($bestOpt['recommended_price'] ?? 0)];
     $net = (int)($profit['net_profit_unit'] ?? 0);
     $margin = (float)($profit['net_margin_pct'] ?? 0);
     $eligible = $cost > 0 && $inStock && !empty($profit['eligible_profit']);
@@ -86272,34 +86699,44 @@ function s4UrgentMergeProcurementRowIntoEval(array &$eval, int $rowIndex, array 
     $row['via_procurement'] = true;
     $row['source_platform'] = (string)($bestOpt['source_platform'] ?? '');
     $row['cost_unit'] = $cost;
+    $row['shipping_cost_total'] = $cost > 0 ? $shippingTotal : 0;
+    $row['shipping_cost_unit'] = $cost > 0 ? $shippingUnit : 0;
+    $row['effective_cost_unit'] = (int)($profit['effective_cost_unit'] ?? ($cost + $shippingUnit));
+    $row['inquiry_mode'] = $shippingTotal > 0 || (($item['inquiry_mode'] ?? '') === 'order') ? 'order' : 'question';
     $row['commission_unit'] = $commission;
+    $row['commission_total'] = $commission * $qty;
     $row['fixed_cost_unit'] = $fixed;
-    $row['gross_profit_unit'] = $sale - $cost;
+    $row['gross_profit_unit'] = (int)($profit['gross_profit_unit'] ?? ($sale - $cost - $shippingUnit));
     $row['net_profit_unit'] = $net;
     $row['net_margin_pct'] = round($margin, 2);
-    $row['net_profit_total'] = $net * $qty;
+    $row['net_profit_total'] = (int)($profit['net_profit_total'] ?? ($net * $qty));
     $row['recommended_price'] = max((int)($profit['recommended_price'] ?? 0), (int)($bestOpt['recommended_price'] ?? 0));
     $row['eligible'] = $eligible;
     $row['reasons'] = $reasons;
     $eval['rows'][$targetKey] = $row;
 
-    $totalSale = 0; $totalCost = 0; $totalComm = 0; $totalFixed = 0; $totalNet = 0; $allElig = true;
+    $totalSale = 0; $totalCost = 0; $totalShipping = 0; $totalComm = 0; $totalFixed = 0; $totalNet = 0; $allElig = true;
     foreach ($eval['rows'] as $rr) {
         $q = max(1, (int)($rr['qty'] ?? 1));
         $totalSale += (int)($rr['sale_unit'] ?? 0) * $q;
         $totalCost += (int)($rr['cost_unit'] ?? 0) * $q;
+        $totalShipping += (int)($rr['shipping_cost_total'] ?? 0);
         $totalComm += (int)($rr['commission_unit'] ?? 0) * $q;
         $totalFixed += (int)($rr['fixed_cost_unit'] ?? 0) * $q;
-        $totalNet += (int)($rr['net_profit_unit'] ?? 0) * $q;
+        $totalNet += (int)($rr['net_profit_total'] ?? ((int)($rr['net_profit_unit'] ?? 0) * $q));
         if (empty($rr['eligible'])) $allElig = false;
     }
     $eval['eligible'] = !empty($eval['rows']) && $allElig;
+    $purchaseTotal = $totalCost + $totalShipping;
     $eval['summary'] = [
         'sale' => $totalSale,
         'source_cost' => $totalCost,
+        'shipping_cost' => $totalShipping,
+        'purchase_total' => $purchaseTotal,
         'commission' => $totalComm,
         'fixed_cost' => $totalFixed,
-        'gross_profit' => $totalSale - $totalCost,
+        'total_cost' => $purchaseTotal + $totalComm + $totalFixed,
+        'gross_profit' => $totalSale - $purchaseTotal,
         'net_profit' => $totalNet,
         'net_margin_pct' => round($totalSale > 0 ? ($totalNet / $totalSale * 100) : 0, 2),
     ];
@@ -86354,14 +86791,20 @@ function s4NotifHandleNewBasalamOrder(array $rawParcel, array $np, array $shop, 
     $procCfg = function_exists('s4ProcurementLoad') ? (array)(s4ProcurementLoad()['settings'] ?? []) : [];
     $itemRefreshLogs = [];
     $procFallbacks = [];
+    $urgentShipping = s4ProcurementOrderShippingAllocations($orderFull, $procCfg);
     foreach ((array)($orderFull['items'] ?? []) as $idx => $it) {
         if (!is_array($it)) continue;
-        $res = s4UrgentResolveProfileAndProduct($it + ['vendor_id' => $vid], $profiles, $cn);
+        $urgentItem = $it;
+        if (!empty($urgentShipping['has_order_shipping'])) {
+            $urgentItem['inquiry_mode'] = 'order';
+            $urgentItem['shipping_cost'] = max(0, (int)($urgentShipping['allocations'][$idx] ?? 0));
+        }
+        $res = s4UrgentResolveProfileAndProduct($urgentItem + ['vendor_id' => $vid], $profiles, $cn);
         if (empty($res['ok'])) {
             // محصول باسلامی یا اسنپ‌شاپی در هیچ پروفایلی نیست → انتخاب بهترین گزینه از «بررسی واجد شرایط بودن سفارش»
-            $bestOpt = s4UrgentPickBestProcurementOption($it + ['vendor_id' => $vid], $cn, $procCfg);
+            $bestOpt = s4UrgentPickBestProcurementOption($urgentItem + ['vendor_id' => $vid], $cn, $procCfg);
             if (!empty($bestOpt['ok'])) {
-                $sync = s4UrgentSyncProcurementCandidateToBasalam($bestOpt, $it + ['vendor_id' => $vid], $cn, [
+                $sync = s4UrgentSyncProcurementCandidateToBasalam($bestOpt, $urgentItem + ['vendor_id' => $vid], $cn, [
                     'mode' => 'immediate_for_order',
                     'trigger' => 'urgent_order_procurement',
                     'report_kind' => 'order',
@@ -86562,7 +87005,7 @@ function s4NotifHandleNewBasalamOrder(array $rawParcel, array $np, array $shop, 
 
             $lines[] = ($r['eligible'] ? '🟢 ' : '🔴 ') . $iTitle . ($qty > 1 ? (' ×' . $qty) : '');
             $lines[] = '   منبع: ' . $srcTag . ($updTag !== '' ? (' | ' . $updTag) : '');
-            $lines[] = '   فروش: ' . number_format($saleU) . ' ت | خرید: ' . ($costU > 0 ? number_format($costU) . ' ت' : 'نامشخص') . ' | سود واحد: ' . number_format($netU) . ' ت (' . $marg . '٪)';
+            $lines[] = '   فروش واحد: ' . number_format($saleU) . ' ت | فروش کل: ' . number_format($saleU * $qty) . ' ت | خرید واحد: ' . ($costU > 0 ? number_format($costU) . ' ت' : 'نامشخص') . ' | ارسال سهم واحد: ' . number_format((int)($r['shipping_cost_unit'] ?? 0)) . ' ت | ارسال کل ردیف: ' . number_format((int)($r['shipping_cost_total'] ?? 0)) . ' ت | سود واحد: ' . number_format($netU) . ' ت | سود کل ردیف: ' . number_format((int)($r['net_profit_total'] ?? ($netU * $qty))) . ' ت (' . $marg . '٪)';
             if (empty($r['eligible']) && !empty($r['reasons'])) {
                 $lines[] = '   علت رد: ' . implode('، ', (array)$r['reasons']);
             }
@@ -86571,7 +87014,7 @@ function s4NotifHandleNewBasalamOrder(array $rawParcel, array $np, array $shop, 
             }
         }
         $lines[] = '';
-        $lines[] = '📊 جمع کل سفارش — فروش: ' . number_format((int)($sum['sale'] ?? 0)) . ' ت | خرید: ' . number_format((int)($sum['source_cost'] ?? 0)) . ' ت | سود خالص کل: ' . number_format((int)($sum['net_profit'] ?? 0)) . ' ت (' . (float)($sum['net_margin_pct'] ?? 0) . '٪)';
+        $lines[] = '📊 جمع کل سفارش — فروش: ' . number_format((int)($sum['sale'] ?? 0)) . ' ت | خرید کالا: ' . number_format((int)($sum['source_cost'] ?? 0)) . ' ت | ارسال خرید: ' . number_format((int)($sum['shipping_cost'] ?? 0)) . ' ت | کارمزد: ' . number_format((int)($sum['commission'] ?? 0)) . ' ت | سود خالص کل: ' . number_format((int)($sum['net_profit'] ?? 0)) . ' ت (' . (float)($sum['net_margin_pct'] ?? 0) . '٪)';
         if (!empty($cancelResult['attempted'])) {
             $lines[] = '💬 پیام لغو مشتری: ' . (!empty($cancelResult['sent']) ? '✅ ' : '❌ ') . $cancelResult['note'];
         }
@@ -86817,7 +87260,112 @@ if (isset($_GET['urgent_product_sync']) || isset($_POST['urgent_product_sync']))
     echo json_encode(['ok' => !empty($sync['ok']), 'profile_key' => $resolved['profile_key'], 'product_key' => $resolved['product_key'], 'fresh' => $fresh, 'sync' => $sync], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
-function s4ProcurementAutoRevalidate(array $evaluation,array $order,array $settings):array{$all=true;foreach($evaluation['rows']as&$row){if(empty($row['candidate'])||empty($row['eligible'])){$all=false;continue;}$initial=max(0,(int)($row['cost_unit']??0));$task=['match'=>$row['candidate'],'item'=>$row['item']];$fresh=s4ProcurementRefreshSource($task);if(empty($fresh['ok'])){$row['eligible']=false;$row['reasons'][]='بازخوانی زنده منبع ناموفق: '.($fresh['error']??'خطای نامشخص');$all=false;continue;}$candidate=(array)$task['match'];$variant=is_array($task['source_variant']??null)?$task['source_variant']:null;$candidate['selected_variant']=$variant;$row['initial_source_price']=$initial;$cost=max(0,(int)($candidate['price']??0));$stock=$variant!==null?(!empty($variant['in_stock'])?max(1,(int)($variant['stock']??0)):(int)($variant['stock']??0)):(int)($candidate['stock']??0);$stockOk=$stock>0||($variant!==null&&!array_key_exists('stock',$variant))||($variant===null&&!array_key_exists('stock',$candidate));$rise=$initial>0?(($cost-$initial)/$initial*100):0;$expReval=max(0,(int)($row['explicit_commission_unit']??0));$revalMargin=s4ProcurementItemTargetMargin((array)($row['item']??[]),$settings);$profit=s4ProcurementProfitMetrics((int)$row['sale_unit'],$cost,(int)$row['commission_unit'],(int)$row['fixed_cost_unit'],(int)$row['qty'],$settings,$expReval,$revalMargin);$evReval=s4ProcurementEnrichVariations((array)($candidate['variations']??[]),(int)$row['sale_unit'],(int)$row['commission_unit'],(int)$row['fixed_cost_unit'],(int)$row['qty'],$settings,$cost,$expReval,$revalMargin);$candidate['variations']=$evReval['variations'];$candidate['price_min']=$evReval['price_min'];$candidate['price_max']=$evReval['price_max'];$candidate['price_varies']=$evReval['price_varies'];$candidate['recommended_price_min']=$evReval['recommended_price_min'];$candidate['recommended_price_max']=$evReval['recommended_price_max'];$row['candidate']=$candidate;$row['variations']=$evReval['variations'];$row['price_min']=$evReval['price_min'];$row['price_max']=$evReval['price_max'];$row['price_varies']=$evReval['price_varies'];$row['cost_unit']=$cost;$row['gross_profit_unit']=(int)$profit['gross_profit_unit'];$row['net_profit_unit']=(int)$profit['net_profit_unit'];$row['net_margin_pct']=(float)$profit['net_margin_pct'];$row['net_profit_total']=(int)$profit['net_profit_total'];$row['recommended_price']=(int)($profit['recommended_price']??0);$row['recommended_margin_pct']=(float)($profit['recommended_margin_pct']??$revalMargin);$row['recommended_net_profit_unit']=(int)($profit['recommended_net_profit_unit']??0);$row['recommended_commission_pct']=(float)($profit['recommended_commission_pct']??($settings['bsl_commission_pct']??15));$row['recommended_price_min']=$evReval['recommended_price_min'];$row['recommended_price_max']=$evReval['recommended_price_max'];$row['source_checked_at']=time();$row['source_price_rise_pct']=round($rise,2);$row['eligible']=$stockOk&&!empty($profit['eligible_profit'])&&($initial<=0||$rise<=(float)($settings['max_price_increase_pct']??8));$row['reasons']=[];if(!$stockOk)$row['reasons'][]='موجودی زنده منبع صفر است';if($initial>0&&$rise>(float)($settings['max_price_increase_pct']??8))$row['reasons'][]='افزایش قیمت زنده منبع بیشتر از حد مجاز است';if((float)$row['net_margin_pct']<(float)($settings['min_margin_pct']??10))$row['reasons'][]='درصد سود خالص پس از بازخوانی کمتر از حداقل است';if((int)$row['net_profit_unit']<(int)($settings['min_net_profit_toman']??0))$row['reasons'][]='مبلغ سود خالص پس از بازخوانی کمتر از حداقل است';if(!$row['eligible'])$all=false;}unset($row);$sale=$cost=$commission=$fixed=$net=0;foreach($evaluation['rows']as$row){$q=max(1,(int)$row['qty']);$sale+=(int)$row['sale_unit']*$q;$cost+=(int)$row['cost_unit']*$q;$commission+=(int)$row['commission_unit']*$q;$fixed+=(int)$row['fixed_cost_unit']*$q;$net+=(int)$row['net_profit_unit']*$q;}$evaluation['eligible']=$evaluation['rows']!==[]&&$all;$evaluation['live_revalidated']=true;$evaluation['summary']=['sale'=>$sale,'source_cost'=>$cost,'commission'=>$commission,'fixed_cost'=>$fixed,'gross_profit'=>$sale-$cost,'net_profit'=>$net,'net_margin_pct'=>round($sale>0?$net/$sale*100:0,2)];return$evaluation;}
+function s4ProcurementAutoRevalidate(array $evaluation, array $order, array $settings): array {
+    $all = true;
+    foreach ($evaluation['rows'] as &$row) {
+        if (empty($row['candidate']) || empty($row['eligible'])) {
+            $all = false;
+            continue;
+        }
+        $initial = max(0, (int)($row['cost_unit'] ?? 0));
+        $task = ['match' => $row['candidate'], 'item' => $row['item']];
+        $fresh = s4ProcurementRefreshSource($task);
+        if (empty($fresh['ok'])) {
+            $row['eligible'] = false;
+            $row['reasons'][] = 'بازخوانی زنده منبع ناموفق: ' . ($fresh['error'] ?? 'خطای نامشخص');
+            $all = false;
+            continue;
+        }
+        $candidate = (array)$task['match'];
+        $variant = is_array($task['source_variant'] ?? null) ? $task['source_variant'] : null;
+        $candidate['selected_variant'] = $variant;
+        $row['initial_source_price'] = $initial;
+        $cost = max(0, (int)($candidate['price'] ?? 0));
+        $stock = $variant !== null
+            ? (!empty($variant['in_stock']) ? max(1, (int)($variant['stock'] ?? 0)) : (int)($variant['stock'] ?? 0))
+            : (int)($candidate['stock'] ?? 0);
+        $stockOk = $stock > 0
+            || ($variant !== null && !array_key_exists('stock', $variant))
+            || ($variant === null && !array_key_exists('stock', $candidate));
+        $rise = $initial > 0 ? (($cost - $initial) / $initial * 100) : 0;
+        $expReval = max(0, (int)($row['explicit_commission_unit'] ?? 0));
+        $revalMargin = s4ProcurementItemTargetMargin((array)($row['item'] ?? []), $settings);
+        $shippingTotal = max(0, (int)($row['shipping_cost_total'] ?? 0));
+        $profit = s4ProcurementProfitMetrics(
+            (int)$row['sale_unit'], $cost, (int)$row['commission_unit'],
+            (int)$row['fixed_cost_unit'], (int)$row['qty'], $settings,
+            $expReval, $revalMargin, $shippingTotal
+        );
+        $evReval = s4ProcurementEnrichVariations(
+            (array)($candidate['variations'] ?? []),
+            (int)$row['sale_unit'], (int)$row['commission_unit'],
+            (int)$row['fixed_cost_unit'], (int)$row['qty'], $settings,
+            $cost, $expReval, $revalMargin, $shippingTotal
+        );
+        $candidate['variations'] = $evReval['variations'];
+        $candidate['price_min'] = $evReval['price_min'];
+        $candidate['price_max'] = $evReval['price_max'];
+        $candidate['price_varies'] = $evReval['price_varies'];
+        $candidate['recommended_price_min'] = $evReval['recommended_price_min'];
+        $candidate['recommended_price_max'] = $evReval['recommended_price_max'];
+        $row['candidate'] = $candidate;
+        $row['variations'] = $evReval['variations'];
+        $row['price_min'] = $evReval['price_min'];
+        $row['price_max'] = $evReval['price_max'];
+        $row['price_varies'] = $evReval['price_varies'];
+        $row['cost_unit'] = $cost;
+        $row['shipping_cost_total'] = $cost > 0 ? $shippingTotal : 0;
+        $row['shipping_cost_unit'] = $cost > 0 ? (int)($profit['shipping_cost_unit'] ?? 0) : 0;
+        $row['effective_cost_unit'] = (int)($profit['effective_cost_unit'] ?? 0);
+        $row['gross_profit_unit'] = (int)$profit['gross_profit_unit'];
+        $row['net_profit_unit'] = (int)$profit['net_profit_unit'];
+        $row['net_margin_pct'] = (float)$profit['net_margin_pct'];
+        $row['net_profit_total'] = (int)$profit['net_profit_total'];
+        $row['recommended_price'] = (int)($profit['recommended_price'] ?? 0);
+        $row['recommended_margin_pct'] = (float)($profit['recommended_margin_pct'] ?? $revalMargin);
+        $row['recommended_net_profit_unit'] = (int)($profit['recommended_net_profit_unit'] ?? 0);
+        $row['recommended_commission_pct'] = (float)($profit['recommended_commission_pct'] ?? ($settings['bsl_commission_pct'] ?? 15));
+        $row['recommended_price_min'] = $evReval['recommended_price_min'];
+        $row['recommended_price_max'] = $evReval['recommended_price_max'];
+        $row['source_checked_at'] = time();
+        $row['source_price_rise_pct'] = round($rise, 2);
+        $row['eligible'] = $stockOk && !empty($profit['eligible_profit'])
+            && ($initial <= 0 || $rise <= (float)($settings['max_price_increase_pct'] ?? 8));
+        $row['reasons'] = [];
+        if (!$stockOk) $row['reasons'][] = 'موجودی زنده منبع صفر است';
+        if ($initial > 0 && $rise > (float)($settings['max_price_increase_pct'] ?? 8)) $row['reasons'][] = 'افزایش قیمت زنده منبع بیشتر از حد مجاز است';
+        if ((float)$row['net_margin_pct'] < (float)($settings['min_margin_pct'] ?? 10)) $row['reasons'][] = 'درصد سود خالص پس از بازخوانی کمتر از حداقل است';
+        if ((int)$row['net_profit_unit'] < (int)($settings['min_net_profit_toman'] ?? 0)) $row['reasons'][] = 'مبلغ سود خالص پس از بازخوانی کمتر از حداقل است';
+        if (!$row['eligible']) $all = false;
+    }
+    unset($row);
+
+    $sale = $cost = $shipping = $commission = $fixed = $net = 0;
+    foreach ($evaluation['rows'] as $row) {
+        $q = max(1, (int)$row['qty']);
+        $sale += (int)$row['sale_unit'] * $q;
+        $cost += (int)$row['cost_unit'] * $q;
+        $shipping += (int)($row['shipping_cost_total'] ?? 0);
+        $commission += (int)$row['commission_unit'] * $q;
+        $fixed += (int)$row['fixed_cost_unit'] * $q;
+        $net += (int)($row['net_profit_total'] ?? ((int)$row['net_profit_unit'] * $q));
+    }
+    $evaluation['eligible'] = $evaluation['rows'] !== [] && $all;
+    $evaluation['live_revalidated'] = true;
+    $evaluation['summary'] = [
+        'sale' => $sale,
+        'source_cost' => $cost,
+        'shipping_cost' => $shipping,
+        'purchase_total' => $cost + $shipping,
+        'commission' => $commission,
+        'fixed_cost' => $fixed,
+        'total_cost' => $cost + $shipping + $commission + $fixed,
+        'gross_profit' => $sale - $cost - $shipping,
+        'net_profit' => $net,
+        'net_margin_pct' => round($sale > 0 ? $net / $sale * 100 : 0, 2),
+    ];
+    return $evaluation;
+}
 function s4ProcurementDispatchCodedOrder(array $order,bool $automatic=false,bool $force=false):array{$state=s4ProcurementLoad();if($automatic){$items=array_values((array)($order['items']??[]));$settled=$items!==[];foreach($items as$i=>$_){$id=s4ProcurementTaskId(s4ProcurementOrderUid($order),$i);if(!isset($state['tasks'][$id])||!in_array((string)($state['tasks'][$id]['status']??''),['approved','ordered'],true)){$settled=false;break;}}if($settled)return['ok'=>true,'dispatched'=>0,'existing'=>count($items),'automatic'=>true,'already_dispatched'=>true];}$evaluation=s4ProcurementEvaluateBslOrder($order,$state['settings']);if($automatic)$evaluation=s4ProcurementAutoRevalidate($evaluation,$order,$state['settings']);if($automatic&&!$evaluation['eligible'])return['ok'=>false,'dispatched'=>0,'skipped'=>true,'error'=>'سفارش حداقل سود یا شرایط تأمین خودکار را ندارد','evaluation'=>$evaluation];if(!$force&&!$evaluation['eligible'])return['ok'=>false,'dispatched'=>0,'needs_confirmation'=>true,'error'=>'برخی اقلام مناسب نیستند؛ ارسال دستی نیاز به تأیید دارد','evaluation'=>$evaluation];$lock=@fopen(PROCUREMENT_STATE_FILE.'.lock','c');if($lock)@flock($lock,LOCK_EX);try{$state=s4ProcurementLoad();$created=0;$updated=0;foreach($evaluation['rows']as$row){$item=(array)$row['item'];$id=s4ProcurementTaskId(s4ProcurementOrderUid($order),(int)$row['index']);$task=$state['tasks'][$id]??s4ProcurementBuildTask($order,$item,(int)$row['index']);$candidate=is_array($row['candidate']??null)?$row['candidate']:null;if($candidate){$task['match']=$candidate;$task['source_variant']=$candidate['selected_variant']??null;$task['initial_source_price']=(int)($row['initial_source_price']??$candidate['price']??0);}$task['profile_resolution']=['method'=>'product_code_suffix','profile_key'=>$row['profile_key'],'profile_name'=>$row['profile_name'],'supplier_url'=>$row['supplier_url'],'suffix'=>$row['suffix']];$task['profit_evaluation']=array_diff_key($row,['item'=>true,'candidate'=>true]);if(!empty($row['source_checked_at']))$task['source_checked_at']=(int)$row['source_checked_at'];$task['status']=$row['eligible']?'approved':($candidate?'matched':'unmatched');if($row['eligible'])$task['approved_at']=time();$task['dispatch_mode']=$automatic?'automatic':'manual_after_profit_review';$task['updated_at']=time();if(isset($state['tasks'][$id]))$updated++;else$created++;$state['tasks'][$id]=$task;}$state['audit'][]=['at'=>time(),'action'=>'coded_order_dispatch','order'=>s4ProcurementOrderUid($order),'automatic'=>$automatic,'eligible'=>$evaluation['eligible'],'created'=>$created,'updated'=>$updated,'net_profit'=>$evaluation['summary']['net_profit']];$saved=s4ProcurementSave($state);return['ok'=>$saved,'dispatched'=>count($evaluation['rows']),'created'=>$created,'updated'=>$updated,'evaluation'=>$evaluation,'automatic'=>$automatic];}finally{if($lock){@flock($lock,LOCK_UN);@fclose($lock);}}}
 
 function s4ProcurementRefreshSource(array &$task):array{$m=(array)($task['match']??[]);if(($m['platform']??'')!=='basalam')return['ok'=>false,'error'=>'بازخوانی خودکار قیمت فعلاً فقط برای منبع باسلام دارای API عمومی فعال است'];$pid=(int)($m['source_product_id']??0);if($pid<=0&&preg_match('~/(?:p|product)/(\d+)~',(string)($m['url']??''),$mm))$pid=(int)$mm[1];if($pid<=0)return['ok'=>false,'error'=>'شناسه محصول منبع باسلام پیدا نشد'];$r=basalamApiFetchJson('https://core.basalam.com/v4/products/'.$pid,15);if(empty($r['ok'])||!is_array($r['body']??null))return['ok'=>false,'error'=>(string)($r['error']??'خواندن محصول منبع باسلام ناموفق بود')];$p=basalamApiProductMap($r['body']);$fresh=s4ProcurementCandidate((string)($m['profile_key']??''),(string)($m['product_key']??''),$p,(float)($m['score']??1),'بازخوانی زنده از باسلام');$variant=s4ProcurementChooseVariant($fresh,(array)($task['item']??[]));if($variant&&(int)($variant['price']??0)>0)$fresh['price']=(int)$variant['price'];$task['match']=$fresh;$task['source_variant']=$variant;$task['source_checked_at']=time();return['ok'=>true,'match'=>$fresh,'source_variant'=>$variant];}
@@ -86830,12 +87378,16 @@ function s4ProcurementBuildTask(array $order,array $item,int $index):array{
     if($best&&$sourceVariant&&(int)($sourceVariant['price']??0)>0)$best['price']=(int)$sourceVariant['price'];
     $settings=s4ProcurementLoad()['settings'];$address=!empty($settings['transfer_address'])?['customer'=>(string)($order['customer']??''),'phone'=>(string)($order['phone']??''),'province'=>(string)($order['province']??''),'city'=>(string)($order['city']??''),'address'=>(string)($order['address']??''),'postal_code'=>(string)($order['postal_code']??'')]:[];
     return['id'=>$id,'order_uid'=>$uid,'order_channel'=>(string)($order['channel']??''),'order_number'=>(string)($order['display_number']??$order['order_id']??$order['parcel_id']??''),'item_index'=>$index,
-        'item'=>['product_id'=>(int)($item['product_id']??0),'title'=>(string)($item['title']??''),'variant'=>(string)($item['variant']??''),'sku'=>(string)($item['sku']??''),'qty'=>max(1,(int)($item['qty']??1)),'sale_unit_price'=>max(0,(int)($item['unit_price']??0)),'image'=>(string)($item['image']??'')]+array_intersect_key($item,['profile_key'=>true,'product_key'=>true,'url'=>true,'stable_id'=>true]),'vendor_id'=>(int)($order['vendor_id']??0),
+        'item'=>['product_id'=>(int)($item['product_id']??0),'title'=>(string)($item['title']??''),'variant'=>(string)($item['variant']??''),'sku'=>(string)($item['sku']??''),'qty'=>max(1,(int)($item['qty']??1)),'sale_unit_price'=>max(0,(int)($item['unit_price']??0)),'commission'=>max(0,(int)($item['commission']??$item['commission_amount']??0)),'inquiry_mode'=>(string)($item['inquiry_mode']??''),'shipping_cost'=>max(0,(int)($item['shipping_cost']??0)),'image'=>(string)($item['image']??'')]+array_intersect_key($item,['profile_key'=>true,'product_key'=>true,'url'=>true,'stable_id'=>true]),'vendor_id'=>(int)($order['vendor_id']??0),
         'address'=>$address,'candidates'=>$c,'match'=>$best,'source_variant'=>$sourceVariant,'initial_source_price'=>(int)($best['price']??0),'status'=>$best?'matched':'unmatched','approved_at'=>0,'source_order_id'=>'','created_at'=>time(),'updated_at'=>time(),'search_links'=>s4ProcurementSearchLinks((string)($item['title']??''))];
 }
-function s4ProcurementRowWithResearch(array $row,array $settings,bool $live=true):array{$item=(array)($row['item']??[]);$research=s4ProcurementResearchItem($item+['unit_price'=>(int)($row['sale_unit']??0),'commission'=>(int)($row['commission_unit']??0),'qty'=>(int)($row['qty']??1)],$settings,$live,50);$row['profile_research']=(array)($research['results']??[]);$best=$row['profile_research'][0]??null;if(!is_array($best))return$row;$candidate=is_array($best['candidate']??null)?$best['candidate']:null;$profit=(array)($best['profit']??[]);$row['profile_key']=(string)($best['profile_key']??'');$row['profile_name']=(string)($best['profile_name']??'');$row['supplier_url']=(string)($best['supplier_url']??'');$row['suffix']=(string)($best['suffix']??'');$row['candidate']=$candidate;$row['variations']=(array)($best['variations']??$candidate['variations']??[]);$row['price_min']=(int)($best['price_min']??$candidate['price_min']??0);$row['price_max']=(int)($best['price_max']??$candidate['price_max']??0);$row['price_varies']=!empty($best['price_varies']??$candidate['price_varies']??false);$row['cost_unit']=(int)($best['cost_unit']??0);$row['recommended_price']=(int)($best['recommended_price']??$profit['recommended_price']??0);$row['recommended_margin_pct']=(float)($best['recommended_margin_pct']??$profit['recommended_margin_pct']??14);$row['recommended_net_profit_unit']=(int)($best['recommended_net_profit_unit']??$profit['recommended_net_profit_unit']??0);$row['recommended_commission_pct']=(float)($best['recommended_commission_pct']??$profit['recommended_commission_pct']??($settings['bsl_commission_pct']??15));$row['recommended_price_min']=(int)($best['recommended_price_min']??0);$row['recommended_price_max']=(int)($best['recommended_price_max']??0);$row['commission_pct']=(float)($best['commission_pct']??($settings['bsl_commission_pct']??15));$row['explicit_commission_unit']=(int)($best['explicit_commission_unit']??0);$row['gross_profit_unit']=(int)($profit['gross_profit_unit']??0);$row['net_profit_unit']=(int)($profit['net_profit_unit']??0);$row['net_margin_pct']=(float)($profit['net_margin_pct']??0);$row['net_profit_total']=(int)($profit['net_profit_total']??0);$row['eligible']=!empty($best['eligible']);$row['reasons']=[];if(!$row['eligible'])$row['reasons']=array_values(array_filter(array_merge((array)($best['errors']??[]),[empty($candidate)?'محصول در منابع مرتبط پیدا نشد':((int)($best['stock']??0)<=0?'موجودی زنده منبع صفر است':'شرط حداقل سود برقرار نیست')])));$row['live_researched_at']=(int)($research['checked_at']??time());return$row;}
+function s4ProcurementRowWithResearch(array $row,array $settings,bool $live=true):array{$item=(array)($row['item']??[]);$research=s4ProcurementResearchItem($item+['unit_price'=>(int)($row['sale_unit']??0),'commission'=>(int)($row['commission_unit']??0),'qty'=>(int)($row['qty']??1)],$settings,$live,50);$row['profile_research']=(array)($research['results']??[]);$best=$row['profile_research'][0]??null;if(!is_array($best))return$row;$candidate=is_array($best['candidate']??null)?$best['candidate']:null;$profit=(array)($best['profit']??[]);$row['profile_key']=(string)($best['profile_key']??'');$row['profile_name']=(string)($best['profile_name']??'');$row['supplier_url']=(string)($best['supplier_url']??'');$row['suffix']=(string)($best['suffix']??'');$row['candidate']=$candidate;$row['variations']=(array)($best['variations']??$candidate['variations']??[]);$row['price_min']=(int)($best['price_min']??$candidate['price_min']??0);$row['price_max']=(int)($best['price_max']??$candidate['price_max']??0);$row['price_varies']=!empty($best['price_varies']??$candidate['price_varies']??false);$row['cost_unit']=(int)($best['cost_unit']??0);$row['recommended_price']=(int)($best['recommended_price']??$profit['recommended_price']??0);$row['recommended_margin_pct']=(float)($best['recommended_margin_pct']??$profit['recommended_margin_pct']??14);$row['recommended_net_profit_unit']=(int)($best['recommended_net_profit_unit']??$profit['recommended_net_profit_unit']??0);$row['recommended_commission_pct']=(float)($best['recommended_commission_pct']??$profit['recommended_commission_pct']??($settings['bsl_commission_pct']??15));$row['recommended_price_min']=(int)($best['recommended_price_min']??0);$row['recommended_price_max']=(int)($best['recommended_price_max']??0);$row['commission_pct']=(float)($best['commission_pct']??($settings['bsl_commission_pct']??15));$row['explicit_commission_unit']=(int)($best['explicit_commission_unit']??0);$row['shipping_cost_total']=(int)($best['shipping_cost_total']??$profit['shipping_cost_total']??0);$row['shipping_cost_unit']=(int)($best['shipping_cost_unit']??$profit['shipping_cost_unit']??0);$row['effective_cost_unit']=(int)($best['effective_cost_unit']??$profit['effective_cost_unit']??0);$row['gross_profit_unit']=(int)($profit['gross_profit_unit']??0);$row['net_profit_unit']=(int)($profit['net_profit_unit']??0);$row['net_margin_pct']=(float)($profit['net_margin_pct']??0);$row['net_profit_total']=(int)($profit['net_profit_total']??0);$row['eligible']=!empty($best['eligible']);$row['reasons']=[];if(!$row['eligible'])$row['reasons']=array_values(array_filter(array_merge((array)($best['errors']??[]),[empty($candidate)?'محصول در منابع مرتبط پیدا نشد':((int)($best['stock']??0)<=0?'موجودی زنده منبع صفر است':'شرط حداقل سود برقرار نیست')])));$row['live_researched_at']=(int)($research['checked_at']??time());return$row;}
 function s4ProcurementApplyEvaluation(array $task,array $row,bool $allowApproval=false):array{$candidate=is_array($row['candidate']??null)?$row['candidate']:null;if($candidate){$task['match']=$candidate;$task['source_variant']=$candidate['selected_variant']??null;if(empty($task['initial_source_price']))$task['initial_source_price']=(int)($candidate['price']??0);}$task['profile_resolution']=['method'=>'product_code_suffix','profile_key'=>(string)($row['profile_key']??''),'profile_name'=>(string)($row['profile_name']??''),'supplier_url'=>(string)($row['supplier_url']??''),'suffix'=>(string)($row['suffix']??''),'matches'=>array_values((array)($row['resolution_hits']??[]))];$task['profile_matches']=array_values((array)($row['profile_research']??$row['resolution_hits']??[]));$task['profile_research']=array_values((array)($row['profile_research']??[]));$task['profit_evaluation']=array_diff_key($row,['item'=>true,'candidate'=>true]);$task['eligible_for_procurement']=!empty($row['eligible']);$task['eligibility_checked_at']=time();if(!in_array((string)($task['status']??''),['approved','ordered','cancelled'],true))$task['status']=$allowApproval&&!empty($row['eligible'])?'approved':($candidate?'matched':'unmatched');if($allowApproval&&!empty($row['eligible']))$task['approved_at']=time();$task['updated_at']=time();return$task;}
-function s4ProcurementEvaluateStoredTasks(bool $force=false):array{$lock=@fopen(PROCUREMENT_STATE_FILE.'.lock','c');if($lock)@flock($lock,LOCK_EX);try{$state=s4ProcurementLoad();$checked=$eligible=$ambiguous=0;$now=time();foreach($state['tasks']as$id=>&$task){if(!in_array((string)($task['order_channel']??'bsl'),['bsl','storefront'],true)||in_array((string)($task['status']??''),['ordered','cancelled'],true))continue;if(!$force&&$now-(int)($task['eligibility_checked_at']??0)<60)continue;$it=(array)($task['item']??[]);$order=['channel'=>(string)($task['order_channel']??'bsl'),'uid'=>(string)($task['order_uid']??''),'vendor_id'=>(int)($task['vendor_id']??0),'items'=>[['product_id'=>(int)($it['product_id']??0),'title'=>(string)($it['title']??''),'variant'=>(string)($it['variant']??''),'sku'=>(string)($it['sku']??''),'qty'=>(int)($it['qty']??1),'unit_price'=>(int)($it['sale_unit_price']??0)]]];$evaluation=s4ProcurementEvaluateBslOrder($order,$state['settings']);$row=(array)($evaluation['rows'][0]??[]);if(!$row)continue;$row=s4ProcurementRowWithResearch($row,$state['settings'],true);$task=s4ProcurementApplyEvaluation($task,$row,false);$checked++;if(!empty($row['eligible']))$eligible++;if(count((array)($row['resolution_hits']??[]))>1)$ambiguous++;}unset($task);if($checked){$state['audit'][]=['at'=>$now,'action'=>'automatic_eligibility_check','checked'=>$checked,'eligible'=>$eligible,'ambiguous'=>$ambiguous];s4ProcurementSave($state);}return['ok'=>true,'checked'=>$checked,'eligible'=>$eligible,'ambiguous'=>$ambiguous];}finally{if($lock){@flock($lock,LOCK_UN);@fclose($lock);}}}
+function s4ProcurementEvaluateStoredTasks(bool $force=false):array{$lock=@fopen(PROCUREMENT_STATE_FILE.'.lock','c');if($lock)@flock($lock,LOCK_EX);try{$state=s4ProcurementLoad();$checked=$eligible=$ambiguous=0;$now=time();foreach($state['tasks']as$id=>&$task){if(!in_array((string)($task['order_channel']??'bsl'),['bsl','storefront'],true)||in_array((string)($task['status']??''),['ordered','cancelled'],true))continue;if(!$force&&$now-(int)($task['eligibility_checked_at']??0)<60)continue;$it=(array)($task['item']??[]);$pe=(array)($task['profit_evaluation']??[]);$storedShipping=max(0,(int)($it['shipping_cost']??0));if($storedShipping<=0)$storedShipping=max(0,(int)($pe['shipping_cost_total']??0));$storedInquiry=trim((string)($it['inquiry_mode']??''));if($storedInquiry==='')$storedInquiry=trim((string)($pe['inquiry_mode']??''));$storedCommission=array_key_exists('commission',$it)?max(0,(int)$it['commission']):max(0,(int)($pe['explicit_commission_unit']??0));$taskItem=['product_id'=>(int)($it['product_id']??0),'title'=>(string)($it['title']??''),'variant'=>(string)($it['variant']??''),'sku'=>(string)($it['sku']??''),'qty'=>(int)($it['qty']??1),'unit_price'=>(int)($it['sale_unit_price']??0),'commission'=>$storedCommission,'inquiry_mode'=>$storedInquiry];
+        $hasStoredShipping=array_key_exists('shipping_cost',$it)||array_key_exists('shipping_cost_total',$pe);
+        if($hasStoredShipping)$taskItem['shipping_cost']=$storedShipping;
+        $order=['channel'=>(string)($task['order_channel']??'bsl'),'uid'=>(string)($task['order_uid']??''),'vendor_id'=>(int)($task['vendor_id']??0),'inquiry_mode'=>$storedInquiry,'items'=>[$taskItem]];
+        if($hasStoredShipping)$order['shipping_cost']=$storedShipping;$evaluation=s4ProcurementEvaluateBslOrder($order,$state['settings']);$row=(array)($evaluation['rows'][0]??[]);if(!$row)continue;$row=s4ProcurementRowWithResearch($row,$state['settings'],true);$task=s4ProcurementApplyEvaluation($task,$row,false);$checked++;if(!empty($row['eligible']))$eligible++;if(count((array)($row['resolution_hits']??[]))>1)$ambiguous++;}unset($task);if($checked){$state['audit'][]=['at'=>$now,'action'=>'automatic_eligibility_check','checked'=>$checked,'eligible'=>$eligible,'ambiguous'=>$ambiguous];s4ProcurementSave($state);}return['ok'=>true,'checked'=>$checked,'eligible'=>$eligible,'ambiguous'=>$ambiguous];}finally{if($lock){@flock($lock,LOCK_UN);@fclose($lock);}}}
 /* ───────── v10.765: سفارش‌ها و بازدیدهای ویترین از همان «بررسی واجد شرایط سفارش» باسلام عبور می‌کنند ───────── */
 
 /** Find a saved profile product by its key (string key, [key, product] pair, or productKey()). */
@@ -86854,13 +87406,13 @@ function s4StorefrontApplyFreshProduct(array $row,array $freshProduct,string $pk
     $stock=$variant!==null?(!empty($variant['in_stock'])?max(1,(int)($variant['stock']??0)):(int)($variant['stock']??0)):(int)($candidate['stock']??0);
     $stockOk=$stock>0||($variant!==null&&!array_key_exists('stock',$variant))||($variant===null&&!array_key_exists('stock',$candidate));
     $initial=max(0,(int)($row['cost_unit']??0));$rise=$initial>0?(($cost-$initial)/$initial*100):0;
-    $sale=(int)($row['sale_unit']??0);$comm=(int)($row['commission_unit']??0);$fixed=(int)($row['fixed_cost_unit']??0);$qty=max(1,(int)($row['qty']??1));$explicit=(int)($row['explicit_commission_unit']??0);
+    $sale=(int)($row['sale_unit']??0);$comm=(int)($row['commission_unit']??0);$fixed=(int)($row['fixed_cost_unit']??0);$qty=max(1,(int)($row['qty']??1));$explicit=(int)($row['explicit_commission_unit']??0);$shippingTotal=max(0,(int)($row['shipping_cost_total']??0));
     $revalMargin=s4ProcurementItemTargetMargin((array)($row['item']??[]),$settings);
-    $profit=s4ProcurementProfitMetrics($sale,$cost,$comm,$fixed,$qty,$settings,$explicit,$revalMargin);
-    $ev=s4ProcurementEnrichVariations((array)($candidate['variations']??[]),$sale,$comm,$fixed,$qty,$settings,$cost,$explicit,$revalMargin);
+    $profit=s4ProcurementProfitMetrics($sale,$cost,$comm,$fixed,$qty,$settings,$explicit,$revalMargin,$shippingTotal);
+    $ev=s4ProcurementEnrichVariations((array)($candidate['variations']??[]),$sale,$comm,$fixed,$qty,$settings,$cost,$explicit,$revalMargin,$shippingTotal);
     $candidate['variations']=$ev['variations'];$candidate['price_min']=$ev['price_min'];$candidate['price_max']=$ev['price_max'];$candidate['price_varies']=$ev['price_varies'];$candidate['recommended_price_min']=$ev['recommended_price_min'];$candidate['recommended_price_max']=$ev['recommended_price_max'];
     $row['candidate']=$candidate;$row['variations']=$ev['variations'];$row['price_min']=$ev['price_min'];$row['price_max']=$ev['price_max'];$row['price_varies']=$ev['price_varies'];$row['recommended_price_min']=$ev['recommended_price_min'];$row['recommended_price_max']=$ev['recommended_price_max'];
-    $row['initial_source_price']=$initial;$row['cost_unit']=$cost;$row['stock']=$stock;$row['gross_profit_unit']=(int)$profit['gross_profit_unit'];$row['net_profit_unit']=(int)$profit['net_profit_unit'];$row['net_margin_pct']=(float)$profit['net_margin_pct'];$row['net_profit_total']=(int)$profit['net_profit_total'];
+    $row['initial_source_price']=$initial;$row['cost_unit']=$cost;$row['stock']=$stock;$row['shipping_cost_total']=$cost>0?(int)$profit['shipping_cost_total']:0;$row['shipping_cost_unit']=$cost>0?(int)$profit['shipping_cost_unit']:0;$row['effective_cost_unit']=(int)($profit['effective_cost_unit']??0);$row['gross_profit_unit']=(int)$profit['gross_profit_unit'];$row['net_profit_unit']=(int)$profit['net_profit_unit'];$row['net_margin_pct']=(float)$profit['net_margin_pct'];$row['net_profit_total']=(int)$profit['net_profit_total'];
     $row['recommended_price']=(int)($profit['recommended_price']??0);$row['recommended_margin_pct']=(float)($profit['recommended_margin_pct']??$revalMargin);$row['recommended_net_profit_unit']=(int)($profit['recommended_net_profit_unit']??0);$row['recommended_commission_pct']=(float)($profit['recommended_commission_pct']??($settings['bsl_commission_pct']??15));
     $row['source_checked_at']=time();$row['source_price_rise_pct']=round($rise,2);$row['source_mode']=$sourceMode;$row['live_check']='done';
     $maxRise=(float)($settings['max_price_increase_pct']??8);
@@ -86876,10 +87428,10 @@ function s4StorefrontApplyFreshProduct(array $row,array $freshProduct,string $pk
 
 /** Recompute order totals from rows (after live re-check). */
 function s4StorefrontResummarize(array $evaluation):array{
-    $sale=$cost=$commission=$fixed=$net=0;$all=(array)($evaluation['rows']??[])!==[];
-    foreach((array)($evaluation['rows']??[])as$row){$q=max(1,(int)($row['qty']??1));$sale+=(int)($row['sale_unit']??0)*$q;$cost+=(int)($row['cost_unit']??0)*$q;$commission+=(int)($row['commission_unit']??0)*$q;$fixed+=(int)($row['fixed_cost_unit']??0)*$q;$net+=(int)($row['net_profit_unit']??0)*$q;if(empty($row['eligible']))$all=false;}
+    $sale=$cost=$shipping=$commission=$fixed=$net=0;$all=(array)($evaluation['rows']??[])!==[];
+    foreach((array)($evaluation['rows']??[])as$row){$q=max(1,(int)($row['qty']??1));$sale+=(int)($row['sale_unit']??0)*$q;$cost+=(int)($row['cost_unit']??0)*$q;$shipping+=(int)($row['shipping_cost_total']??0);$commission+=(int)($row['commission_unit']??0)*$q;$fixed+=(int)($row['fixed_cost_unit']??0)*$q;$net+=(int)($row['net_profit_total']??((int)($row['net_profit_unit']??0)*$q));if(empty($row['eligible']))$all=false;}
     $evaluation['eligible']=$all;
-    $evaluation['summary']=['sale'=>$sale,'source_cost'=>$cost,'commission'=>$commission,'fixed_cost'=>$fixed,'gross_profit'=>$sale-$cost,'net_profit'=>$net,'net_margin_pct'=>round($sale>0?$net/$sale*100:0,2)];
+    $evaluation['summary']=['sale'=>$sale,'source_cost'=>$cost,'shipping_cost'=>$shipping,'purchase_total'=>$cost+$shipping,'commission'=>$commission,'fixed_cost'=>$fixed,'total_cost'=>$cost+$shipping+$commission+$fixed,'gross_profit'=>$sale-$cost-$shipping,'net_profit'=>$net,'net_margin_pct'=>round($sale>0?$net/$sale*100:0,2)];
     return $evaluation;
 }
 
@@ -86927,12 +87479,12 @@ function s4StorefrontEligibilityOrderText(array $eval,array $order,string $shopN
         $src=(($r['live_check']??'')==='done')?'🌐 بازخوانی زنده از مبدأ':'📁 از پروفایل (fallback)';
         $lines[]=($r['eligible']?'🟢 ':'🔴 ').$t.($q>1?' ×'.$q:'');
         $lines[]='   منبع: '.$src.' | تأمین‌کننده: '.(string)($r['profile_name']??'نامشخص');
-        $lines[]='   فروش: '.number_format((int)($r['sale_unit']??0)).' ت | خرید: '.((int)($r['cost_unit']??0)>0?number_format((int)$r['cost_unit']).' ت':'نامشخص').' | سود واحد: '.number_format((int)($r['net_profit_unit']??0)).' ت ('.(float)($r['net_margin_pct']??0).'٪)';
+        $lines[]='   فروش واحد: '.number_format((int)($r['sale_unit']??0)).' ت | فروش کل: '.number_format((int)($r['sale_unit']??0)*$q).' ت | خرید واحد: '.((int)($r['cost_unit']??0)>0?number_format((int)$r['cost_unit']).' ت':'نامشخص').' | ارسال سهم واحد: '.number_format((int)($r['shipping_cost_unit']??0)).' ت | ارسال کل ردیف: '.number_format((int)($r['shipping_cost_total']??0)).' ت | سود واحد: '.number_format((int)($r['net_profit_unit']??0)).' ت | سود کل ردیف: '.number_format((int)($r['net_profit_total']??((int)($r['net_profit_unit']??0)*$q))).' ت ('.(float)($r['net_margin_pct']??0).'٪)';
         if(empty($r['eligible'])&&!empty($r['reasons']))$lines[]='   علت رد: '.implode('، ',(array)$r['reasons']);
         if(!empty($r['candidate']['url']))$lines[]='   لینک مبدأ: '.(string)$r['candidate']['url'];
     }
     $lines[]='';
-    $lines[]='📊 جمع کل سفارش — فروش: '.number_format((int)($sum['sale']??0)).' ت | خرید: '.number_format((int)($sum['source_cost']??0)).' ت | سود خالص کل: '.number_format((int)($sum['net_profit']??0)).' ت ('.(float)($sum['net_margin_pct']??0).'٪)';
+    $lines[]='📊 جمع کل سفارش — فروش: '.number_format((int)($sum['sale']??0)).' ت | خرید کالا: '.number_format((int)($sum['source_cost']??0)).' ت | ارسال خرید: '.number_format((int)($sum['shipping_cost']??0)).' ت | کارمزد: '.number_format((int)($sum['commission']??0)).' ت | سود خالص کل: '.number_format((int)($sum['net_profit']??0)).' ت ('.(float)($sum['net_margin_pct']??0).'٪)';
     return implode("\n",$lines);
 }
 
@@ -87012,7 +87564,81 @@ function s4StorefrontEligibilityViewText(array $row,array $eval,string $shopName
     if(!empty($row['candidate']['url']))$lines[]='🔗 لینک مبدأ: '.(string)$row['candidate']['url'];
     return implode("\n",$lines);
 }
-function s4ProcurementSyncOrder(array $order,bool $onlyUnsent=false,?array $evaluation=null):array{if($onlyUnsent&&empty($order['unsent']))return['created'=>0,'existing'=>0,'evaluated'=>0];$evaluation=$evaluation??(in_array((string)($order['channel']??''),['bsl','storefront'],true)?s4ProcurementEvaluateBslOrder($order):null);$evalRows=[];foreach((array)($evaluation['rows']??[])as$row)$evalRows[(int)($row['index']??-1)]=$row;$lock=@fopen(PROCUREMENT_STATE_FILE.'.lock','c');if($lock)@flock($lock,LOCK_EX);try{$state=s4ProcurementLoad();$created=0;$existing=0;$evaluated=0;$dirty=false;foreach(array_values((array)($order['items']??[]))as$i=>$item){if(!is_array($item))continue;$id=s4ProcurementTaskId(s4ProcurementOrderUid($order),$i);$task=$state['tasks'][$id]??s4ProcurementBuildTask($order,$item,$i);if(isset($state['tasks'][$id]))$existing++;else$created++;if(isset($evalRows[$i])&&!in_array((string)($task['status']??''),['ordered','cancelled'],true)){$task=s4ProcurementApplyEvaluation($task,$evalRows[$i],false);$evaluated++;}if(!empty($state['settings']['transfer_address'])&&empty($task['address']))$task['address']=['customer'=>(string)($order['customer']??''),'phone'=>(string)($order['phone']??''),'province'=>(string)($order['province']??''),'city'=>(string)($order['city']??''),'address'=>(string)($order['address']??''),'postal_code'=>(string)($order['postal_code']??'')];$state['tasks'][$id]=$task;$dirty=true;}if($created||$evaluated)$state['audit'][]=['at'=>time(),'action'=>'order_synced_and_evaluated','order'=>(string)($order['uid']??''),'created'=>$created,'evaluated'=>$evaluated];if($dirty)s4ProcurementSave($state);return['created'=>$created,'existing'=>$existing,'evaluated'=>$evaluated,'eligible'=>(int)($evaluation['eligible']??0)];}finally{if($lock){@flock($lock,LOCK_UN);@fclose($lock);}}}
+function s4ProcurementSyncOrder(array $order, bool $onlyUnsent = false, ?array $evaluation = null): array {
+    if ($onlyUnsent && empty($order['unsent'])) return ['created' => 0, 'existing' => 0, 'evaluated' => 0];
+    $evaluation = $evaluation ?? (
+        in_array((string)($order['channel'] ?? ''), ['bsl', 'storefront'], true)
+            ? s4ProcurementEvaluateBslOrder($order)
+            : null
+    );
+    $evalRows = [];
+    foreach ((array)($evaluation['rows'] ?? []) as $row) {
+        $evalRows[(int)($row['index'] ?? -1)] = $row;
+    }
+    $lock = @fopen(PROCUREMENT_STATE_FILE . '.lock', 'c');
+    if ($lock) @flock($lock, LOCK_EX);
+    try {
+        $state = s4ProcurementLoad();
+        $created = 0;
+        $existing = 0;
+        $evaluated = 0;
+        $dirty = false;
+        foreach (array_values((array)($order['items'] ?? [])) as $i => $item) {
+            if (!is_array($item)) continue;
+            $id = s4ProcurementTaskId(s4ProcurementOrderUid($order), $i);
+            $evalRow = is_array($evalRows[$i] ?? null) ? $evalRows[$i] : null;
+            $taskItem = $item;
+            if ($evalRow) {
+                $taskItem['inquiry_mode'] = (string)($evalRow['inquiry_mode'] ?? $taskItem['inquiry_mode'] ?? '');
+                $taskItem['shipping_cost'] = max(0, (int)($evalRow['shipping_cost_total'] ?? $taskItem['shipping_cost'] ?? 0));
+            }
+            $task = $state['tasks'][$id] ?? s4ProcurementBuildTask($order, $taskItem, $i);
+            if (isset($state['tasks'][$id])) {
+                $existing++;
+                if ($evalRow && is_array($task['item'] ?? null)) {
+                    $task['item']['inquiry_mode'] = (string)($evalRow['inquiry_mode'] ?? $task['item']['inquiry_mode'] ?? '');
+                    $task['item']['shipping_cost'] = max(0, (int)($evalRow['shipping_cost_total'] ?? $task['item']['shipping_cost'] ?? 0));
+                }
+            } else {
+                $created++;
+            }
+            if ($evalRow && !in_array((string)($task['status'] ?? ''), ['ordered', 'cancelled'], true)) {
+                $task = s4ProcurementApplyEvaluation($task, $evalRow, false);
+                $evaluated++;
+            }
+            if (!empty($state['settings']['transfer_address']) && empty($task['address'])) {
+                $task['address'] = [
+                    'customer' => (string)($order['customer'] ?? ''),
+                    'phone' => (string)($order['phone'] ?? ''),
+                    'province' => (string)($order['province'] ?? ''),
+                    'city' => (string)($order['city'] ?? ''),
+                    'address' => (string)($order['address'] ?? ''),
+                    'postal_code' => (string)($order['postal_code'] ?? ''),
+                ];
+            }
+            $state['tasks'][$id] = $task;
+            $dirty = true;
+        }
+        if ($created || $evaluated) {
+            $state['audit'][] = [
+                'at' => time(),
+                'action' => 'order_synced_and_evaluated',
+                'order' => (string)($order['uid'] ?? ''),
+                'created' => $created,
+                'evaluated' => $evaluated,
+            ];
+        }
+        if ($dirty) s4ProcurementSave($state);
+        return [
+            'created' => $created,
+            'existing' => $existing,
+            'evaluated' => $evaluated,
+            'eligible' => (int)($evaluation['eligible'] ?? 0),
+        ];
+    } finally {
+        if ($lock) { @flock($lock, LOCK_UN); @fclose($lock); }
+    }
+}
 function s4ProcurementStats(array $tasks):array{$s=['total'=>count($tasks),'unmatched'=>0,'matched'=>0,'approved'=>0,'ordered'=>0,'cancelled'=>0];foreach($tasks as$t){$k=(string)($t['status']??'unmatched');if(isset($s[$k]))$s[$k]++;}return$s;}
 function s4ProcurementAiMatch(array $task):array{$c=(array)($task['candidates']??[]);$summary=[];foreach(array_slice($c,0,10)as$i=>$x)$summary[]=['index'=>$i,'title'=>$x['title']??'','platform'=>$x['platform']??'','price'=>$x['price']??0,'score'=>$x['score']??0,'url'=>$x['url']??'','variants'=>array_slice(array_map(fn($v)=>implode(' / ',array_map('s4VariationScalarText',(array)($v['attributes']??[]))),(array)($x['variations']??[])),0,8)];$prompt='برای قلم سفارش زیر بهترین محصول منبع را انتخاب کن. تطابق مدل/تنوع مهم‌تر از شباهت عمومی است. فقط JSON با candidate_index (عدد یا -1)، confidence بین 0 و 1، reason و search_query برگردان. قلم: '.json_encode($task['item']??[],JSON_UNESCAPED_UNICODE).' گزینه‌ها: '.json_encode($summary,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);$r=aiActiveChat(['messages'=>[['role'=>'system','content'=>'شما دستیار دقیق تطبیق خرید و تأمین کالا هستید. حدس قطعی نزنید.'],['role'=>'user','content'=>$prompt]],'temperature'=>0.1,'max_tokens'=>500]);if(empty($r['ok']))return['ok'=>false,'error'=>(string)($r['error']??'هوش مصنوعی در دسترس نیست')];$txt=(string)($r['text']??aiExtractAnswer($r['body']??[]));if(preg_match('~\{.*\}~su',$txt,$m))$txt=$m[0];$j=json_decode($txt,true);if(!is_array($j))return['ok'=>false,'error'=>'پاسخ هوش مصنوعی JSON معتبر نبود','raw'=>mb_substr($txt,0,500)];$idx=(int)($j['candidate_index']??-1);return['ok'=>true,'candidate'=>isset($c[$idx])?$c[$idx]:null,'confidence'=>max(0,min(1,(float)($j['confidence']??0))),'reason'=>(string)($j['reason']??''),'search_query'=>(string)($j['search_query']??($task['item']['title']??'')),'provider'=>(string)($r['provider_name']??''),'model'=>(string)($r['model_name']??'')];}
 
@@ -117486,6 +118112,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.767', t:'🧮 اصلاح سود سفارش‌های چندتایی: ضرب هزینهٔ خرید در تعداد و افزودن ارسال کل', items:[
+    'در «استعلام وضعیت واجد شرایط بودن سفارش»، هزینهٔ خرید واحد اکنون در تعداد ضرب می‌شود و کارمزد نیز به‌صورت کلِ همهٔ واحدها محاسبه می‌گردد.',
+    'هزینهٔ ارسال خرید یک‌بار برای کل سفارش خوانده و در سود کل اضافه می‌شود؛ سهم ارسال هر واحد، خرید مؤثر، سود ردیف و جمع‌های نهایی همگی با همان مبنا نمایش داده می‌شوند.',
+    'بازخوانی زنده، سفارش‌های ویترین، سفارش‌های ذخیره‌شده و گزارش اعلان نیز همین فرمول را حفظ می‌کنند.'
+  ]},
   {v:'10.766', t:'🔧 ماندن برنچ اضافه‌شده در «نسخهٔ کد» + ذخیره و آپدیت با GET', items:[
     'برنچی که در بخش «نسخهٔ کد» اضافه می‌شد روی دیسک نمی‌ماند: ذخیرهٔ تنظیمات فقط POST بود و روی هاست‌هایی که WAF درخواست POST به فایل PHP را با 406 رد می‌کند، ذخیره بی‌صدا شکست می‌خورد. اکنون همان ذخیره یک بار با GET تکرار می‌شود (درخواستِ حاوی توکن هرگز به URL نمی‌رود).',
     'اندپوینت `?vc_settings=1` ذخیره با GET را نیز می‌پذیرد؛ `add_branch=نام‌برنچ` یک برنچ را بدون بازنویسی فهرست اضافه می‌کند و `branch=` آن را فعال می‌کند. درخواست GET بدون این پارامترها فقط خواندنی است.',
@@ -128324,8 +128955,8 @@ function pcSyncDeepOrderBtn(){const sel=document.getElementById('pcEvalPlatform'
 function pcEvalFootDeepControls(plat='all'){const opts=[['all','همه (باسلام، دیجی‌کالا، اسنپ‌شاپ، ترب، ایمالز)'],['basalam','باسلام'],['digikala','دیجی‌کالا'],['snappshop','اسنپ‌شاپ'],['torob','ترب'],['emalls','ایمالز']].map(([v,l])=>'<option value="'+v+'"'+(v===plat?' selected':'')+'>'+l+'</option>').join('');return '<select id="pcEvalPlatform" class="cinp" style="width:auto;min-width:140px" onchange="pcSyncDeepOrderBtn()">'+opts+'</select><button id="pcEvalDeepBtn" class="btn btn-purple" onclick="pcDeepBasalamOrder()">🔬 بررسی عمیق باسلام، دیجی‌کالا، اسنپ‌شاپ، ترب و ایمالز</button>';}
 function pcDeepBasalamOrder(){const order=pcEvalOrder,body=document.getElementById('pcEvalBody'),foot=document.getElementById('pcEvalFoot');if(!order||!body)return;const plat=(document.getElementById('pcEvalPlatform')||{}).value||'all',waitMap={all:'🔬 در حال جستجوی عمیق باسلام، دیجی‌کالا، اسنپ‌شاپ، ترب و ایمالز و دریافت جزئیات زنده…',basalam:'🔬 در حال جستجوی عمیق کل باسلام…',digikala:'🔬 در حال جستجوی عمیق کل دیجی‌کالا…',snappshop:'🔬 در حال جستجوی عمیق کل اسنپ‌شاپ…',torob:'🔬 در حال جستجوی عمیق کل ترب…',emalls:'🔬 در حال جستجوی عمیق کل ایمالز…'};body.innerHTML='<div style="padding:30px;text-align:center;color:#c4b5fd">'+(waitMap[plat]||waitMap.all)+'</div>';if(foot)foot.innerHTML='';pcPost({procurement_eligibility_api:'deep_basalam',platform:plat,order}).then(d=>{let h='';(d.rows||[]).forEach(row=>{const r=row.research||{},ss=r.source_status?Object.entries(r.source_status).map(([k,v])=>pcPlatform(k)+': '+toFa(v.count||0)).join(' · '):'',itTitle=(row.item||{}).title||'';h+='<div class="pc-eval-row"><h4>'+esc(itTitle||'کالا')+'</h4><div style="font-size:10px;color:#94a3b8">'+toFa(r.catalog_rows||0)+' نتیجه · '+toFa(r.details_checked||0)+' جزئیات زنده'+(ss?' ('+ss+')':'')+' · '+toFa(r.eligible_count||0)+' واجد شرایط</div>'+perDeepRows(r,14,undefined,itTitle)+'</div>';});body.innerHTML=h||'<div style="color:#fca5a5">نتیجه‌ای پیدا نشد.</div>';if(foot){foot.innerHTML='<button class="btn btn-gray" onclick="pcCloseEval()">بستن</button>'+(pcEvalData?'<button class="btn btn-gray" onclick="pcRenderEvaluation(pcEvalOrder,pcEvalData)">↩ بازگشت به ارزیابی</button>':'')+pcEvalFootDeepControls(plat);pcSyncDeepOrderBtn();}}).catch(e=>{body.innerHTML='<div style="color:#fca5a5;padding:20px">'+esc(e.message)+'</div>';if(foot){foot.innerHTML='<button class="btn btn-gray" onclick="pcCloseEval()">بستن</button>'+(pcEvalData?'<button class="btn btn-gray" onclick="pcRenderEvaluation(pcEvalOrder,pcEvalData)">↩ بازگشت به ارزیابی</button>':'')+pcEvalFootDeepControls(plat);pcSyncDeepOrderBtn();}});}
 function pcRenderEvaluation(order,d){pcEvalData=d;const body=document.getElementById('pcEvalBody'),foot=document.getElementById('pcEvalFoot');if(!body||!foot)return;const sm=d.summary||{},rows=d.rows||[];let h='<div style="padding:8px;border-radius:9px;background:'+(d.eligible?'#064e3b66':'#451a0366')+';border:1px solid '+(d.eligible?'#059669':'#b45309')+';color:'+(d.eligible?'#a7f3d0':'#fde68a')+';margin-bottom:9px"><b>'+(d.eligible?'✅ این سفارش برای تأمین مناسب است':'⚠️ این سفارش به بررسی دستی نیاز دارد')+'</b><div style="font-size:10px;margin-top:3px">مبنای تطبیق: پسوند/کد محصول ← پروفایل ← تأمین‌کننده. حداقل سود خالص '+toFa(d.policy?.min_margin_pct||0)+'٪ و '+pcEvalMoney(d.policy?.min_net_profit_toman||0)+'</div></div>';
-h+='<div class="pc-eval-grid"><div class="pc-eval-kpi"><small>فروش کل</small><b>'+pcEvalMoney(sm.sale)+'</b></div><div class="pc-eval-kpi"><small>خرید منبع</small><b>'+pcEvalMoney(sm.source_cost)+'</b></div><div class="pc-eval-kpi"><small>کارمزد</small><b>'+pcEvalMoney(sm.commission)+'</b></div><div class="pc-eval-kpi"><small>سود ناخالص</small><b>'+pcEvalMoney(sm.gross_profit)+'</b></div><div class="pc-eval-kpi"><small>سود خالص</small><b style="color:'+(Number(sm.net_profit)>=0?'#4ade80':'#f87171')+'">'+pcEvalMoney(sm.net_profit)+'</b></div><div class="pc-eval-kpi"><small>درصد سود خالص</small><b style="color:'+(Number(sm.net_margin_pct)>=(d.policy?.min_margin_pct||0)?'#4ade80':'#f87171')+'">'+toFa(sm.net_margin_pct||0)+'٪</b></div></div>';
-rows.forEach((r,rowIndex)=>{const it=r.item||{},c=r.candidate||{},vList=(Array.isArray(r.variations)&&r.variations.length?r.variations:(c.variations||[])),baseCost=Number(r.cost_unit||c.price||0),commPct=Number(r.commission_pct??d.policy?.commission_pct??15),expComm=Number(r.explicit_commission_unit||0),fixed=Number(r.fixed_cost_unit||0),ps=vList.map(v=>Number(v?.price||0)).filter(n=>n>0),uniq=[...new Set(ps)],minP=ps.length?Math.min(...ps):Number(r.price_min??c.price_min??0),maxP=ps.length?Math.max(...ps):Number(r.price_max??c.price_max??0),hasDiff=Boolean(r.price_varies||c.price_varies)||(uniq.length>1)||(minP>0&&maxP>minP),rps=vList.map(v=>{const rp=Number(v?.recommended_price||0);if(rp>0)return rp;const ec=Number(v?.price||0)>0?Number(v.price):baseCost;return ec>0?pcCalcRecPrice(ec,fixed,commPct,expComm,Number(r.sale_unit||0),14).recommended_price:0;}).filter(n=>n>0),recMin=rps.length?Math.min(...rps):Number(r.recommended_price_min||0),recMax=rps.length?Math.max(...rps):Number(r.recommended_price_max||0),recFb=pcCalcRecPrice(baseCost,fixed,commPct,expComm,Number(r.sale_unit||0),14),recPrice=Number(r.recommended_price||0)||recFb.recommended_price,recNet=Number(r.recommended_net_profit_unit||0)||recFb.net_profit_unit;h+='<div class="pc-eval-row '+(r.eligible?'ok':'')+'"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><b>'+esc(it.title||'کالا')+'</b>'+(it.variant?'<div style="font-size:9px;color:#a5b4fc">'+esc(it.variant)+'</div>':'')+'<div style="font-size:9.5px;color:#94a3b8">کد: '+esc(r.suffix||'نامشخص')+' ← پروفایل: <b>'+esc(r.profile_name||'پیدا نشد')+'</b>'+(hasDiff?' · <span style="color:#d8b4fe;font-weight:700">🎨 '+toFa(vList.length)+' تنوع با قیمت متفاوت ('+pcEvalMoney(minP)+' تا '+pcEvalMoney(maxP)+')</span>':'')+'</div></div><span class="pc-pill" style="color:'+(r.eligible?'#4ade80':'#fca5a5')+'">'+(r.eligible?'مناسب':'نامناسب')+'</span></div><div class="pc-eval-grid" style="margin-top:6px"><div class="pc-eval-kpi"><small>فروش واحد</small><b>'+pcEvalMoney(r.sale_unit)+'</b></div><div class="pc-eval-kpi"><small>خرید واحد</small><b>'+pcEvalMoney(r.cost_unit)+'</b>'+(hasDiff?'<div style="font-size:8.5px;color:#d8b4fe">تنوع‌ها: '+pcEvalMoney(minP)+' تا '+pcEvalMoney(maxP)+'</div>':'')+'</div>'+((recPrice>0||recMin>0)?'<div class="pc-eval-kpi" style="border-color:#ec4899;background:linear-gradient(135deg,rgba(236,72,153,.18),rgba(168,85,247,.12))"><small style="color:#f9a8d4">🏷️ قیمت پیشنهادی (۱۴٪ سود)</small><b style="font-weight:900;font-size:13px;color:#fbcfe8">'+pcEvalMoney(recPrice||recMin)+'</b>'+((hasDiff&&recMin>0&&recMax>recMin)?'<div style="font-size:8.5px;color:#f9a8d4">تنوع‌ها: '+pcEvalMoney(recMin)+' تا '+pcEvalMoney(recMax)+'</div>':(recNet>0?'<div style="font-size:8.5px;color:#f9a8d4">سود ۱۴٪: '+pcEvalMoney(recNet)+'</div>':''))+'</div>':'')+'<div class="pc-eval-kpi"><small>کارمزد واحد</small><b>'+pcEvalMoney(r.commission_unit)+'</b></div><div class="pc-eval-kpi" style="border-color:'+(Number(r.net_profit_unit)>0?'#facc15':'#f43f5e')+';background:'+(Number(r.net_profit_unit)>0?'rgba(234,179,8,.14)':'rgba(239,68,68,.14)')+'"><small>💰 سود خالص واحد</small><b style="font-weight:900;font-size:13px;color:'+(Number(r.net_profit_unit)>0?'#fde047':'#fda4af')+'">'+pcEvalMoney(r.net_profit_unit)+'</b></div><div class="pc-eval-kpi" style="border-color:'+(Number(r.net_margin_pct)>=(d.policy?.min_margin_pct||0)?'#22c55e':'#f59e0b')+'"><small>حاشیه خالص</small><b style="font-weight:900;font-size:13px;color:'+(Number(r.net_margin_pct)>=(d.policy?.min_margin_pct||0)?'#4ade80':'#fbbf24')+'">'+toFa(r.net_margin_pct||0)+'٪</b></div></div>'+(c.url?'<div style="font-size:10px;margin-top:5px"><a href="'+esc(c.url)+'" target="_blank" rel="noopener" style="color:#7dd3fc">'+esc(c.title||'محصول منبع')+' ↗</a> · غرفه: '+esc(c.vendor_name||c.shop_name||r.profile_name||'')+(c.platform?' · <span class="per-badge per-plat-badge per-plat-'+esc(['basalam','digikala','snappshop','torob','emalls'].includes(c.platform)?c.platform:'other')+'">'+esc(pcPlatform(c.platform))+'</span>':'')+'</div>':'')+pcFmtVarsBox(vList,r,c)+(!r.eligible?'<div style="font-size:9.5px;color:#fca5a5;margin-top:5px">'+esc((r.reasons||[]).join(' · '))+'</div>':'')+pcProfileMatches(r.resolution_hits||[])+(c.url?'<div style="margin-top:7px"><button class="btn btn-green" onclick="pcPurchaseHandoff('+rowIndex+')">🛒 خرید از آن غرفه</button></div>':'')+'</div>';});body.innerHTML=h;foot.innerHTML='<button class="btn btn-gray" onclick="pcCloseEval()">بستن</button>'+pcEvalFootDeepControls('all')+'<button class="btn '+(d.eligible?'btn-green':'btn-orange')+'" onclick="pcDispatchEvaluated(true)">'+(d.eligible?'✓ ارسال سفارش به مرکز تأمین':'⚠ ارسال برای بررسی دستی')+'</button>';pcSyncDeepOrderBtn();}
+h+='<div class="pc-eval-grid"><div class="pc-eval-kpi"><small>فروش کل</small><b>'+pcEvalMoney(sm.sale)+'</b></div><div class="pc-eval-kpi"><small>خرید کالا × تعداد</small><b>'+pcEvalMoney(sm.source_cost)+'</b></div><div class="pc-eval-kpi"><small>ارسال خرید</small><b>'+pcEvalMoney(sm.shipping_cost)+'</b></div><div class="pc-eval-kpi"><small>خرید + ارسال</small><b>'+pcEvalMoney(sm.purchase_total??((Number(sm.source_cost)||0)+(Number(sm.shipping_cost)||0)))+'</b></div><div class="pc-eval-kpi"><small>کارمزد کل</small><b>'+pcEvalMoney(sm.commission)+'</b></div><div class="pc-eval-kpi"><small>سود ناخالص</small><b>'+pcEvalMoney(sm.gross_profit)+'</b></div><div class="pc-eval-kpi"><small>سود خالص کل</small><b style="color:'+(Number(sm.net_profit)>=0?'#4ade80':'#f87171')+'">'+pcEvalMoney(sm.net_profit)+'</b></div><div class="pc-eval-kpi"><small>درصد سود خالص</small><b style="color:'+(Number(sm.net_margin_pct)>=(d.policy?.min_margin_pct||0)?'#4ade80':'#f87171')+'">'+toFa(sm.net_margin_pct||0)+'٪</b></div></div>';
+rows.forEach((r,rowIndex)=>{const it=r.item||{},c=r.candidate||{},vList=(Array.isArray(r.variations)&&r.variations.length?r.variations:(c.variations||[])),qty=Math.max(1,Number(r.qty||1)),saleTotal=Number(r.sale_unit||0)*qty,shippingTotal=Number(r.shipping_cost_total||0),baseCost=Number(r.cost_unit||c.price||0),shippingUnit=Number(r.shipping_cost_unit||0),effectiveCost=Number(r.effective_cost_unit||0)||(baseCost+shippingUnit),commPct=Number(r.commission_pct??d.policy?.commission_pct??15),expComm=Number(r.explicit_commission_unit||0),fixed=Number(r.fixed_cost_unit||0),ps=vList.map(v=>Number(v?.price||0)).filter(n=>n>0),uniq=[...new Set(ps)],minP=ps.length?Math.min(...ps):Number(r.price_min??c.price_min??0),maxP=ps.length?Math.max(...ps):Number(r.price_max??c.price_max??0),hasDiff=Boolean(r.price_varies||c.price_varies)||(uniq.length>1)||(minP>0&&maxP>minP),rps=vList.map(v=>{const rp=Number(v?.recommended_price||0);if(rp>0)return rp;const ec=Number(v?.price||0)>0?Number(v.price)+shippingUnit:effectiveCost;return ec>0?pcCalcRecPrice(ec,fixed,commPct,expComm,Number(r.sale_unit||0),14).recommended_price:0;}).filter(n=>n>0),recMin=rps.length?Math.min(...rps):Number(r.recommended_price_min||0),recMax=rps.length?Math.max(...rps):Number(r.recommended_price_max||0),recFb=pcCalcRecPrice(effectiveCost,fixed,commPct,expComm,Number(r.sale_unit||0),14),recPrice=Number(r.recommended_price||0)||recFb.recommended_price,recNet=Number(r.recommended_net_profit_unit||0)||recFb.net_profit_unit;h+='<div class="pc-eval-row '+(r.eligible?'ok':'')+'"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><b>'+esc(it.title||'کالا')+'</b>'+(it.variant?'<div style="font-size:9px;color:#a5b4fc">'+esc(it.variant)+'</div>':'')+'<div style="font-size:9.5px;color:#94a3b8">کد: '+esc(r.suffix||'نامشخص')+' ← پروفایل: <b>'+esc(r.profile_name||'پیدا نشد')+'</b>'+(hasDiff?' · <span style="color:#d8b4fe;font-weight:700">🎨 '+toFa(vList.length)+' تنوع با قیمت متفاوت ('+pcEvalMoney(minP)+' تا '+pcEvalMoney(maxP)+')</span>':'')+'</div></div><span class="pc-pill" style="color:'+(r.eligible?'#4ade80':'#fca5a5')+'">'+(r.eligible?'مناسب':'نامناسب')+'</span></div><div class="pc-eval-grid" style="margin-top:6px"><div class="pc-eval-kpi"><small>فروش واحد</small><b>'+pcEvalMoney(r.sale_unit)+'</b></div><div class="pc-eval-kpi"><small>فروش کل</small><b>'+pcEvalMoney(saleTotal)+'</b></div><div class="pc-eval-kpi"><small>ارسال کل سفارش</small><b>'+pcEvalMoney(shippingTotal)+'</b><div style="font-size:8.5px;color:#fbbf24">سهم این واحد: '+pcEvalMoney(shippingUnit)+'</div></div><div class="pc-eval-kpi"><small>خرید کالا واحد</small><b>'+pcEvalMoney(r.cost_unit)+'</b>'+(Number(r.shipping_cost_unit||0)>0?'<div style="font-size:8.5px;color:#fbbf24">+ سهم ارسال: '+pcEvalMoney(r.shipping_cost_unit)+'</div><div style="font-size:8.5px;color:#fbbf24">خرید مؤثر: '+pcEvalMoney(effectiveCost)+'</div>':'')+(hasDiff?'<div style="font-size:8.5px;color:#d8b4fe">تنوع‌ها: '+pcEvalMoney(minP)+' تا '+pcEvalMoney(maxP)+'</div>':'')+'</div>'+((recPrice>0||recMin>0)?'<div class="pc-eval-kpi" style="border-color:#ec4899;background:linear-gradient(135deg,rgba(236,72,153,.18),rgba(168,85,247,.12))"><small style="color:#f9a8d4">🏷️ قیمت پیشنهادی (۱۴٪ سود)</small><b style="font-weight:900;font-size:13px;color:#fbcfe8">'+pcEvalMoney(recPrice||recMin)+'</b>'+((hasDiff&&recMin>0&&recMax>recMin)?'<div style="font-size:8.5px;color:#f9a8d4">تنوع‌ها: '+pcEvalMoney(recMin)+' تا '+pcEvalMoney(recMax)+'</div>':(recNet>0?'<div style="font-size:8.5px;color:#f9a8d4">سود ۱۴٪: '+pcEvalMoney(recNet)+'</div>':''))+'</div>':'')+'<div class="pc-eval-kpi"><small>کارمزد واحد</small><b>'+pcEvalMoney(r.commission_unit)+'</b></div><div class="pc-eval-kpi" style="border-color:'+(Number(r.net_profit_unit)>0?'#facc15':'#f43f5e')+';background:'+(Number(r.net_profit_unit)>0?'rgba(234,179,8,.14)':'rgba(239,68,68,.14)')+'"><small>💰 سود خالص واحد</small><b style="font-weight:900;font-size:13px;color:'+(Number(r.net_profit_unit)>0?'#fde047':'#fda4af')+'">'+pcEvalMoney(r.net_profit_unit)+'</b>'+(qty>1?'<div style="font-size:8.5px;color:#fde68a">کل '+pcEvalMoney(r.net_profit_total||((Number(r.net_profit_unit)||0)*qty))+' برای '+toFa(qty)+' عدد</div>':'')+'</div><div class="pc-eval-kpi" style="border-color:'+(Number(r.net_margin_pct)>=(d.policy?.min_margin_pct||0)?'#22c55e':'#f59e0b')+'"><small>حاشیه خالص</small><b style="font-weight:900;font-size:13px;color:'+(Number(r.net_margin_pct)>=(d.policy?.min_margin_pct||0)?'#4ade80':'#fbbf24')+'">'+toFa(r.net_margin_pct||0)+'٪</b></div></div>'+(c.url?'<div style="font-size:10px;margin-top:5px"><a href="'+esc(c.url)+'" target="_blank" rel="noopener" style="color:#7dd3fc">'+esc(c.title||'محصول منبع')+' ↗</a> · غرفه: '+esc(c.vendor_name||c.shop_name||r.profile_name||'')+(c.platform?' · <span class="per-badge per-plat-badge per-plat-'+esc(['basalam','digikala','snappshop','torob','emalls'].includes(c.platform)?c.platform:'other')+'">'+esc(pcPlatform(c.platform))+'</span>':'')+'</div>':'')+pcFmtVarsBox(vList,r,c)+(!r.eligible?'<div style="font-size:9.5px;color:#fca5a5;margin-top:5px">'+esc((r.reasons||[]).join(' · '))+'</div>':'')+pcProfileMatches(r.resolution_hits||[])+(c.url?'<div style="margin-top:7px"><button class="btn btn-green" onclick="pcPurchaseHandoff('+rowIndex+')">🛒 خرید از آن غرفه</button></div>':'')+'</div>';});body.innerHTML=h;foot.innerHTML='<button class="btn btn-gray" onclick="pcCloseEval()">بستن</button>'+pcEvalFootDeepControls('all')+'<button class="btn '+(d.eligible?'btn-green':'btn-orange')+'" onclick="pcDispatchEvaluated(true)">'+(d.eligible?'✓ ارسال سفارش به مرکز تأمین':'⚠ ارسال برای بررسی دستی')+'</button>';pcSyncDeepOrderBtn();}
 async function pcPurchaseHandoff(rowIndex){if(!pcEvalOrder)return;const shop=window.open('about:blank','_blank','noopener');try{const d=await pcPost({procurement_api:'purchase_handoff',order:pcEvalOrder,row_index:rowIndex});if(d.customer_text&&navigator.clipboard)await navigator.clipboard.writeText(d.customer_text);if(shop)shop.location.replace(d.product_url);else window.open(d.product_url,'_blank','noopener');showToast('اطلاعات مشتری کپی و صفحه محصول '+(d.shop_name||'فروشگاه')+' باز شد؛ اتصال خرید خودکار مجاز هنوز در دسترس نیست.');}catch(e){if(shop)shop.close();showToast(e.message,1);}}
 function pcDispatchEvaluated(force){const order=pcEvalOrder;if(!order){showToast('سفارش ارزیابی‌شده در دسترس نیست',1);return;}const foot=document.getElementById('pcEvalFoot');if(foot)foot.innerHTML='<span style="color:#7dd3fc">⏳ در حال ثبت درخواست‌های تأمین…</span>';pcPost({procurement_api:'dispatch_order',order,force:force?1:0,automatic:0}).then(d=>{showToast('✓ '+toFa(d.dispatched||0)+' قلم به مرکز تأمین ارسال شد');pcCloseEval();const c=document.getElementById('omCnt_proc');if(c)c.textContent=toFa((Number(c.textContent)||0)+(d.created||0));}).catch(e=>{showToast(e.message,1);pcCloseEval();});}
 function pcSaveSettings(){pcPost({procurement_api:'save_settings',auto_generate:document.getElementById('pcAuto').checked?1:0,approval_required:document.getElementById('pcApproval').checked?1:0,ai_matching:document.getElementById('pcAi').checked?1:0,transfer_address:document.getElementById('pcAddress').checked?1:0,auto_dispatch_bsl:document.getElementById('pcAutoBsl').checked?1:0,price_only_increase:document.getElementById('pcPriceOnlyIncrease').checked?1:0,min_margin_pct:document.getElementById('pcMargin').value,min_net_profit_toman:document.getElementById('pcMinNet').value,bsl_commission_pct:document.getElementById('pcCommission').value,fixed_cost_per_item:document.getElementById('pcFixedCost').value,max_price_increase_pct:document.getElementById('pcRise').value}).then(()=>{showToast('✓ سیاست‌های تأمین ذخیره شد');pcLoad();}).catch(e=>showToast(e.message,1));}
