@@ -3,7 +3,7 @@ const USER_COOKIE = 'sherafat_session';
 const PASSWORD_ITERATIONS = 210000;
 const MAX_UPLOAD = 5 * 1024 * 1024;
 const LISTING_FIELDS = ['title','city','district','type','purpose','area','rooms','year','price','deposit','rent','image','featured','verified','description'];
-const DEFAULT_SITE_SETTINGS = {siteName:'آژانس املاک شرافت', theme:'modern'};
+const DEFAULT_SITE_SETTINGS = {siteName:'آژانس املاک شرافت', theme:'modern', phone:'۰۲۱-۹۱۰۰۱۲۳۴', address:'دزفول، مرکز شهر', city:'دزفول', hours:'شنبه تا پنجشنبه، ۹ صبح تا ۶ عصر', email:'info@example.com', tagline:'همراه خانه‌های خوب', announcement:'اینجا شروع یک حس خوبه', heroTitle:'خانه‌ای که به شما می‌آید.', heroSubtitle:'خانه‌ی دلخواه‌تان را در دزفول پیدا کنید؛ با آگهی‌های روشن، انتخاب‌های متنوع و راهنمایی صمیمی.', aboutText:'از اولین جست‌وجو تا روزی که کلید را تحویل می‌گیرید، کنار شما هستیم. با اطلاعات روشن و پاسخ‌گویی صمیمی.'};
 
 export default {
   async fetch(request, env) {
@@ -36,15 +36,19 @@ async function routeApi(request, env, url) {
     await requireAdmin(request, env);
     if (!env.DB) return json({error:'پایگاه داده‌ی D1 پیکربندی نشده است'},503);
     const body = await request.json();
-    const siteName = String(body.siteName||'').trim();
-    const theme = body.theme;
-    if (siteName.length < 2 || siteName.length > 50) return json({error:'نام سایت باید بین ۲ تا ۵۰ نویسه باشد'},400);
-    if (!['modern','divar'].includes(theme)) return json({error:'قالب انتخاب‌شده معتبر نیست'},400);
-    await env.DB.batch([
-      env.DB.prepare('INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind('siteName',siteName),
-      env.DB.prepare('INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind('theme',theme)
-    ]);
-    return json({ok:true,settings:{siteName,theme}});
+    const settings = {...DEFAULT_SITE_SETTINGS};
+    for (const key of Object.keys(DEFAULT_SITE_SETTINGS)) {
+      const value = String(body[key] ?? DEFAULT_SITE_SETTINGS[key]).trim();
+      const maxLength = key === 'heroSubtitle' || key === 'aboutText' ? 300 : key === 'address' ? 160 : 120;
+      if (!value || value.length > maxLength) return json({error:`مقدار «${key}» خالی یا بیش از حد طولانی است`},400);
+      settings[key] = value;
+    }
+    if (settings.siteName.length < 2 || settings.siteName.length > 50) return json({error:'نام سایت باید بین ۲ تا ۵۰ نویسه باشد'},400);
+    if (!['modern','divar'].includes(settings.theme)) return json({error:'قالب انتخاب‌شده معتبر نیست'},400);
+    if (!/^[+()0-9۰-۹٠-٩\s-]{7,24}$/.test(settings.phone)) return json({error:'شماره‌ی تماس معتبر وارد کنید'},400);
+    if (settings.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email)) return json({error:'ایمیل تماس معتبر وارد کنید'},400);
+    await env.DB.batch(Object.entries(settings).map(([key,value])=>env.DB.prepare('INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key,value)));
+    return json({ok:true,settings});
   }
   if (path === '/api/listings' && request.method === 'GET') {
     if (!env.DB) return json([]);

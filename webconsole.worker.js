@@ -1055,7 +1055,7 @@ binding = "AI"</div>
       const box = document.getElementById('gh-output-box');
       box.innerHTML = '<div style="padding:14px;color:var(--muted)">در حال دریافت شاخه‌های مخزن ' + repo + '...</div>';
       try {
-        const r = await fetch(\`/api/github/branches?repo=\${encodeURIComponent(repo)}&token=\${encodeURIComponent(token)}\`);
+        const r = await fetch('/api/github/branches?repo=' + encodeURIComponent(repo) + '&token=' + encodeURIComponent(token));
         const d = await r.json();
         if (d.ok && Array.isArray(d.branches)) {
           const sel = document.getElementById('gh-branch-sel');
