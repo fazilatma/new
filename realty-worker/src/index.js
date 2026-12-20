@@ -111,26 +111,34 @@ async function registerUser(request, env) {
   const body=await request.json();
   const name=String(body.name||'').trim();
   const email=String(body.email||'').trim().toLowerCase();
+  const username=String(body.username||'').trim().toLowerCase();
+  const phone=normalizePhone(body.phone);
   const password=String(body.password||'');
   if(name.length<2||name.length>60) return json({error:'نام باید بین ۲ تا ۶۰ نویسه باشد'},400);
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254) return json({error:'ایمیل معتبر وارد کنید'},400);
+  if(!email&&!username&&!phone) return json({error:'حداقل یکی از ایمیل، نام کاربری یا شماره تماس را وارد کنید'},400);
+  if(email&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)) return json({error:'ایمیل معتبر وارد کنید'},400);
+  if(username&&!/^[\p{L}\p{N}_.-]{3,32}$/u.test(username)) return json({error:'نام کاربری باید ۳ تا ۳۲ نویسه و شامل حروف، عدد، نقطه، خط تیره یا زیرخط باشد'},400);
+  if(body.phone&& (phone.length<7||phone.length>15)) return json({error:'شماره تماس معتبر وارد کنید'},400);
   if(password.length<8||password.length>128) return json({error:'رمز عبور باید حداقل ۸ نویسه داشته باشد'},400);
   const salt=randomBase64(16);
   const hash=await hashPassword(password,salt);
   const id=crypto.randomUUID();
-  try { await env.DB.prepare('INSERT INTO users (id,name,email,password_salt,password_hash) VALUES (?,?,?,?,?)').bind(id,name,email,salt,hash).run(); }
-  catch { return json({error:'این ایمیل قبلاً ثبت‌نام کرده یا ثبت‌نام ممکن نیست'},409); }
-  return userSessionResponse({id,name,email},env,201);
+  try { await env.DB.prepare('INSERT INTO users (id,name,email,username,phone,password_salt,password_hash) VALUES (?,?,?,?,?,?,?)').bind(id,name,email||null,username||null,phone||null,salt,hash).run(); }
+  catch { return json({error:'این ایمیل، نام کاربری یا شماره تماس قبلاً ثبت شده است'},409); }
+  return userSessionResponse({id,name,email:email||null,username:username||null,phone:phone||null},env,201);
 }
 async function loginUser(request, env) {
   if (!(env.SESSION_SECRET||env.ADMIN_PASSWORD)) return json({error:'ورود کاربران پیکربندی نشده است'},503);
   if (!env.DB) return json({error:'ورود کاربران نیازمند اتصال پایگاه‌داده D1 است'},503);
   const body=await request.json();
-  const email=String(body.email||'').trim().toLowerCase();
+  const identifier=String(body.identifier||body.email||'').trim();
+  const email=identifier.toLowerCase();
+  const username=identifier.toLowerCase();
+  const phone=normalizePhone(identifier);
   const password=String(body.password||'');
-  const row=await env.DB.prepare('SELECT id,name,email,password_salt,password_hash FROM users WHERE email = ? COLLATE NOCASE').bind(email).first();
-  if(!row||!constantTimeEqual(await hashPassword(password,row.password_salt),row.password_hash)) return json({error:'ایمیل یا رمز عبور نادرست است'},401);
-  return userSessionResponse({id:row.id,name:row.name,email:row.email},env);
+  const row=await env.DB.prepare('SELECT id,name,email,username,phone,password_salt,password_hash FROM users WHERE email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE OR phone = ? LIMIT 1').bind(email,username,phone).first();
+  if(!row||!constantTimeEqual(await hashPassword(password,row.password_salt),row.password_hash)) return json({error:'ایمیل، نام کاربری، شماره تماس یا رمز عبور نادرست است'},401);
+  return userSessionResponse({id:row.id,name:row.name,email:row.email,username:row.username,phone:row.phone},env);
 }
 async function currentUser(request, env) {
   const user=await getUserSession(request,env);
@@ -150,8 +158,8 @@ async function getUserSession(request,env) {
   const userId=token.slice(0,first),expires=Number(token.slice(first+1,last));
   if(!userId||!Number.isFinite(expires)||expires<Date.now()/1000) return null;
   if(!constantTimeEqual(token,await signUserSession(userId,expires,env))) return null;
-  const row=await env.DB?.prepare('SELECT id,name,email FROM users WHERE id = ?').bind(userId).first();
-  return row?{id:row.id,name:row.name,email:row.email}:null;
+  const row=await env.DB?.prepare('SELECT id,name,email,username,phone FROM users WHERE id = ?').bind(userId).first();
+  return row?{id:row.id,name:row.name,email:row.email,username:row.username,phone:row.phone}:null;
 }
 async function signUserSession(userId,expires,env) {
   const secret=env.SESSION_SECRET||env.ADMIN_PASSWORD;
@@ -166,6 +174,7 @@ async function hashPassword(password,salt) {
   const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:decodeBase64(salt),iterations:PASSWORD_ITERATIONS,hash:'SHA-256'},material,256);
   return base64url(new Uint8Array(bits));
 }
+function normalizePhone(value){let digits=String(value||'').replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g,'');if(digits.startsWith('0098'))digits='0'+digits.slice(4);else if(digits.startsWith('98')&&digits.length===12)digits='0'+digits.slice(2);return digits}
 function randomBase64(size){const bytes=crypto.getRandomValues(new Uint8Array(size));let raw='';for(const b of bytes)raw+=String.fromCharCode(b);return btoa(raw)}
 function decodeBase64(value){const raw=atob(value);return Uint8Array.from(raw,c=>c.charCodeAt(0))}
 function base64url(bytes){let raw='';for(const b of bytes)raw+=String.fromCharCode(b);return btoa(raw).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
