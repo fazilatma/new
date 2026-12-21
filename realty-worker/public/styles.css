@@ -24,7 +24,7 @@ body[data-theme="divar"] #listingGrid[data-category="sale"] .property-content{ba
 @media(max-width:680px){.settings-grid{grid-template-columns:1fr;gap:9px}.settings-grid .full{grid-column:auto}}
 
 /* High-visibility affordability mark in the main and footer wordmarks. */
-.brand-mark{width:48px;height:48px;flex:0 0 48px}.brand-mark svg{width:46px;height:46px;overflow:visible}.brand-name{min-width:0}.brand-word-row{display:flex;align-items:center;gap:5px;white-space:nowrap}.brand-name .brand-title{font-size:17px;font-weight:800;color:var(--green-dark);line-height:1}.brand-name .brand-offer{display:inline-block;background:none;border:0;color:#b64b31;padding:0;font-size:12px;line-height:1;font-weight:900;font-style:italic;letter-spacing:0;white-space:nowrap;transform:rotate(-7deg)}.brand-name small{font-size:9px}
-@media(max-width:760px){.brand-name .brand-title{font-size:15px}.brand-mark{width:42px;height:42px;flex-basis:42px}.brand-mark svg{width:41px;height:41px}.brand-name .brand-offer{font-size:10px;padding:0}}
+.brand-mark{width:54px;height:54px;flex:0 0 54px}.brand-mark svg{width:52px;height:52px;overflow:visible}.brand-name{min-width:0}.brand-word-row{display:flex;align-items:center;gap:5px;white-space:nowrap}.brand-name .brand-title{font-size:17px;font-weight:800;color:var(--green-dark);line-height:1}.brand-name small{font-size:9px}
+@media(max-width:760px){.brand-name .brand-title{font-size:15px}.brand-mark{width:48px;height:48px;flex-basis:48px}.brand-mark svg{width:46px;height:46px}}
 
 .city-image-credits{margin:10px 0 0;color:#87938b;font-size:9px;line-height:2}.city-image-credits a{color:var(--green);text-decoration:underline;text-underline-offset:2px}
