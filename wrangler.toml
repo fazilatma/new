@@ -11,11 +11,11 @@ run_worker_first = ["/api/*", "/media/*"]
 
 # Required for accounts and persistent listings: configure D1 and run schema/migrations.
 # Set SESSION_SECRET (and ADMIN_PASSWORD for the manager) via `wrangler secret put`.
-# Optional: enable persistent property listings and global site settings with D1.
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "khanehyar-db"
-# database_id = "YOUR_D1_DATABASE_ID"
+# Keep the production D1 binding in Wrangler so code deployments preserve it.
+[[d1_databases]]
+binding = "DB"
+database_name = "khanehyar-db"
+database_id = "806ad883-9109-4dcb-9463-7a10a07e1a7f"
 
 # Optional: enable admin image uploads with R2.
 # [[r2_buckets]]

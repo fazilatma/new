@@ -8,11 +8,13 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/media/*"]
 
-# Create D1 database and set database_id before deployment. Also set SESSION_SECRET and ADMIN_PASSWORD as Wrangler Secrets:
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "khanehyar-db"
-# database_id = "YOUR_D1_DATABASE_ID"
+# Keep the production D1 binding in Wrangler so code deployments preserve it.
+[[d1_databases]]
+binding = "DB"
+database_name = "khanehyar-db"
+database_id = "806ad883-9109-4dcb-9463-7a10a07e1a7f"
+
+# Set SESSION_SECRET and ADMIN_PASSWORD as Wrangler Secrets.
 
 # Optional: create an R2 bucket for uploaded property images:
 # [[r2_buckets]]
