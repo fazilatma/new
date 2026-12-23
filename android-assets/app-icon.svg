@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#F8F8F5"/>
+  <g>
+    <svg x="128" y="70" width="256" height="256" viewBox="0 0 48 48" fill="none">
+      <path d="M4 21.5 24 5l20 16.5v21a1.5 1.5 0 0 1-1.5 1.5h-37A1.5 1.5 0 0 1 4 41.5v-20Z" fill="#356C59"/>
+      <path d="M12 43V27h9v16" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="m5 20 19-15 8 6.3" stroke="#254B3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="37" cy="13" r="3.5" fill="#ED795D"/>
+    </svg>
+    <text x="256" y="374" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="48" font-style="italic" font-weight="900" fill="#FF9F1C">ارزان</text>
+    <text x="256" y="418" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="48" font-style="italic" font-weight="900" fill="#FF9F1C">ملک</text>
+  </g>
+</svg>
