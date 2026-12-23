@@ -14,7 +14,7 @@ run_worker_first = ["/api/*", "/media/*"]
 # Keep the production D1 binding in Wrangler so code deployments preserve it.
 [[d1_databases]]
 binding = "DB"
-database_name = "khanehyar-db"
+database_name = "sherafat2"
 database_id = "806ad883-9109-4dcb-9463-7a10a07e1a7f"
 
 # Optional: enable admin image uploads with R2.
