@@ -2,8 +2,9 @@ const COOKIE = 'khanehyar_admin';
 const USER_COOKIE = 'sherafat_session';
 const PASSWORD_ITERATIONS = 210000;
 const MAX_UPLOAD = 5 * 1024 * 1024;
+const MAX_PROXY_IMAGE_BYTES = 8 * 1024 * 1024;
 const LISTING_FIELDS = ['title','city','district','type','purpose','area','rooms','year','price','deposit','rent','image','featured','verified','description'];
-const DEFAULT_SITE_SETTINGS = {siteName:'آژانس املاک شرافت', theme:'modern', phone:'۰۲۱-۹۱۰۰۱۲۳۴', address:'دزفول، مرکز شهر', city:'دزفول', hours:'شنبه تا پنجشنبه، ۹ صبح تا ۶ عصر', email:'info@example.com', tagline:'همراه خانه‌های خوب', announcement:'اینجا شروع یک حس خوبه', heroTitle:'خانه‌ای که به شما می‌آید.', heroSubtitle:'خانه‌ی دلخواه‌تان را در دزفول پیدا کنید؛ با آگهی‌های روشن، انتخاب‌های متنوع و راهنمایی صمیمی.', aboutText:'از اولین جست‌وجو تا روزی که کلید را تحویل می‌گیرید، کنار شما هستیم. با اطلاعات روشن و پاسخ‌گویی صمیمی.'};
+const DEFAULT_SITE_SETTINGS = {siteName:'آژانس املاک شرافت', theme:'modern', phone:'۰۲۱-۹۱۰۰۱۲۳۴', address:'دزفول، مرکز شهر', city:'دزفول', hours:'شنبه تا پنجشنبه، ۹ صبح تا ۶ عصر', email:'info@example.com', tagline:'همراه خانه‌های خوب', announcement:'اینجا شروع یک حس خوبه', heroTitle:'خانه‌ای که به شما می‌آید.', heroSubtitle:'خانه‌ی دلخواه‌تان را در دزفول پیدا کنید؛ با آگهی‌های روشن، انتخاب‌های متنوع و راهنمایی صمیمی.', aboutText:'از اولین جست‌وجو تا روزی که کلید را تحویل می‌گیرید، کنار شما هستیم. با اطلاعات روشن و پاسخ‌گویی صمیمی.',phoneOnlyLogin:false};
 
 export default {
   async fetch(request, env) {
@@ -21,23 +22,21 @@ export default {
 
 async function routeApi(request, env, url) {
   const path = url.pathname;
+  if (path === '/api/image-proxy' && request.method === 'GET') return proxyImage(request, url);
   if (path === '/api/status' && request.method === 'GET') return json({adminConfigured:!!env.ADMIN_PASSWORD, databaseConfigured:!!env.DB, uploadsConfigured:!!env.MEDIA, userAccountsAvailable:!!env.DB&&!!(env.SESSION_SECRET||env.ADMIN_PASSWORD)});
   if (path === '/api/auth/register' && request.method === 'POST') return registerUser(request, env);
   if (path === '/api/auth/login' && request.method === 'POST') return loginUser(request, env);
   if (path === '/api/auth/me' && request.method === 'GET') return currentUser(request, env);
   if (path === '/api/auth/logout' && request.method === 'POST') return json({ok:true},200,{'Set-Cookie':`${USER_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`});
   if (path.startsWith('/api/my/listings')) return handleMyListings(request, env, url);
-  if (path === '/api/settings' && request.method === 'GET') {
-    if (!env.DB) return json(DEFAULT_SITE_SETTINGS);
-    const {results=[]} = await env.DB.prepare('SELECT key, value FROM site_settings').all();
-    return json({...DEFAULT_SITE_SETTINGS,...Object.fromEntries(results.map(row=>[row.key,row.value]))});
-  }
+  if (path === '/api/settings' && request.method === 'GET') return json(await readSiteSettings(env));
   if (path === '/api/admin/settings' && request.method === 'PUT') {
     await requireAdmin(request, env);
     if (!env.DB) return json({error:'پایگاه داده‌ی D1 پیکربندی نشده است'},503);
     const body = await request.json();
     const settings = {...DEFAULT_SITE_SETTINGS};
     for (const key of Object.keys(DEFAULT_SITE_SETTINGS)) {
+      if(key==='phoneOnlyLogin'){settings[key]=body[key]===true||body[key]==='true';continue}
       const value = String(body[key] ?? DEFAULT_SITE_SETTINGS[key]).trim();
       const maxLength = key === 'heroSubtitle' || key === 'aboutText' ? 300 : key === 'address' ? 160 : 120;
       if (!value || value.length > maxLength) return json({error:`مقدار «${key}» خالی یا بیش از حد طولانی است`},400);
@@ -47,7 +46,7 @@ async function routeApi(request, env, url) {
     if (!['modern','divar'].includes(settings.theme)) return json({error:'قالب انتخاب‌شده معتبر نیست'},400);
     if (!/^[+()0-9۰-۹٠-٩\s-]{7,24}$/.test(settings.phone)) return json({error:'شماره‌ی تماس معتبر وارد کنید'},400);
     if (settings.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email)) return json({error:'ایمیل تماس معتبر وارد کنید'},400);
-    await env.DB.batch(Object.entries(settings).map(([key,value])=>env.DB.prepare('INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key,value)));
+    await env.DB.batch(Object.entries(settings).map(([key,value])=>env.DB.prepare('INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key,String(value))));
     return json({ok:true,settings});
   }
   if (path === '/api/listings' && request.method === 'GET') {
@@ -105,6 +104,45 @@ async function routeApi(request, env, url) {
   return json({error:'مسیر یا روش پشتیبانی نمی‌شود'},404);
 }
 
+async function proxyImage(request,url) {
+  const raw=url.searchParams.get('url')||'';
+  if(!raw||raw.length>2048)return json({error:'نشانی تصویر معتبر نیست'},400);
+  let source;
+  try{source=new URL(raw)}catch{return json({error:'نشانی تصویر معتبر نیست'},400)}
+  const allowed=target=>target.protocol==='https:'&&target.hostname==='images.unsplash.com'&&!target.port&&!target.username&&!target.password;
+  if(!allowed(source))return json({error:'میزبان تصویر پشتیبانی نمی‌شود'},400);
+  const cache=globalThis.caches?.default;
+  if(cache){try{const cached=await cache.match(request);if(cached)return cached}catch{}}
+  let upstream;
+  for(let redirects=0;redirects<=3;redirects++){
+    upstream=await fetch(source.href,{headers:{accept:'image/avif,image/webp,image/*'},redirect:'manual'});
+    if(![301,302,303,307,308].includes(upstream.status))break;
+    const location=upstream.headers.get('location');
+    if(!location||redirects===3)return json({error:'تصویر از منبع دریافت نشد'},502);
+    try{source=new URL(location,source)}catch{return json({error:'مسیر تغییرمسیر تصویر معتبر نیست'},502)}
+    if(!allowed(source))return json({error:'میزبان تغییرمسیر تصویر مجاز نیست'},502);
+  }
+  if(!upstream?.ok)return json({error:'تصویر از منبع دریافت نشد'},502);
+  const contentType=(upstream.headers.get('content-type')||'').split(';')[0].toLowerCase();
+  if(!['image/jpeg','image/png','image/webp','image/avif','image/gif'].includes(contentType))return json({error:'محتوای دریافت‌شده تصویر نیست'},415);
+  const declaredSize=Number(upstream.headers.get('content-length')||0);
+  if(declaredSize>MAX_PROXY_IMAGE_BYTES)return json({error:'حجم تصویر بیش از حد مجاز است'},413);
+  const bytes=await upstream.arrayBuffer();
+  if(bytes.byteLength>MAX_PROXY_IMAGE_BYTES)return json({error:'حجم تصویر بیش از حد مجاز است'},413);
+  const headers=new Headers({'content-type':contentType,'content-length':String(bytes.byteLength),'cache-control':'public, max-age=86400, s-maxage=604800','x-content-type-options':'nosniff'});
+  const response=new Response(bytes,{status:200,headers});
+  if(cache)try{await cache.put(request,response.clone())}catch{}
+  return response;
+}
+
+async function readSiteSettings(env) {
+  if(!env.DB)return {...DEFAULT_SITE_SETTINGS};
+  const {results=[]}=await env.DB.prepare('SELECT key, value FROM site_settings').all();
+  const settings={...DEFAULT_SITE_SETTINGS,...Object.fromEntries(results.map(row=>[row.key,row.value]))};
+  settings.phoneOnlyLogin=settings.phoneOnlyLogin===true||settings.phoneOnlyLogin==='true'||settings.phoneOnlyLogin==='1';
+  return settings;
+}
+
 async function registerUser(request, env) {
   if (!(env.SESSION_SECRET||env.ADMIN_PASSWORD)) return json({error:'برای فعال‌سازی حساب کاربران، Secret با نام SESSION_SECRET را تنظیم کنید'},503);
   if (!env.DB) return json({error:'ثبت‌نام نیازمند اتصال پایگاه‌داده D1 است'},503);
@@ -131,11 +169,17 @@ async function loginUser(request, env) {
   if (!(env.SESSION_SECRET||env.ADMIN_PASSWORD)) return json({error:'ورود کاربران پیکربندی نشده است'},503);
   if (!env.DB) return json({error:'ورود کاربران نیازمند اتصال پایگاه‌داده D1 است'},503);
   const body=await request.json();
-  const identifier=String(body.identifier||body.email||'').trim();
+  const identifier=String(body.identifier||body.email||body.phone||'').trim();
   const email=identifier.toLowerCase();
   const username=identifier.toLowerCase();
   const phone=normalizePhone(identifier);
   const password=String(body.password||'');
+  if((await readSiteSettings(env)).phoneOnlyLogin){
+    if(phone.length<7||phone.length>15)return json({error:'شماره تماس معتبر وارد کنید'},400);
+    const user=await env.DB.prepare('SELECT id,name,email,username,phone FROM users WHERE phone = ? LIMIT 1').bind(phone).first();
+    if(!user)return json({error:'حسابی با این شماره تماس پیدا نشد'},401);
+    return userSessionResponse(user,env);
+  }
   const row=await env.DB.prepare('SELECT id,name,email,username,phone,password_salt,password_hash FROM users WHERE email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE OR phone = ? LIMIT 1').bind(email,username,phone).first();
   if(!row||!constantTimeEqual(await hashPassword(password,row.password_salt),row.password_hash)) return json({error:'ایمیل، نام کاربری، شماره تماس یا رمز عبور نادرست است'},401);
   return userSessionResponse({id:row.id,name:row.name,email:row.email,username:row.username,phone:row.phone},env);
