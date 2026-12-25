@@ -1,5 +1,9 @@
 # Release notes
 
+## scraper4 10.775
+
+- **حذف کامل متغیر deprecated:** مسیر PHP Streams دیگر `$http_response_header` را حتی به‌عنوان fallback لمس نمی‌کند؛ endpointهای وضعیت GitHub پاسخ JSON تمیز می‌دهند.
+
 ## scraper4 10.774
 
 - **پاسخ JSON تمیز روی PHP جدید:** خواندن headerهای PHP Streams از API جدید `http_get_last_response_headers()` استفاده می‌کند تا noticeهای deprecation پیش از پاسخ وضعیت GitHub ننشینند.

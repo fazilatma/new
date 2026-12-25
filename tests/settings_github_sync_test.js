@@ -15,7 +15,7 @@ const mustContain = needles => needles.forEach(needle => {
   assert.ok(source.includes(needle), `missing source contract: ${needle}`);
 });
 
-assert.match(source, /const APP_VERSION = '10\.774';/);
+assert.match(source, /const APP_VERSION = '10\.775';/);
 mustContain([
   "isset($_GET['settings_github_status'])",
   "isset($_GET['settings_github_list'])",
