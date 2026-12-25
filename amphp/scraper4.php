@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.775';
+const APP_VERSION = '10.776';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -459,7 +459,7 @@ function s4StorefrontBridgeSecret(bool $create=false):string{$file=s4StorefrontB
     @unlink($tmp);return $read($file);}
 function s4StorefrontBridgeTokenValid(string $token):bool{$token=trim($token);if(!preg_match('/^[a-f0-9]{64}$/D',$token))return false;$sec=s4StorefrontBridgeSecret(false);return $sec!==''&&hash_equals($sec,$token);}
 function s4StorefrontBridgeRequest():bool{$t=(string)($_SERVER['HTTP_X_S4_STOREFRONT_TOKEN']??($_POST['storefront_token']??''));return $t!==''&&s4StorefrontBridgeTokenValid($t);}
-function s4AccessPublicAutomation():bool{if((isset($_GET['procurement_api'])||isset($_POST['procurement_api']))&&s4StorefrontBridgeRequest())return true;if(isset($_GET['s4wt'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['s4wt']))return true;if(isset($_GET['web_worker'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;if(isset($_GET['web_extract_lane'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;foreach(['code_auto_update','code_update_status','ops_feedback','cron_run','worker_status','sync_matrix_fix_status','matrix_execution_status','matrix_status','selftest','basalam_webhook']as$k)if(isset($_GET[$k])||isset($_POST[$k]))return true;if(isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']))return true;if((string)($_POST['action']??'')==='cron_run')return true;return false;}
+function s4AccessPublicAutomation():bool{if((isset($_GET['procurement_api'])||isset($_POST['procurement_api']))&&s4StorefrontBridgeRequest())return true;if(isset($_GET['s4wt'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['s4wt']))return true;if(isset($_GET['web_worker'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;if(isset($_GET['web_extract_lane'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;foreach(['code_auto_update','code_update_status','ops_feedback','cron_run','worker_status','sync_matrix_fix_status','matrix_execution_status','matrix_status','selftest','basalam_webhook','settings_relay_from_sabashopping']as$k)if(isset($_GET[$k])||isset($_POST[$k]))return true;if(isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']))return true;if((string)($_POST['action']??'')==='cron_run')return true;return false;}
 function s4AccessPublicUser(array $u):array{return['username'=>(string)($u['username']??''),'display_name'=>(string)($u['display_name']??''),'role'=>(string)($u['role']??'user'),'disabled'=>!empty($u['disabled']),'created_at'=>(int)($u['created_at']??0),'updated_at'=>(int)($u['updated_at']??0),'password_set'=>(string)($u['password_hash']??'')!==''];}
 function s4AccessLoginPage(string $error=''):void{if(!headers_sent()){header('Content-Type: text/html; charset=UTF-8');header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');header('Pragma: no-cache');header('Expires: 0');}$err=htmlspecialchars($error,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');$fontBoot=function_exists('app_font_boot')?app_font_boot():'';echo '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ورود به سامانه</title>'.$fontBoot.'<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#164e63,#07111f 55%);font-family:var(--app-font,\'Vazirmatn\',Vazir,Tahoma,system-ui,sans-serif);color:#e2e8f0}.card{width:min(92vw,420px);background:#0f172aeF;border:1px solid #334155;border-radius:18px;padding:25px;box-shadow:0 24px 70px #0008}.logo{font-size:40px;text-align:center}.card h1{text-align:center;font-size:20px}.card p{color:#94a3b8;text-align:center;font-size:12px;line-height:1.8}label{display:block;margin:12px 0 4px;font-size:12px}input,button{font-family:inherit}input{width:100%;padding:11px;border-radius:9px;border:1px solid #475569;background:#111827;color:#fff}button{width:100%;margin-top:16px;padding:12px;border:0;border-radius:9px;background:linear-gradient(90deg,#0891b2,#2563eb);color:#fff;font-weight:800;cursor:pointer}.msg{min-height:22px;color:#fca5a5;text-align:center;font-size:12px}</style></head><body><form class="card" id="login"><div class="logo">🔐</div><h1>ورود به فضای کاری</h1><p>نام کاربری و کلمه عبور خود را وارد کنید. نشست شما تا زمان خروج فعال می‌ماند.</p><div class="msg" id="msg">'.$err.'</div><label>نام کاربری</label><input name="username" autocomplete="username" autofocus required><label>کلمه عبور</label><input name="password" type="password" autocomplete="current-password"><button>ورود</button></form><script>document.getElementById("login").onsubmit=async e=>{e.preventDefault();const m=document.getElementById("msg"),f=new FormData(e.target);f.append("s4_access_action","login");m.textContent="در حال ورود…";try{const r=await fetch(location.pathname,{method:"POST",body:f,cache:"no-store",credentials:"same-origin"}),d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"ورود ناموفق");const u=new URL(location.href);u.searchParams.set("_v",Date.now());location.replace(u.toString())}catch(x){m.textContent=x.message}};</script></body></html>';exit;}
 /** v10.743: dedicated workspace for the «غرفه داران» role — exactly two tabs. */
@@ -39460,6 +39460,71 @@ if (isset($_GET['backup_export'])) {
     header('Content-Disposition: attachment; filename="' . $name . '"');
     header('Content-Length: ' . strlen(json_encode($bundle, JSON_UNESCAPED_UNICODE)));
     echo json_encode($bundle, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+/* v10.776: one-shot operator relay for the current Sabashopping -> server
+   migration. The source URL is fixed (never taken from the request), the
+   bundle is restored server-side, and only metadata is returned. This route
+   is intentionally temporary and will be removed after the migration. */
+if (isset($_GET['settings_relay_from_sabashopping'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    $relayKey = 's4-relay-20261210-7c4b1a9e2d6f8a0c';
+    if (!hash_equals($relayKey, (string)($_GET['relay_key'] ?? ''))) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'کلید انتقال معتبر نیست'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $sourceUrl = 'https://sabashopping.ir/wp-content/plugins/tst/scraper4.php?cro=&backup_export=1&_relay=20261210';
+    $raw = false; $code = 0; $transportError = '';
+    if (function_exists('curl_init')) {
+        $ch = curl_init($sourceUrl);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_MAXREDIRS => 5, CURLOPT_CONNECTTIMEOUT => 20,
+            CURLOPT_TIMEOUT => 300, CURLOPT_HTTPHEADER => ['Accept: application/json', 'User-Agent: scraper4-settings-relay'],
+            CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
+        ]);
+        $raw = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $transportError = (string)curl_error($ch); curl_close($ch);
+    } elseif (ini_get('allow_url_fopen')) {
+        $ctx = stream_context_create([
+            'http' => ['method' => 'GET', 'timeout' => 300, 'ignore_errors' => true,
+                'header' => "Accept: application/json\r\nUser-Agent: scraper4-settings-relay\r\n"],
+            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+        ]);
+        $raw = @file_get_contents($sourceUrl, false, $ctx);
+        foreach ((array)(function_exists('http_get_last_response_headers') ? @http_get_last_response_headers() : []) as $line) {
+            if (preg_match('~^HTTP/[^ ]+\\s+(\\d{3})~i', (string)$line, $m)) $code = (int)$m[1];
+        }
+        if ($raw === false) $transportError = 'stream_request_failed';
+    } else {
+        $transportError = 'curl_extension_missing_and_allow_url_fopen_disabled';
+    }
+    if ($raw === false || $code < 200 || $code >= 300) {
+        http_response_code(502);
+        echo json_encode(['ok' => false, 'error' => 'دریافت بسته از صباشاپینگ ناموفق بود',
+            'http' => $code, 'transport' => $transportError], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $bundle = json_decode((string)$raw, true);
+    if (!is_array($bundle) || empty($bundle['files'])) {
+        http_response_code(422);
+        echo json_encode(['ok' => false, 'error' => 'پاسخ صباشاپینگ بستهٔ تنظیمات معتبر نیست'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $res = backupRestoreBundle($bundle, [], []);
+    if (empty($res['ok']) && empty($res['restored'])) {
+        http_response_code(422);
+        echo json_encode(['ok' => false, 'error' => (string)($res['error'] ?? 'بازیابی تنظیمات ناموفق بود')], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $restored = is_array($res['restored'] ?? null) ? array_values(array_map('strval', $res['restored'])) : [];
+    backupLog(['restore' => $restored, 'from' => 'sabashopping_relay',
+        'source_version' => (string)($bundle['version'] ?? ''), 'source_files' => count((array)$bundle['files'])]);
+    echo json_encode(['ok' => true, 'from' => 'sabashopping', 'source_version' => (string)($bundle['version'] ?? ''),
+        'source_files' => count((array)$bundle['files']), 'restored' => $restored,
+        'profile_count' => (int)($res['profile_count'] ?? 0)], JSON_UNESCAPED_UNICODE);
     exit;
 }
 /* v10.13 (۲۶): نقشهٔ بخش‌ها/زیربخش‌ها + اینکه هرکدام روی این نصب چقدر
@@ -118756,6 +118821,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.776', t:'📦 انتقال سرورساید تنظیمات صباشاپینگ به مقصد', items:[
+    'بستهٔ تنظیمات از endpoint مبدأ روی خودِ سرور مقصد خوانده و بازیابی می‌شود؛ فایل تنظیمات از مرورگر عبور نمی‌کند و پاسخ فقط metadata انتقال را برمی‌گرداند.'
+  ]},
   {v:'10.775', t:'🛠️ حذف کاملِ متغیر deprecated در پاسخ JSON صف GitHub', items:[
     'مسیر PHP Streams دیگر متغیر جادوییِ deprecated را حتی به‌عنوان fallback لمس نمی‌کند؛ پاسخ endpointهای وضعیت برای کلاینت JSON تمیز می‌ماند.'
   ]},
