@@ -15,7 +15,7 @@ const mustContain = needles => needles.forEach(needle => {
   assert.ok(source.includes(needle), `missing source contract: ${needle}`);
 });
 
-assert.match(source, /const APP_VERSION = '10\.768';/);
+assert.match(source, /const APP_VERSION = '10\.769';/);
 mustContain([
   "isset($_GET['settings_github_status'])",
   "isset($_GET['settings_github_list'])",
@@ -37,12 +37,15 @@ mustContain([
 assert.match(source, /settings_github_status[\s\S]{0,900}backupSettingsGithubPublicConfig/);
 assert.match(source, /settings_github_list[\s\S]{0,900}backupSettingsGithubPublicConfig/);
 
-// The all-settings panel must not move the bundle through the user's browser.
-assert.equal(source.includes('<input type="file" id="sxFile"'), false);
-assert.equal(source.includes('<button class="btn btn-green" onclick="sxDownloadAll()"'), false);
-assert.equal(source.includes('<button class="btn btn-orange" onclick="sxRestoreAll()"'), false);
-assert.equal(source.includes('function sxDownloadAll'), false);
-assert.equal(source.includes('function sxRestoreAll'), false);
+// GitHub is the server-to-server path, while the legacy manual JSON path
+// remains available in the same panel for users who still need it.
+assert.equal(source.includes('<input type="file" id="sxFile"'), true);
+assert.equal(source.includes('onchange="sxInspectFile()"'), true);
+assert.equal(source.includes('function sxInspectFile'), true);
+assert.equal(source.includes('function sxDownloadAll'), true);
+assert.equal(source.includes('function sxRestoreAll'), true);
+assert.match(source, /backup_export=1/);
+assert.match(source, /fd\.append\('source','upload'\)/);
 assert.match(source, /sxGithubPush\(\).*settings_github_push/s);
 assert.match(source, /sxGithubRestore\(name\).*settings_github_restore/s);
 

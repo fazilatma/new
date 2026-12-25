@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.768';
+const APP_VERSION = '10.769';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -56336,18 +56336,22 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"\$bundle['transfer'] = 'server-to-github'")!==false
         &&strpos($selfSrc,"action'] ?? '') === 'settings_github_push'")!==false
         &&strpos($selfSrc,"action'] ?? '') === 'settings_github_restore'")!==false);
-    /* تکه‌تکه‌سازیِ needleهای ممنوع لازم است: خودآزمون نباید با دیدنِ نامِ
-       همین بررسی در سورس، نبودِ رابطِ فایل را به‌اشتباه سبز کند. */
-    $sxFileNeedle768 = 'id="sx' . 'File"';
-    $sxDownloadNeedle768 = 'onclick="sxDownload' . 'All()"';
-    $sxRestoreNeedle768 = 'onclick="sxRestore' . 'All()"';
-    $add('10.768','بخش ذخیره/بازیابی دیگر فایل تنظیمات را به مرورگر نمی‌دهد',
+    $add('10.768','مسیر GitHub در رابط، فایل تنظیمات را از مرورگر عبور نمی‌دهد',
         strpos($selfSrc,'id="sxGithubBox"')!==false
         &&strpos($selfSrc,'function sxGithubPush')!==false
         &&strpos($selfSrc,'function sxGithubRestore')!==false
-        &&strpos($selfSrc,$sxFileNeedle768)===false
-        &&strpos($selfSrc,$sxDownloadNeedle768)===false
-        &&strpos($selfSrc,$sxRestoreNeedle768)===false);
+        &&strpos($selfSrc,"fetch('?settings_github_status=1")!==false
+        &&strpos($selfSrc,"action','settings_github_push")!==false
+        &&strpos($selfSrc,"action','settings_github_restore")!==false);
+    $add('10.769','مسیر دانلود و آپلود دستیِ قبلی کنار GitHub باقی مانده است',
+        strpos($selfSrc,'id="sx' . 'File"')!==false
+        &&strpos($selfSrc,'onchange="sxInspectFile()"')!==false
+        &&strpos($selfSrc,'function sxInspectFile')!==false
+        &&strpos($selfSrc,'function sxDownloadAll')!==false
+        &&strpos($selfSrc,'function sxRestoreAll')!==false
+        &&strpos($selfSrc,"backup_export=1")!==false
+        &&strpos($selfSrc,"source','upload")!==false
+        &&version_compare(APP_VERSION,'10.769','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -57342,7 +57346,9 @@ if (isset($_GET['selftest'])) {
     $add('9.59', 'بخش «ذخیره و بازیابی همهٔ تنظیمات» در بالای منوی تنظیمات اضافه شده',
          strpos($selfSrc, 'id="sxGithubBox"') !== false
          && strpos($selfSrc, 'sxGithubPush()') !== false
-         && strpos($selfSrc, 'sxGithubRestore(') !== false);
+         && strpos($selfSrc, 'sxGithubRestore(') !== false
+         && strpos($selfSrc, 'function sxDownloadAll') !== false
+         && strpos($selfSrc, 'function sxRestoreAll') !== false);
     $add('9.59', 'اندپوینتِ دانلود مستقیمِ همهٔ داده‌ها (backup_export)',
          strpos($selfSrc, 'if (isset($_GET[\'backup_export\']))') !== false
          && strpos($selfSrc, "'kind' => 'settings-export'") !== false);
@@ -59552,9 +59558,9 @@ if (isset($_GET['selftest'])) {
          strpos($selfSrc, 'id="sxPicker"') !== false
       && strpos($selfSrc, 'id="sxSecList"') !== false
       && strpos($selfSrc, 'function sxTogglePicker') !== false
+      && strpos($selfSrc, 'function sxInspectFile') !== false
       && strpos($selfSrc, 'function sxGithubPush') !== false
-      && strpos($selfSrc, 'function sxGithubRestore') !== false
-      && strpos($selfSrc, 'id="sx' . 'File"') === false);
+      && strpos($selfSrc, 'function sxGithubRestore') !== false);
     $add('10.13', 'هر سه دکمهٔ بازیابی از همان انتخابِ مشترک استفاده می‌کنند',
          substr_count($selfSrc, 'bkSecAppend(fd)') >= 2
       && strpos($selfSrc, "if(sel)fd.append('sections',sel)") !== false);
@@ -107234,14 +107240,14 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 <div id="omPagerWrap" style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px"></div>
 </div></div>
 
-<!-- v10.768: ذخیره و بازیابی مستقیم تنظیمات روی گیت‌هاب، بدون عبور فایل از مرورگر -->
+<!-- v10.769: ذخیره/بازیابی مستقیم GitHub و مسیر دستیِ سازگارِ تنظیمات -->
 <div class="smenu">
 <div class="smenu-hdr" style="background:linear-gradient(90deg,#134e4a,#0f172a)" onclick="toggleSmenu(this);sxGithubStatus()"><h3>💾 ذخیره و بازیابی همهٔ تنظیمات</h3><span class="cst off" id="sxBadge">—</span><span class="arrow">▼</span></div>
 <div class="smenu-body" style="padding:0">
 <div style="font-size:10.5px;color:#94a3b8;line-height:1.8;background:#0f172a;border:1px solid #334155;border-radius:8px;padding:8px 10px;margin-bottom:10px">
 همهٔ داده‌های این نصب — <b>پروفایل‌ها، تنظیمات اتصال، صف‌ها، حافظهٔ یادگیری دسته‌بندی، قواعد پاسخ خودکار و...</b> —
-مستقیماً بین همین سرور و گیت‌هاب همگام می‌شوند. فایل JSON هرگز در مرورگر دانلود یا از رایانهٔ شما آپلود نمی‌شود؛ بنابراین انتقالِ دستی و مصرفِ اینترنتِ دستگاه حذف می‌شود.
-<b style="color:#fbbf24">مخزن را خصوصی نگه دارید؛ بسته می‌تواند کلیدها و داده‌های اتصال داشته باشد.</b>
+به‌صورت پیش‌فرض مستقیماً بین همین سرور و گیت‌هاب همگام می‌شوند؛ در کنار آن، مسیرِ دستیِ قدیمیِ دانلود و انتخابِ فایل نیز برای سازگاری باقی مانده است. در مسیرِ GitHub فایل JSON از مرورگر عبور نمی‌کند.
+<b style="color:#fbbf24">مخزن GitHub و فایلِ دستی را خصوصی نگه دارید؛ بسته می‌تواند کلیدها و داده‌های اتصال داشته باشد.</b>
 </div>
 <!-- v10.13 (۲۶): انتخابگرِ بخش/زیربخش، مشترک بین برون‌ریزی و درون‌ریزی -->
 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
@@ -107268,8 +107274,21 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 <div id="sxGithubList" style="font-size:10.5px;margin-top:8px"></div>
 </div>
+<div id="sxManualBox" style="background:#0f172a;border:1px solid #475569;border-radius:8px;padding:9px 10px;margin-top:8px">
+<div style="font-size:11px;color:#cbd5e1;font-weight:800;margin-bottom:4px">💾 انتقال دستیِ سازگار با نسخه‌های قبل</div>
+<div class="cact" style="margin-top:0">
+<button class="btn btn-green" onclick="sxDownloadAll()" style="flex:1">⬇ دانلود تنظیمات و پروفایل‌ها</button>
+</div>
+<div style="display:flex;gap:6px;align-items:center;margin-top:8px">
+<input type="file" id="sxFile" accept=".json" style="flex:1;font-size:10px" onchange="sxInspectFile()">
+<button class="btn btn-orange" onclick="sxRestoreAll()" style="flex:0 0 auto;font-size:11px">♻️ بارگذاری و بازیابی</button>
+</div>
 <div style="font-size:10px;color:#64748b;margin-top:6px;line-height:1.7">
-«آپلود» و «بازیابی» فقط روی سرور انجام می‌شود و مرورگر صرفاً وضعیت کوتاه عملیات را می‌گیرد؛ هیچ فایلِ تنظیماتی روی رایانهٔ شما ساخته یا انتخاب نمی‌شود.
+این مسیر برای انتقالِ دستی همان فایل JSON قبلی است. پس از انتخابِ فایل، فهرستِ بالا محتوای واقعیِ آن را نشان می‌دهد؛ بخش‌های تیک‌نخورده دست‌نخورده می‌مانند و از فایل‌های جایگزین‌شده کپی <code style="direction:ltr">.before-restore</code> نگه داشته می‌شود.
+</div>
+</div>
+<div style="font-size:10px;color:#64748b;margin-top:6px;line-height:1.7">
+در مسیرِ GitHub آپلود و بازیابی فقط روی سرور انجام می‌شود و مرورگر صرفاً وضعیت کوتاه عملیات را می‌گیرد؛ هیچ فایلِ تنظیماتی در این مسیر به رایانه منتقل نمی‌شود.
 بازیابی، فایل‌های انتخاب‌شده را جایگزین می‌کند و نسخهٔ قبلی هر فایل را با پسوند <code style="direction:ltr">.before-restore</code> کنار آن نگه می‌دارد.
 </div>
 <div class="status" id="sxStatus" style="margin-top:8px;text-align:center">—</div>
@@ -118357,7 +118376,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
-  {v:'10.768', t:'☁️ همگام‌سازی مستقیم همهٔ تنظیمات با گیت‌هاب بدون دانلود/آپلود مرورگر', items:[
+  {v:'10.769', t:'↔️ بازگشت مسیر دستیِ دانلود/آپلود تنظیمات در کنار همگام‌سازی مستقیم GitHub', items:[
+    'مسیر مستقیم GitHub همچنان روش اصلی است و بسته را بدون عبور از مرورگر بین سرور و GitHub جابه‌جا می‌کند.',
+    'دکمه‌های قدیمی دانلود و انتخاب فایل JSON دوباره در همان بخش «ذخیره و بازیابی همهٔ تنظیمات» قرار گرفتند؛ انتخاب بخش‌ها، کاوش بسته، بازیابی گزینشی و نسخهٔ .before-restore حفظ شده‌اند.'
+  ]},
+  {v:'10.768' , t:'☁️ همگام‌سازی مستقیم همهٔ تنظیمات با گیت‌هاب بدون دانلود/آپلود مرورگر', items:[
     'بخش «ذخیره و بازیابی همهٔ تنظیمات» اکنون بستهٔ تنظیمات را روی خودِ سرور می‌سازد و مستقیماً در فایل settings_latest.json گیت‌هاب ذخیره می‌کند؛ نسخه‌های تکراری ساخته نمی‌شوند.',
     'بازیابی نیز مستقیماً از گیت‌هاب روی همین سرور انجام می‌شود؛ مرورگر هیچ فایل JSON را دانلود نمی‌کند و فایل دستی از رایانه نیز لازم نیست. فقط فهرست و نتیجهٔ کوتاه عملیات به مرورگر می‌رسد.',
     'انتخاب بخش‌ها، نگهداری نسخهٔ .before-restore، حذف بلوک‌های تصویرِ base64 و اعتبارسنجی نام فایل/مسیر حفظ شده است؛ توکن از پاسخ رابط نمایش داده نمی‌شود و ارتباط سرور با GitHub اعتبارسنجی TLS دارد.'
@@ -129499,6 +129522,81 @@ function sxPickOnlyPresent(){
     SX_SECS.forEach(s=>(s.subs||[]).forEach(x=>{SX_ON[x.id]=!!x.exists;}));
     sxRenderSections();
 }
+/* فایلی که کاربر انتخاب می‌کند را می‌کاود تا تیک‌ها با محتوای واقعیِ
+   همان بسته هم‌راستا شوند — نه با دادهٔ این نصب. */
+function sxInspectFile(){
+    const f=($('sxFile')||{}).files;
+    if(!f||!f.length){SX_MODE='local';sxLoadSections();return;}
+    const fd=new FormData();
+    fd.append('action','backup_inspect');
+    fd.append('file',f[0]);
+    sxSet('⏳ در حال خواندنِ فایل...','#67e8f9');
+    fetch('',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{
+        if(!d||!d.ok){sxSet('❌ '+esc((d&&d.error)||'فایل خوانده نشد'),'#f87171');return;}
+        SX_SECS=d.sections||[];SX_MODE='bundle';
+        SX_SECS.forEach(s=>(s.subs||[]).forEach(x=>{SX_ON[x.id]=!!x.exists;}));
+        sxRenderSections();
+        const p=$('sxPicker');if(p)p.classList.remove('hidden');
+        const when=d.created_at_h?(' — ساختِ '+esc(d.created_at_h)):'';
+        sxSet('📄 فایل خوانده شد: '+toFa(sxSecCount())+' بخش داخلش هست'+when+' — تیک‌ها را بررسی کنید','#67e8f9');
+    }).catch(()=>sxSet('❌ خطای شبکه هنگام خواندنِ فایل','#f87171'));
+}
+
+/* v9.59: «دانلود همهٔ تنظیمات و پروفایل‌ها» از بالای منوی تنظیمات
+   v10.13 (۲۶): بخش‌های انتخاب‌شده به سرور فرستاده می‌شود */
+function sxDownloadAll(){
+    if(SX_SECS.length&&sxSecCount()===0){showToast('هیچ بخشی انتخاب نشده',1);return;}
+    const sel=SX_SECS.length?sxSel():'';
+    sxSet('⏳ در حال بسته‌بندی داده‌ها...','#67e8f9');
+    fetch('?backup_export=1'+(sel?'&sections='+encodeURIComponent(sel):'')).then(r=>{
+        if(!r.ok)return r.json().then(d=>{throw new Error((d&&d.error)||('HTTP '+r.status));});
+        const cd=r.headers.get('Content-Disposition')||'';
+        const m=cd.match(/filename="?([^";]+)"?/);
+        const name=(m&&m[1])?m[1]:('settings_'+Date.now()+'.json');
+        return r.blob().then(b=>{return {blob:b,name:name};});
+    }).then(({blob,name})=>{
+        const url=URL.createObjectURL(blob);
+        const a=document.createElement('a');
+        a.href=url;a.download=name;
+        document.body.appendChild(a);a.click();
+        document.body.removeChild(a);URL.revokeObjectURL(url);
+        const partial=(SX_SECS.length&&sxSecCount()<sxSecTotal())?(' ('+toFa(sxSecCount())+' بخشِ منتخب)'):'';
+        sxSet('✅ دانلود شد: <code style="direction:ltr">'+esc(name)+'</code>'+partial+' — آن را امن نگه دارید','#4ade80');
+        showToast('✅ فایل تنظیمات دانلود شد');
+    }).catch(e=>sxSet('❌ '+esc(e.message||'خطا'),'#f87171'));
+}
+/* v9.59: «بارگذاری و بازیابی» از بالای منوی تنظیمات
+   v10.13 (۲۶): فقط بخش‌های تیک‌خورده نوشته می‌شوند و متنِ تأیید دقیقاً
+   می‌گوید چه چیزی جایگزین می‌شود — «همه‌چیز» یک تأییدِ ترسناک است که
+   کاربر بی‌فکر می‌زند؛ فهرستِ صریح این‌طور نیست. */
+function sxRestoreAll(){
+    const f=($('sxFile')||{}).files;
+    if(!f||!f.length){showToast('اول فایل تنظیمات را انتخاب کنید',1);return;}
+    if(SX_SECS.length&&sxSecCount()===0){showToast('هیچ بخشی برای بازیابی انتخاب نشده',1);return;}
+    const sel=SX_SECS.length?sxSel():'';
+    let what='همهٔ تنظیمات و پروفایل‌ها';
+    if(sel){
+        const names=[];
+        SX_SECS.forEach(s=>(s.subs||[]).forEach(x=>{if(SX_ON[x.id])names.push('• '+x.title);}));
+        what='این بخش‌ها:\n'+names.join('\n');
+    }
+    if(!confirm(what+'\n\nاز این فایل بارگذاری و جایگزین شوند؟\nبخش‌های تیک‌نخورده دست‌نخورده می‌مانند و از هر فایلِ عوض‌شده یک کپی .before-restore کنارش می‌ماند.'))return;
+    const fd=new FormData();
+    fd.append('action','backup_restore');
+    fd.append('source','upload');
+    fd.append('file',f[0]);
+    if(sel)fd.append('sections',sel);
+    sxSet('⏳ در حال بارگذاری و بازیابی...','#67e8f9');
+    fetch('',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{
+        if(!d||!d.ok){sxSet('❌ '+esc((d&&d.error)||'بازیابی نشد'),'#f87171');return;}
+        const mg=(d.merged||[]).length?(' ('+toFa((d.merged||[]).length)+' فایل ادغام شد تا بقیهٔ داده‌ها نپرد)'):'';
+        const pc=d.profile_count!==undefined?(' · <b>'+toFa(d.profile_count)+' پروفایل بازیابی شد</b>'):'';
+        sxSet('✅ '+toFa((d.restored||[]).length)+' فایل بارگذاری شد'+pc+mg+' — صفحه را رفرش کنید','#4ade80');
+        showToast('✅ تنظیمات بازیابی شد — صفحه را رفرش کنید');
+        setTimeout(()=>location.reload(),1600);
+    }).catch(()=>sxSet('❌ خطای شبکه','#f87171'));
+}
+
 /* v10.768: همگام‌سازیِ ابریِ سرورساید. هیچ فایلِ تنظیماتی به fetch
    مرورگر داده نمی‌شود؛ فقط شناسهٔ بخش‌ها و نتیجهٔ کوتاه رفت‌وبرگشت می‌کند. */
 function sxGithubSections(){
