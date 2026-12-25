@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.767';
+const APP_VERSION = '10.768';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -846,7 +846,7 @@ if (!function_exists('str_ends_with')) {
     }
 }
 
-const APP_VERSION_DATE = '1405/09/23';
+const APP_VERSION_DATE = '1405/09/19';
 const UPLOAD_DIR = __DIR__ . '/uploads/';
 
 /* ==================================================================
@@ -39511,6 +39511,67 @@ if (isset($_GET['backup_remote_list'])) {
     echo json_encode(['ok' => true, 'items' => $items], JSON_UNESCAPED_UNICODE);
     exit;
 }
+/* v10.768: همگام‌سازیِ مستقیمِ بخش «ذخیره و بازیابی همهٔ تنظیمات» با
+   گیت‌هاب. بسته روی خودِ هاست ساخته و از همان‌جا به API گیت‌هاب فرستاده
+   یا از آن خوانده می‌شود؛ هیچ JSON حجیمی از مرورگر عبور نمی‌کند. */
+if (isset($_GET['settings_github_status'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    $cfg = backupCfg();
+    $check = backupSettingsGithubConfig($cfg);
+    $last = backupSettingsGithubLastLog();
+    echo json_encode(['ok' => true, 'configured' => !empty($check['ok']),
+        'config' => backupSettingsGithubPublicConfig($cfg),
+        'error' => (string)($check['error'] ?? ''), 'last' => $last], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+if (isset($_GET['settings_github_list'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    $cfg = backupCfg();
+    $items = backupSettingsGithubList($cfg);
+    if (empty($items['ok'])) {
+        echo json_encode(['ok' => false, 'error' => (string)($items['error'] ?? 'خواندن فهرست گیت‌هاب ناموفق بود')], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    echo json_encode(['ok' => true, 'config' => backupSettingsGithubPublicConfig($cfg),
+        'items' => (array)($items['items'] ?? [])], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+if (($_POST['action'] ?? '') === 'settings_github_push') {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    $cfg = backupCfg();
+    $selRaw = (string)($_POST['sections'] ?? '');
+    $sel = $selRaw === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $selRaw))));
+    $r = backupSettingsGithubPushBundle($cfg, $sel);
+    if (!empty($r['ok'])) {
+        backupLog(['ok' => true, 'settings_github' => 'push', 'name' => (string)($r['name'] ?? ''),
+            'files' => (int)($r['files'] ?? 0), 'bytes' => (int)($r['bytes'] ?? 0),
+            'sections' => $sel]);
+    }
+    echo json_encode($r, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+if (($_POST['action'] ?? '') === 'settings_github_restore') {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    $cfg = backupCfg();
+    $name = basename((string)($_POST['name'] ?? ''));
+    $selRaw = (string)($_POST['sections'] ?? '');
+    $sel = $selRaw === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $selRaw))));
+    $r = backupSettingsGithubRestoreBundle($cfg, $name, $sel);
+    if (!empty($r['ok'])) {
+        backupLog(['ok' => true, 'settings_github' => 'restore', 'name' => $name,
+            'restore' => $r['restored'] ?? [], 'sections' => $sel]);
+    }
+    echo json_encode($r, JSON_UNESCAPED_UNICODE);
+    exit;
+}
 /* بازیابی: از فایل محلی، از گیت‌هاب، یا از فایل آپلودشده */
 if (($_POST['action'] ?? '') === 'backup_restore') {
     header('Content-Type: application/json; charset=UTF-8');
@@ -40185,8 +40246,11 @@ function ghApi(string $token, string $method, string $url, ?array $body = null):
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => 1, CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_HTTPHEADER => $hdr, CURLOPT_TIMEOUT => 45,
-        CURLOPT_CONNECTTIMEOUT => 15, CURLOPT_SSL_VERIFYPEER => 0,
-        CURLOPT_SSL_VERIFYHOST => 0,
+        CURLOPT_CONNECTTIMEOUT => 15,
+        /* GitHub receives bearer credentials: never disable certificate or
+           host verification, even on the legacy workspace-backup path. */
+        CURLOPT_SSL_VERIFYPEER => 1,
+        CURLOPT_SSL_VERIFYHOST => 2,
     ]);
     if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_UNESCAPED_UNICODE));
     $raw = curl_exec($ch);
@@ -40257,6 +40321,150 @@ function backupPushGithub(array $cfg, array $bundle, string $name): array {
     }
     return ['ok' => true, 'path' => $path,
             'html_url' => (string)($r['json']['content']['html_url'] ?? '')];
+}
+
+/* v10.768: مسیرِ کوچک و ثابتِ تنظیماتِ همگام‌شده. یک فایلِ latest را
+   جایگزین می‌کنیم تا هر بارِ ذخیره، نسخهٔ تکراری و مصرفِ بیهودهٔ مخزن و
+   پهنای‌باند نسازد. نسخه‌های قدیمیِ settings_*.json همچنان برای بازیابی
+   خوانده می‌شوند. */
+function backupSettingsGithubNameAllowed(string $name): bool {
+    return (bool)preg_match('~^settings_(?:latest|[0-9]{8}_[0-9]{6})\\.json$~D', $name);
+}
+function backupSettingsGithubConfig(array $cfg): array {
+    $repo = trim((string)($cfg['repo'] ?? ''));
+    $branch = trim((string)($cfg['branch'] ?? ''));
+    $path = trim((string)($cfg['path'] ?? ''), '/');
+    $token = trim((string)($cfg['token'] ?? ''));
+    if ($token === '') return ['ok' => false, 'error' => 'توکن گیت‌هاب تنظیم نشده است'];
+    if (!preg_match('~^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$~D', $repo)) {
+        return ['ok' => false, 'error' => 'مخزن گیت‌هاب باید به شکل owner/repository باشد'];
+    }
+    if ($branch === '' || strlen($branch) > 180 || preg_match('~[\\x00-\\x20\\x7f]|\\.\\.|^/|/$|//~', $branch)) {
+        return ['ok' => false, 'error' => 'برنچ گیت‌هاب معتبر نیست'];
+    }
+    if ($path !== '' && preg_match('~(?:^|/)\\.{1,2}(?:/|$)|[\\x00-\\x1f\\x7f]~', $path)) {
+        return ['ok' => false, 'error' => 'مسیر بکاپ گیت‌هاب معتبر نیست'];
+    }
+    return ['ok' => true, 'repo' => $repo, 'branch' => $branch,
+        'path' => $path, 'token' => $token];
+}
+function backupSettingsGithubPublicConfig(array $cfg): array {
+    $check = backupSettingsGithubConfig($cfg);
+    return ['repo' => (string)($cfg['repo'] ?? ''), 'branch' => (string)($cfg['branch'] ?? ''),
+        'path' => trim((string)($cfg['path'] ?? ''), '/'),
+        'file' => 'settings_latest.json', 'has_token' => trim((string)($cfg['token'] ?? '')) !== '',
+        'from_installer' => !empty($cfg['from_installer']), 'valid' => !empty($check['ok'])];
+}
+function backupSettingsGithubContentsUrl(array $cfg, string $name = ''): string {
+    $parts = [];
+    $path = trim((string)($cfg['path'] ?? ''), '/');
+    if ($path !== '') $parts = array_values(array_filter(explode('/', $path), static fn($v) => $v !== ''));
+    if ($name !== '') $parts[] = $name;
+    $suffix = $parts ? '/' . implode('/', array_map('rawurlencode', $parts)) : '';
+    return 'https://api.github.com/repos/' . (string)$cfg['repo'] . '/contents' . $suffix;
+}
+function backupSettingsGithubApiError(array $r, string $fallback): string {
+    $msg = trim((string)($r['json']['message'] ?? ''));
+    if ($msg !== '') return $msg;
+    $code = (int)($r['code'] ?? 0);
+    if ($code === 401) return 'توکن گیت‌هاب نامعتبر یا منقضی است (۴۰۱)';
+    if ($code === 403) return 'دسترسی گیت‌هاب رد شد (۴۰۳) — مجوز Contents را بررسی کنید';
+    return $fallback . ($code > 0 ? ' (HTTP ' . $code . ')' : '');
+}
+function backupSettingsGithubList(array $cfg): array {
+    $check = backupSettingsGithubConfig($cfg);
+    if (empty($check['ok'])) return $check;
+    $r = ghApi($check['token'], 'GET', backupSettingsGithubContentsUrl($check) . '?ref=' . rawurlencode($check['branch']));
+    /* نبودنِ پوشه پیش از اولین ذخیره، خطا نیست. */
+    if (!$r['ok'] && (int)($r['code'] ?? 0) === 404) return ['ok' => true, 'items' => []];
+    if (!$r['ok']) return ['ok' => false, 'error' => backupSettingsGithubApiError($r, 'خواندن فهرست تنظیمات از گیت‌هاب ناموفق بود')];
+    $items = [];
+    foreach ((array)$r['json'] as $it) {
+        $name = basename((string)($it['name'] ?? ''));
+        if (($it['type'] ?? '') !== 'file' || !backupSettingsGithubNameAllowed($name)) continue;
+        $items[] = ['name' => $name, 'size' => (int)($it['size'] ?? 0),
+            'sha' => (string)($it['sha'] ?? '')];
+    }
+    usort($items, static function ($a, $b): int {
+        if ($a['name'] === 'settings_latest.json') return -1;
+        if ($b['name'] === 'settings_latest.json') return 1;
+        return strcmp((string)$b['name'], (string)$a['name']);
+    });
+    return ['ok' => true, 'items' => $items];
+}
+function backupSettingsGithubReadBundle(array $cfg, string $name): array {
+    $check = backupSettingsGithubConfig($cfg);
+    if (empty($check['ok'])) return $check;
+    if (!backupSettingsGithubNameAllowed($name)) return ['ok' => false, 'error' => 'نام فایل تنظیمات گیت‌هاب معتبر نیست'];
+    $url = backupSettingsGithubContentsUrl($check, $name) . '?ref=' . rawurlencode($check['branch']);
+    $r = ghApi($check['token'], 'GET', $url);
+    if (!$r['ok']) return ['ok' => false, 'error' => backupSettingsGithubApiError($r, 'خواندن تنظیمات از گیت‌هاب ناموفق بود')];
+    $encoded = str_replace(["\r", "\n"], '', (string)($r['json']['content'] ?? ''));
+    /* پاسخِ Contents برای فایل‌های بزرگ ممکن است content نداشته باشد؛
+       blob API همان داده را سرورساید برمی‌گرداند و به مرورگر چیزی نمی‌رسد. */
+    if ($encoded === '' && !empty($r['json']['sha'])) {
+        $blob = ghApi($check['token'], 'GET',
+            'https://api.github.com/repos/' . $check['repo'] . '/git/blobs/' . rawurlencode((string)$r['json']['sha']));
+        if ($blob['ok']) $encoded = str_replace(["\r", "\n"], '', (string)($blob['json']['content'] ?? ''));
+    }
+    $raw = $encoded === '' ? false : b64dec($encoded);
+    $bundle = $raw === false ? null : json_decode((string)$raw, true);
+    if (!is_array($bundle) || empty($bundle['files'])) return ['ok' => false, 'error' => 'فایل گیت‌هاب بستهٔ تنظیمات معتبری نیست'];
+    return ['ok' => true, 'bundle' => $bundle];
+}
+function backupSettingsGithubBuildBundle(array $cfg, array $sections = []): array {
+    $dataCfg = $cfg;
+    $dataCfg['include_data'] = true;
+    $dataCfg['include_code'] = false;
+    $subs = backupExpandSections($sections);
+    $bundle = backupBuildBundle($dataCfg, true, $subs);
+    $bundle = backupApplySections($bundle, $sections);
+    $bundle['kind'] = 'settings-github';
+    $bundle['transfer'] = 'server-to-github';
+    return $bundle;
+}
+function backupSettingsGithubPushBundle(array $cfg, array $sections = []): array {
+    $check = backupSettingsGithubConfig($cfg);
+    if (empty($check['ok'])) return $check;
+    $bundle = backupSettingsGithubBuildBundle($cfg, $sections);
+    if (empty($bundle['files'])) return ['ok' => false, 'error' => 'هیچ تنظیمی برای ذخیره در گیت‌هاب پیدا نشد'];
+    $name = 'settings_latest.json';
+    $url = backupSettingsGithubContentsUrl($check, $name);
+    $cur = ghApi($check['token'], 'GET', $url . '?ref=' . rawurlencode($check['branch']));
+    $payload = json_encode($bundle, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if (!is_string($payload)) return ['ok' => false, 'error' => 'ساخت بستهٔ تنظیمات ناموفق بود'];
+    $body = ['message' => 'settings sync ' . $bundle['created_at_h'] . ' (v' . APP_VERSION . ')',
+        'content' => b64enc($payload), 'branch' => $check['branch']];
+    if (!empty($cur['json']['sha'])) $body['sha'] = (string)$cur['json']['sha'];
+    $r = ghApi($check['token'], 'PUT', $url, $body);
+    if (!$r['ok']) return ['ok' => false, 'error' => backupSettingsGithubApiError($r, 'ذخیرهٔ تنظیمات در گیت‌هاب ناموفق بود')];
+    return ['ok' => true, 'name' => $name,
+        'path' => trim(($check['path'] !== '' ? $check['path'] . '/' : '') . $name, '/'),
+        'files' => (int)($bundle['total_files'] ?? count($bundle['files'])),
+        'bytes' => (int)($bundle['total_bytes'] ?? 0),
+        'sha' => (string)($r['json']['content']['sha'] ?? $r['json']['commit']['sha'] ?? ''),
+        'html_url' => (string)($r['json']['content']['html_url'] ?? '')];
+}
+function backupSettingsGithubRestoreBundle(array $cfg, string $name, array $sections = []): array {
+    $read = backupSettingsGithubReadBundle($cfg, $name);
+    if (empty($read['ok'])) return $read;
+    $res = backupRestoreBundle((array)$read['bundle'], [], $sections);
+    if (empty($res['ok']) && empty($res['restored'])) {
+        $res['error'] = 'هیچ بخشی از بستهٔ گیت‌هاب بازیابی نشد';
+        return $res;
+    }
+    $res['from'] = 'github'; $res['name'] = $name;
+    $res['bundle_at'] = (string)($read['bundle']['created_at_h'] ?? '');
+    return $res;
+}
+function backupSettingsGithubLastLog(): array {
+    if (!is_file(BACKUP_LOG_FILE)) return [];
+    $log = json_decode((string)@file_get_contents(BACKUP_LOG_FILE), true);
+    if (!is_array($log)) return [];
+    for ($i = count($log) - 1; $i >= 0; $i--) {
+        if (in_array((string)($log[$i]['settings_github'] ?? ''), ['push', 'restore'], true)) return (array)$log[$i];
+    }
+    return [];
 }
 
 function backupLog(array $row): void {
@@ -56108,6 +56316,38 @@ if (isset($_GET['selftest'])) {
         (int)($__storefrontQtyShip767['summary']['shipping_cost'] ?? 0) === 30000
         &&(int)($__storefrontQtyShip767['summary']['net_profit'] ?? 0) === 390000
         &&(int)($__storefrontQtyShip767['rows'][0]['shipping_cost_total'] ?? 0) === 30000);
+    /* v10.768: تنظیمات بدون دانلود/آپلود مرورگر، مستقیم از سرور با GitHub همگام می‌شود. */
+    $__ghCfgBad768 = backupSettingsGithubConfig(['repo'=>'owner/repo','branch'=>'main','path'=>'backups','token'=>'']);
+    $__ghCfgGood768 = backupSettingsGithubConfig(['repo'=>'owner/repo','branch'=>'main','path'=>'backups','token'=>'test']);
+    $add('10.768','نام و مسیر فایل تنظیمات گیت‌هاب محدود و امن است',
+        function_exists('backupSettingsGithubNameAllowed')
+        &&backupSettingsGithubNameAllowed('settings_latest.json')
+        &&backupSettingsGithubNameAllowed('settings_20261210_123456.json')
+        &&!backupSettingsGithubNameAllowed('../settings_latest.json')
+        &&!backupSettingsGithubNameAllowed('backup_latest.json')
+        &&backupSettingsGithubContentsUrl(['repo'=>'owner/repo','path'=>'backups'],'settings_latest.json')
+            === 'https://api.github.com/repos/owner/repo/contents/backups/settings_latest.json');
+    $add('10.768','بستهٔ تنظیمات گیت‌هاب فقط دادهٔ انتخاب‌شده و بدون کد ساخته می‌شود',
+        function_exists('backupSettingsGithubBuildBundle')
+        &&function_exists('backupSettingsGithubConfig')
+        &&empty($__ghCfgBad768['ok'])
+        &&!empty($__ghCfgGood768['ok'])
+        &&strpos($selfSrc,"\$bundle['kind'] = 'settings-github'")!==false
+        &&strpos($selfSrc,"\$bundle['transfer'] = 'server-to-github'")!==false
+        &&strpos($selfSrc,"action'] ?? '') === 'settings_github_push'")!==false
+        &&strpos($selfSrc,"action'] ?? '') === 'settings_github_restore'")!==false);
+    /* تکه‌تکه‌سازیِ needleهای ممنوع لازم است: خودآزمون نباید با دیدنِ نامِ
+       همین بررسی در سورس، نبودِ رابطِ فایل را به‌اشتباه سبز کند. */
+    $sxFileNeedle768 = 'id="sx' . 'File"';
+    $sxDownloadNeedle768 = 'onclick="sxDownload' . 'All()"';
+    $sxRestoreNeedle768 = 'onclick="sxRestore' . 'All()"';
+    $add('10.768','بخش ذخیره/بازیابی دیگر فایل تنظیمات را به مرورگر نمی‌دهد',
+        strpos($selfSrc,'id="sxGithubBox"')!==false
+        &&strpos($selfSrc,'function sxGithubPush')!==false
+        &&strpos($selfSrc,'function sxGithubRestore')!==false
+        &&strpos($selfSrc,$sxFileNeedle768)===false
+        &&strpos($selfSrc,$sxDownloadNeedle768)===false
+        &&strpos($selfSrc,$sxRestoreNeedle768)===false);
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -57100,14 +57340,17 @@ if (isset($_GET['selftest'])) {
 
     /* ---------- v9.59: ذخیره و بازیابی همهٔ تنظیمات (بالای منوی تنظیمات) ---------- */
     $add('9.59', 'بخش «ذخیره و بازیابی همهٔ تنظیمات» در بالای منوی تنظیمات اضافه شده',
-         (strpos($selfSrc, 'id="sxDownloadAll"') !== false || strpos($selfSrc, 'sxDownloadAll()') !== false)
-         && strpos($selfSrc, 'sxRestoreAll()') !== false);
+         strpos($selfSrc, 'id="sxGithubBox"') !== false
+         && strpos($selfSrc, 'sxGithubPush()') !== false
+         && strpos($selfSrc, 'sxGithubRestore(') !== false);
     $add('9.59', 'اندپوینتِ دانلود مستقیمِ همهٔ داده‌ها (backup_export)',
          strpos($selfSrc, 'if (isset($_GET[\'backup_export\']))') !== false
          && strpos($selfSrc, "'kind' => 'settings-export'") !== false);
-    $add('9.59', 'دانلود و بازیابی همهٔ داده‌ها از طریق فایل‌های JS',
-         strpos($selfSrc, 'function sxDownloadAll') !== false
-         && strpos($selfSrc, 'function sxRestoreAll') !== false);
+    $add('9.59', 'انتقال و بازیابی همهٔ داده‌ها از طریق گیت‌هاب و بدون فایلِ مرورگر',
+         strpos($selfSrc, 'function sxGithubPush') !== false
+         && strpos($selfSrc, 'function sxGithubRestore') !== false
+         && strpos($selfSrc, "action','settings_github_push") !== false
+         && strpos($selfSrc, "action','settings_github_restore") !== false);
 
     /* ---------- v9.60: تب‌بندیِ بخش هوش مصنوعی ---------- */
     $add('9.60', 'بخش هوش مصنوعی تب‌دار شده است (ارائه‌دهنده/تست/مدل/کاندید/اتصال)',
@@ -59309,8 +59552,9 @@ if (isset($_GET['selftest'])) {
          strpos($selfSrc, 'id="sxPicker"') !== false
       && strpos($selfSrc, 'id="sxSecList"') !== false
       && strpos($selfSrc, 'function sxTogglePicker') !== false
-      && strpos($selfSrc, 'function sxInspectFile') !== false
-      && strpos($selfSrc, 'onchange="sxInspectFile()"') !== false);
+      && strpos($selfSrc, 'function sxGithubPush') !== false
+      && strpos($selfSrc, 'function sxGithubRestore') !== false
+      && strpos($selfSrc, 'id="sx' . 'File"') === false);
     $add('10.13', 'هر سه دکمهٔ بازیابی از همان انتخابِ مشترک استفاده می‌کنند',
          substr_count($selfSrc, 'bkSecAppend(fd)') >= 2
       && strpos($selfSrc, "if(sel)fd.append('sections',sel)") !== false);
@@ -106990,14 +107234,14 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 <div id="omPagerWrap" style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px"></div>
 </div></div>
 
-<!-- v9.59: ذخیره (دانلود) و بازیابی همهٔ تنظیمات — برای جابه‌جایی/نوسازی هاست یا PaaS -->
+<!-- v10.768: ذخیره و بازیابی مستقیم تنظیمات روی گیت‌هاب، بدون عبور فایل از مرورگر -->
 <div class="smenu">
-<div class="smenu-hdr" style="background:linear-gradient(90deg,#134e4a,#0f172a)" onclick="toggleSmenu(this)"><h3>💾 ذخیره و بازیابی همهٔ تنظیمات</h3><span class="cst off" id="sxBadge">—</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" style="background:linear-gradient(90deg,#134e4a,#0f172a)" onclick="toggleSmenu(this);sxGithubStatus()"><h3>💾 ذخیره و بازیابی همهٔ تنظیمات</h3><span class="cst off" id="sxBadge">—</span><span class="arrow">▼</span></div>
 <div class="smenu-body" style="padding:0">
 <div style="font-size:10.5px;color:#94a3b8;line-height:1.8;background:#0f172a;border:1px solid #334155;border-radius:8px;padding:8px 10px;margin-bottom:10px">
 همهٔ داده‌های این نصب — <b>پروفایل‌ها، تنظیمات اتصال، صف‌ها، حافظهٔ یادگیری دسته‌بندی، قواعد پاسخ خودکار و...</b> —
-را در یک فایل <code style="direction:ltr">settings_*.json</code> دانلود کنید و بعد از نوسازیِ هاست/سرور/PaaS
-با همین یک فایل دوباره بارگذاری کنید. <b style="color:#fbbf24">این فایل حاوی کلیدها و داده‌های شماست؛ آن را امن نگه دارید.</b>
+مستقیماً بین همین سرور و گیت‌هاب همگام می‌شوند. فایل JSON هرگز در مرورگر دانلود یا از رایانهٔ شما آپلود نمی‌شود؛ بنابراین انتقالِ دستی و مصرفِ اینترنتِ دستگاه حذف می‌شود.
+<b style="color:#fbbf24">مخزن را خصوصی نگه دارید؛ بسته می‌تواند کلیدها و داده‌های اتصال داشته باشد.</b>
 </div>
 <!-- v10.13 (۲۶): انتخابگرِ بخش/زیربخش، مشترک بین برون‌ریزی و درون‌ریزی -->
 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
@@ -107015,17 +107259,18 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 <div id="sxSecList" style="font-size:11px">در حال بارگذاری…</div>
 </div>
-<div class="cact" style="margin-top:0">
-<button class="btn btn-green" onclick="sxDownloadAll()" style="flex:1">⬇ دانلود تنظیمات و پروفایل‌ها</button>
+<div id="sxGithubBox" style="background:#0f172a;border:1px solid #0e7490;border-radius:8px;padding:9px 10px;margin-top:8px">
+<div style="font-size:11px;color:#67e8f9;font-weight:800;margin-bottom:4px">☁️ انتقال مستقیم سرور ↔ گیت‌هاب</div>
+<div id="sxGithubConfig" style="font-size:10px;color:#94a3b8;line-height:1.8">در حال خواندن تنظیمات مقصد…</div>
+<div class="cact" style="margin-top:8px;gap:6px">
+<button class="btn btn-green" onclick="sxGithubPush()" style="flex:1;font-size:11px">⬆ آپلود مستقیم به گیت‌هاب</button>
+<button class="btn btn-cyan" onclick="sxGithubList()" style="flex:1;font-size:11px">☁️ فهرست و بازیابی از گیت‌هاب</button>
 </div>
-<div style="display:flex;gap:6px;align-items:center;margin-top:8px">
-<input type="file" id="sxFile" accept=".json" style="flex:1;font-size:10px" onchange="sxInspectFile()">
-<button class="btn btn-orange" onclick="sxRestoreAll()" style="flex:0 0 auto;font-size:11px">♻️ بارگذاری و بازیابی</button>
+<div id="sxGithubList" style="font-size:10.5px;margin-top:8px"></div>
 </div>
 <div style="font-size:10px;color:#64748b;margin-top:6px;line-height:1.7">
-پس از انتخابِ فایل، فهرستِ بالا به «آنچه واقعاً داخلِ همان فایل هست» به‌روز می‌شود تا آگاهانه تیک بزنید.
-بازیابی فایلِ فعلی را جایگزین می‌کند؛ از هر فایلِ عوض‌شده یک کپی <code style="direction:ltr">.before-restore</code> کنارش می‌ماند.
-بعد از بازیابی، صفحه را رفرش کنید.
+«آپلود» و «بازیابی» فقط روی سرور انجام می‌شود و مرورگر صرفاً وضعیت کوتاه عملیات را می‌گیرد؛ هیچ فایلِ تنظیماتی روی رایانهٔ شما ساخته یا انتخاب نمی‌شود.
+بازیابی، فایل‌های انتخاب‌شده را جایگزین می‌کند و نسخهٔ قبلی هر فایل را با پسوند <code style="direction:ltr">.before-restore</code> کنار آن نگه می‌دارد.
 </div>
 <div class="status" id="sxStatus" style="margin-top:8px;text-align:center">—</div>
 </div>
@@ -118112,6 +118357,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.768', t:'☁️ همگام‌سازی مستقیم همهٔ تنظیمات با گیت‌هاب بدون دانلود/آپلود مرورگر', items:[
+    'بخش «ذخیره و بازیابی همهٔ تنظیمات» اکنون بستهٔ تنظیمات را روی خودِ سرور می‌سازد و مستقیماً در فایل settings_latest.json گیت‌هاب ذخیره می‌کند؛ نسخه‌های تکراری ساخته نمی‌شوند.',
+    'بازیابی نیز مستقیماً از گیت‌هاب روی همین سرور انجام می‌شود؛ مرورگر هیچ فایل JSON را دانلود نمی‌کند و فایل دستی از رایانه نیز لازم نیست. فقط فهرست و نتیجهٔ کوتاه عملیات به مرورگر می‌رسد.',
+    'انتخاب بخش‌ها، نگهداری نسخهٔ .before-restore، حذف بلوک‌های تصویرِ base64 و اعتبارسنجی نام فایل/مسیر حفظ شده است؛ توکن از پاسخ رابط نمایش داده نمی‌شود و ارتباط سرور با GitHub اعتبارسنجی TLS دارد.'
+  ]},
   {v:'10.767', t:'🧮 اصلاح سود سفارش‌های چندتایی: ضرب هزینهٔ خرید در تعداد و افزودن ارسال کل', items:[
     'در «استعلام وضعیت واجد شرایط بودن سفارش»، هزینهٔ خرید واحد اکنون در تعداد ضرب می‌شود و کارمزد نیز به‌صورت کلِ همهٔ واحدها محاسبه می‌گردد.',
     'هزینهٔ ارسال خرید یک‌بار برای کل سفارش خوانده و در سود کل اضافه می‌شود؛ سهم ارسال هر واحد، خرید مؤثر، سود ردیف و جمع‌های نهایی همگی با همان مبنا نمایش داده می‌شوند.',
@@ -129249,80 +129499,77 @@ function sxPickOnlyPresent(){
     SX_SECS.forEach(s=>(s.subs||[]).forEach(x=>{SX_ON[x.id]=!!x.exists;}));
     sxRenderSections();
 }
-/* فایلی که کاربر انتخاب می‌کند را می‌کاود تا تیک‌ها با محتوای واقعیِ
-   همان بسته هم‌راستا شوند — نه با دادهٔ این نصب. */
-function sxInspectFile(){
-    const f=($('sxFile')||{}).files;
-    if(!f||!f.length){SX_MODE='local';sxLoadSections();return;}
-    const fd=new FormData();
-    fd.append('action','backup_inspect');
-    fd.append('file',f[0]);
-    sxSet('⏳ در حال خواندنِ فایل...','#67e8f9');
-    fetch('',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{
-        if(!d||!d.ok){sxSet('❌ '+esc((d&&d.error)||'فایل خوانده نشد'),'#f87171');return;}
-        SX_SECS=d.sections||[];SX_MODE='bundle';
-        SX_SECS.forEach(s=>(s.subs||[]).forEach(x=>{SX_ON[x.id]=!!x.exists;}));
-        sxRenderSections();
-        const p=$('sxPicker');if(p)p.classList.remove('hidden');
-        const when=d.created_at_h?(' — ساختِ '+esc(d.created_at_h)):'';
-        sxSet('📄 فایل خوانده شد: '+toFa(sxSecCount())+' بخش داخلش هست'+when+' — تیک‌ها را بررسی کنید','#67e8f9');
-    }).catch(()=>sxSet('❌ خطای شبکه هنگام خواندنِ فایل','#f87171'));
+/* v10.768: همگام‌سازیِ ابریِ سرورساید. هیچ فایلِ تنظیماتی به fetch
+   مرورگر داده نمی‌شود؛ فقط شناسهٔ بخش‌ها و نتیجهٔ کوتاه رفت‌وبرگشت می‌کند. */
+function sxGithubSections(){
+    if(typeof SX_SECS==='undefined'||!SX_SECS.length)return '';
+    return sxSel();
 }
-
-/* v9.59: «دانلود همهٔ تنظیمات و پروفایل‌ها» از بالای منوی تنظیمات
-   v10.13 (۲۶): بخش‌های انتخاب‌شده به سرور فرستاده می‌شود */
-function sxDownloadAll(){
-    if(SX_SECS.length&&sxSecCount()===0){showToast('هیچ بخشی انتخاب نشده',1);return;}
-    const sel=SX_SECS.length?sxSel():'';
-    sxSet('⏳ در حال بسته‌بندی داده‌ها...','#67e8f9');
-    fetch('?backup_export=1'+(sel?'&sections='+encodeURIComponent(sel):'')).then(r=>{
-        if(!r.ok)return r.json().then(d=>{throw new Error((d&&d.error)||('HTTP '+r.status));});
-        const cd=r.headers.get('Content-Disposition')||'';
-        const m=cd.match(/filename="?([^";]+)"?/);
-        const name=(m&&m[1])?m[1]:('settings_'+Date.now()+'.json');
-        return r.blob().then(b=>{return {blob:b,name:name};});
-    }).then(({blob,name})=>{
-        const url=URL.createObjectURL(blob);
-        const a=document.createElement('a');
-        a.href=url;a.download=name;
-        document.body.appendChild(a);a.click();
-        document.body.removeChild(a);URL.revokeObjectURL(url);
-        const partial=(SX_SECS.length&&sxSecCount()<sxSecTotal())?(' ('+toFa(sxSecCount())+' بخشِ منتخب)'):'';
-        sxSet('✅ دانلود شد: <code style="direction:ltr">'+esc(name)+'</code>'+partial+' — آن را امن نگه دارید','#4ade80');
-        showToast('✅ فایل تنظیمات دانلود شد');
-    }).catch(e=>sxSet('❌ '+esc(e.message||'خطا'),'#f87171'));
+function sxGithubStatus(){
+    const box=$('sxGithubConfig');
+    if(!box||box.dataset.loading==='1')return;
+    box.dataset.loading='1';
+    fetch('?settings_github_status=1&_='+Date.now(),{cache:'no-store',credentials:'same-origin'})
+      .then(r=>r.json()).then(d=>{
+        box.dataset.loading='0';
+        const c=d&&d.config||{},badge=$('sxBadge');
+        if(badge){badge.textContent=d&&d.configured?'گیت‌هاب آماده':'گیت‌هاب تنظیم نیست';badge.className='cst '+(d&&d.configured?'on':'off');}
+        if(!d||!d.configured){
+            box.innerHTML='<span style="color:#fbbf24">⚠️ '+esc((d&&d.error)||'مخزن یا توکن گیت‌هاب تنظیم نشده')+'</span><br><span style="color:#64748b">ابتدا در «نسخهٔ کد → منبع و نصب‌کننده» مخزن و توکن را ذخیره کنید.</span>';
+            return;
+        }
+        const path=(c.path?c.path+'/':'')+(c.file||'settings_latest.json');
+        const last=d.last&&d.last.settings_github?(' · آخرین عملیات: '+(d.last.settings_github==='push'?'آپلود':'بازیابی')+' '+esc(d.last.at_h||'')):'';
+        box.innerHTML='<span style="color:#64748b">مخزن:</span> <code dir="ltr">'+esc(c.repo||'—')+'</code>'
+          +' · <span style="color:#64748b">برنچ:</span> <code dir="ltr">'+esc(c.branch||'—')+'</code><br>'
+          +'<span style="color:#64748b">مسیر فایل:</span> <code dir="ltr">'+esc(path)+'</code>'
+          +' · '+(c.has_token?'<span style="color:#4ade80">توکن آماده است</span>':'<span style="color:#fbbf24">توکن خالی است</span>')+last;
+      }).catch(()=>{box.dataset.loading='0';box.innerHTML='<span style="color:#f87171">❌ وضعیت گیت‌هاب خوانده نشد</span>';});
 }
-/* v9.59: «بارگذاری و بازیابی» از بالای منوی تنظیمات
-   v10.13 (۲۶): فقط بخش‌های تیک‌خورده نوشته می‌شوند و متنِ تأیید دقیقاً
-   می‌گوید چه چیزی جایگزین می‌شود — «همه‌چیز» یک تأییدِ ترسناک است که
-   کاربر بی‌فکر می‌زند؛ فهرستِ صریح این‌طور نیست. */
-function sxRestoreAll(){
-    const f=($('sxFile')||{}).files;
-    if(!f||!f.length){showToast('اول فایل تنظیمات را انتخاب کنید',1);return;}
+function sxGithubPush(){
+    if(SX_SECS.length&&sxSecCount()===0){showToast('هیچ بخشی برای ذخیره انتخاب نشده',1);return;}
+    const sel=sxGithubSections();
+    if(!confirm('تنظیمات انتخاب‌شده مستقیماً از همین سرور در فایل settings_latest.json گیت‌هاب جایگزین شود؟\n\nفایل از مرورگر دانلود نمی‌شود و فقط سرور با گیت‌هاب ارتباط می‌گیرد.'))return;
+    const fd=new FormData();fd.append('action','settings_github_push');if(sel)fd.append('sections',sel);
+    sxSet('⏳ در حال ساخت و آپلود مستقیم روی گیت‌هاب...','#67e8f9');
+    fetch('',{method:'POST',body:fd,cache:'no-store',credentials:'same-origin'}).then(r=>r.json()).then(d=>{
+        if(!d||!d.ok){sxSet('❌ '+esc((d&&d.error)||'آپلود گیت‌هاب ناموفق بود'),'#f87171');return;}
+        sxSet('✅ '+toFa(d.files||0)+' فایل، '+sxHuman(d.bytes||0)+' مستقیماً روی گیت‌هاب ذخیره شد — '+esc(d.path||d.name||'settings_latest.json'),'#4ade80');
+        showToast('✅ تنظیمات مستقیم روی گیت‌هاب ذخیره شد');
+        sxGithubStatus();sxGithubList(false);
+    }).catch(()=>sxSet('❌ خطای شبکه در ارتباط با سرور','#f87171'));
+}
+function sxGithubList(showStatus=true){
+    if(showStatus)sxSet('⏳ در حال خواندن فهرست تنظیمات از گیت‌هاب...','#67e8f9');
+    fetch('?settings_github_list=1&_='+Date.now(),{cache:'no-store',credentials:'same-origin'}).then(r=>r.json()).then(d=>{
+        if(!d||!d.ok){sxSet('❌ '+esc((d&&d.error)||'فهرست گیت‌هاب خوانده نشد'),'#f87171');return;}
+        const box=$('sxGithubList');if(!box)return;
+        const items=d.items||[];
+        box.innerHTML='<div style="color:#67e8f9;font-size:10.5px;margin-bottom:5px">☁️ نسخه‌های موجود روی گیت‌هاب — بازیابی مستقیم روی همین سرور:</div>'
+          +(items.length?items.map(f=>'<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;background:#08101e;border:1px solid #334155;border-radius:7px;padding:6px 8px;margin-bottom:4px">'
+            +'<div><code dir="ltr" style="font-size:10px">'+esc(f.name)+'</code><br><span style="color:#64748b;font-size:9.5px">'+sxHuman(f.size||0)+'</span></div>'
+            +'<button class="btn btn-orange" style="font-size:9.5px;padding:3px 8px" onclick="sxGithubRestore(\''+esc(f.name)+'\')">♻️ بازیابی مستقیم</button></div>').join('')
+            :'<span style="color:#64748b">هنوز settings_latest.json روی گیت‌هاب نیست؛ ابتدا «آپلود مستقیم» را بزنید.</span>');
+        if(showStatus)sxSet('✅ '+toFa(items.length)+' نسخهٔ تنظیمات روی گیت‌هاب پیدا شد','#4ade80');
+    }).catch(()=>sxSet('❌ خطای شبکه در خواندن گیت‌هاب','#f87171'));
+}
+function sxGithubRestore(name){
+    if(!backupSettingsNameSafe(name))return;
     if(SX_SECS.length&&sxSecCount()===0){showToast('هیچ بخشی برای بازیابی انتخاب نشده',1);return;}
-    const sel=SX_SECS.length?sxSel():'';
-    let what='همهٔ تنظیمات و پروفایل‌ها';
-    if(sel){
-        const names=[];
-        SX_SECS.forEach(s=>(s.subs||[]).forEach(x=>{if(SX_ON[x.id])names.push('• '+x.title);}));
-        what='این بخش‌ها:\n'+names.join('\n');
-    }
-    if(!confirm(what+'\n\nاز این فایل بارگذاری و جایگزین شوند؟\nبخش‌های تیک‌نخورده دست‌نخورده می‌مانند و از هر فایلِ عوض‌شده یک کپی .before-restore کنارش می‌ماند.'))return;
-    const fd=new FormData();
-    fd.append('action','backup_restore');
-    fd.append('source','upload');
-    fd.append('file',f[0]);
-    if(sel)fd.append('sections',sel);
-    sxSet('⏳ در حال بارگذاری و بازیابی...','#67e8f9');
-    fetch('',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{
-        if(!d||!d.ok){sxSet('❌ '+esc((d&&d.error)||'بازیابی نشد'),'#f87171');return;}
-        const mg=(d.merged||[]).length?(' ('+toFa((d.merged||[]).length)+' فایل ادغام شد تا بقیهٔ داده‌ها نپرد)'):'';
-        const pc=d.profile_count!==undefined?(' · <b>'+toFa(d.profile_count)+' پروفایل بازیابی شد</b>'):'';
-        sxSet('✅ '+toFa((d.restored||[]).length)+' فایل بارگذاری شد'+pc+mg+' — صفحه را رفرش کنید','#4ade80');
-        showToast('✅ تنظیمات بازیابی شد — صفحه را رفرش کنید');
-        setTimeout(()=>location.reload(),1600);
-    }).catch(()=>sxSet('❌ خطای شبکه','#f87171'));
+    const sel=sxGithubSections();
+    if(!confirm('تنظیمات از «'+name+'» مستقیماً از گیت‌هاب روی همین سرور بازیابی شود؟\n\nبخش‌های انتخاب‌شده جایگزین می‌شوند؛ فایل فعلیِ هر بخش با پسوند .before-restore حفظ می‌شود.'))return;
+    const fd=new FormData();fd.append('action','settings_github_restore');fd.append('name',name);if(sel)fd.append('sections',sel);
+    sxSet('⏳ در حال خواندن و بازیابی مستقیم از گیت‌هاب...','#67e8f9');
+    fetch('',{method:'POST',body:fd,cache:'no-store',credentials:'same-origin'}).then(r=>r.json()).then(d=>{
+        if(!d||!d.ok){sxSet('❌ '+esc((d&&d.error)||'بازیابی گیت‌هاب ناموفق بود'),'#f87171');return;}
+        const pc=d.profile_count!==undefined?(' · '+toFa(d.profile_count)+' پروفایل'):'';
+        sxSet('✅ '+toFa((d.restored||[]).length)+' فایل مستقیماً از گیت‌هاب بازیابی شد'+pc+' — صفحه رفرش می‌شود','#4ade80');
+        showToast('✅ تنظیمات از گیت‌هاب بازیابی شد — صفحه رفرش می‌شود');
+        setTimeout(()=>location.reload(),1400);
+    }).catch(()=>sxSet('❌ خطای شبکه در بازیابی گیت‌هاب','#f87171'));
 }
+function backupSettingsNameSafe(name){return /^settings_(?:latest|[0-9]{8}_[0-9]{6})\.json$/.test(String(name||''));}
+
 function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span style="color:'+color+'">'+m+'</span>'):m;}
 
 function renderChangelog(){
