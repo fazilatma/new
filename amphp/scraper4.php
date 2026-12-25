@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.773';
+const APP_VERSION = '10.774';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -18575,7 +18575,10 @@ function emallsPhpStreamFetch(string $url, int $timeout = 25): array {
     $ctx=stream_context_create(['http'=>['method'=>'GET','timeout'=>$timeout,'follow_location'=>1,'max_redirects'=>5,
         'ignore_errors'=>true,'protocol_version'=>1.1,'user_agent'=>'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/141.0.0.0 Safari/537.36','header'=>$headers],
         'ssl'=>$ssl]);
-    $http_response_header=[];$body=@file_get_contents($url,false,$ctx);$resp=$http_response_header;
+    $body=@file_get_contents($url,false,$ctx);
+    $resp=function_exists('http_get_last_response_headers')
+        ? (array)@http_get_last_response_headers()
+        : (isset($http_response_header)&&is_array($http_response_header)?$http_response_header:[]);
     $code=0;foreach((array)$resp as $line)if(preg_match('~^HTTP/\S+\s+(\d{3})~i',(string)$line,$m))$code=(int)$m[1];
     $err=error_get_last();$ok=$body!==false&&$code>=200&&$code<400;
     return ['ok'=>$ok,'error'=>$ok?'':(string)($err['message']??'PHP stream Empty'),'code'=>$code,
@@ -40293,8 +40296,9 @@ function ghApi(string $token, string $method, string $url, ?array $body = null):
                 'allow_self_signed' => false],
         ]);
         $raw = @file_get_contents($url, false, $ctx);
-        $headers = isset($http_response_header) && is_array($http_response_header)
-            ? $http_response_header : [];
+        $headers = function_exists('http_get_last_response_headers')
+            ? (array)@http_get_last_response_headers()
+            : (isset($http_response_header) && is_array($http_response_header) ? $http_response_header : []);
         $code = 0;
         foreach ($headers as $line) {
             if (preg_match('~^HTTP/[^ ]+\\s+(\\d{3})~i', (string)$line, $m)) $code = (int)$m[1];
@@ -56705,6 +56709,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'sxGithubJobRemember')!==false
         &&strpos($selfSrc,'settingsGithubProcessQueue($_cronVisualKind')!==false
         &&version_compare(APP_VERSION,'10.773','>='));
+    $add('10.774','پاسخ endpointهای GitHub روی PHP جدید با noticeهای header آلوده نمی‌شود',
+        strpos($selfSrc,'http_get_last_response_headers')!==false
+        &&version_compare(APP_VERSION,'10.774','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -118742,6 +118749,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.774', t:'🛠️ پاسخ JSON تمیزِ صف GitHub روی PHP جدید', items:[
+    'خواندن headerهای PHP Streams با API جدیدِ PHP انجام می‌شود تا noticeهای deprecation قبل از پاسخ JSON ننشینند و وضعیت job قابل‌خواندن بماند.'
+  ]},
   {v:'10.773', t:'🔁 صف سرورساید و تلاش مجدد کرانی برای انتقال تنظیمات با GitHub', items:[
     'دکمه‌های آپلود، فهرست‌خوانی و بازیابی دیگر منتظر ارتباط طولانی مرورگر نمی‌مانند؛ فقط یک کار پایدار روی سرور ثبت می‌کنند و مرورگر می‌تواند بسته شود.',
     'کران داخلی یا خارجی هر بار یک کار را برمی‌دارد و تا موفقیت دوباره تلاش می‌کند؛ خطاها، تعداد تلاش، نوبت بعدی و نتیجه در صف ذخیره می‌شود و پس از رفرش هم قابل پیگیری است.'
