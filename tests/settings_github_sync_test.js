@@ -15,7 +15,7 @@ const mustContain = needles => needles.forEach(needle => {
   assert.ok(source.includes(needle), `missing source contract: ${needle}`);
 });
 
-assert.match(source, /const APP_VERSION = '10\.769';/);
+assert.match(source, /const APP_VERSION = '10\.770';/);
 mustContain([
   "isset($_GET['settings_github_status'])",
   "isset($_GET['settings_github_list'])",
@@ -33,6 +33,9 @@ mustContain([
   'function backupSettingsGithubPublicConfig',
   'CURLOPT_SSL_VERIFYPEER => 1',
   'CURLOPT_SSL_VERIFYHOST => 2',
+  'Content-Type: application/json',
+  'curl_extension_missing_and_allow_url_fopen_disabled',
+  'api.github.com برقرار نشد',
 ]);
 assert.match(source, /settings_github_status[\s\S]{0,900}backupSettingsGithubPublicConfig/);
 assert.match(source, /settings_github_list[\s\S]{0,900}backupSettingsGithubPublicConfig/);

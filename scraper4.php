@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.769';
+const APP_VERSION = '10.770';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -40238,11 +40238,51 @@ function backupFileList(array $cfg, array $subs = []): array {
 
 /** درخواست به API گیت‌هاب */
 function ghApi(string $token, string $method, string $url, ?array $body = null): array {
-    $ch = curl_init($url);
     $hdr = ['Accept: application/vnd.github+json',
             'User-Agent: scraper-backup',
             'X-GitHub-Api-Version: 2022-11-28'];
     if ($token !== '') $hdr[] = 'Authorization: Bearer ' . $token;
+    $payload = null;
+    if ($body !== null) {
+        $payload = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (!is_string($payload)) {
+            return ['ok' => false, 'code' => 0, 'json' => [], 'raw' => '',
+                    'error' => 'ساخت JSON درخواست گیت‌هاب ناموفق بود'];
+        }
+        /* GitHub rejects PUT requests that carry JSON while advertising the
+           default form-encoded content type used by libcurl for strings. */
+        $hdr[] = 'Content-Type: application/json';
+    }
+
+    /* cURL is preferred, but some shared hosts (including common Iranian
+       panels) disable the extension. Keep the same strict TLS policy and use
+       PHP streams as a compatible fallback instead of producing a fatal error. */
+    if (!function_exists('curl_init')) {
+        if (!ini_get('allow_url_fopen')) {
+            return ['ok' => false, 'code' => 0, 'json' => [], 'raw' => '',
+                    'error' => 'curl_extension_missing_and_allow_url_fopen_disabled'];
+        }
+        $ctx = stream_context_create([
+            'http' => ['method' => $method, 'timeout' => 45, 'ignore_errors' => true,
+                'header' => implode("\r\n", $hdr), 'content' => $payload ?? ''],
+            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true,
+                'allow_self_signed' => false],
+        ]);
+        $raw = @file_get_contents($url, false, $ctx);
+        $headers = isset($http_response_header) && is_array($http_response_header)
+            ? $http_response_header : [];
+        $code = 0;
+        foreach ($headers as $line) {
+            if (preg_match('~^HTTP/[^ ]+\\s+(\\d{3})~i', (string)$line, $m)) $code = (int)$m[1];
+        }
+        $rawText = $raw === false ? '' : (string)$raw;
+        $j = json_decode($rawText, true);
+        return ['ok' => $raw !== false && $code >= 200 && $code < 300,
+                'code' => $code, 'json' => is_array($j) ? $j : [], 'raw' => $rawText,
+                'error' => $raw === false ? 'stream_http_request_failed' : ''];
+    }
+
+    $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => 1, CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_HTTPHEADER => $hdr, CURLOPT_TIMEOUT => 45,
@@ -40252,7 +40292,7 @@ function ghApi(string $token, string $method, string $url, ?array $body = null):
         CURLOPT_SSL_VERIFYPEER => 1,
         CURLOPT_SSL_VERIFYHOST => 2,
     ]);
-    if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_UNESCAPED_UNICODE));
+    if ($payload !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
     $raw = curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $err = curl_error($ch);
@@ -40369,6 +40409,10 @@ function backupSettingsGithubApiError(array $r, string $fallback): string {
     $code = (int)($r['code'] ?? 0);
     if ($code === 401) return 'توکن گیت‌هاب نامعتبر یا منقضی است (۴۰۱)';
     if ($code === 403) return 'دسترسی گیت‌هاب رد شد (۴۰۳) — مجوز Contents را بررسی کنید';
+    $transport = trim((string)($r['error'] ?? ''));
+    if ($code === 0 && $transport !== '') {
+        return $fallback . ' — ارتباط سرور با api.github.com برقرار نشد: ' . $transport;
+    }
     return $fallback . ($code > 0 ? ' (HTTP ' . $code . ')' : '');
 }
 function backupSettingsGithubList(array $cfg): array {
@@ -56352,6 +56396,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"backup_export=1")!==false
         &&strpos($selfSrc,"source','upload")!==false
         &&version_compare(APP_VERSION,'10.769','>='));
+    $add('10.770','درخواست آپلود GitHub نوع JSON و مسیر جایگزینِ هاست‌های بدون cURL را دارد',
+        strpos($selfSrc,"Content-Type: application/json")!==false
+        &&strpos($selfSrc,'curl_extension_missing_and_allow_url_fopen_disabled')!==false
+        &&strpos($selfSrc,'verify_peer_name')!==false
+        &&strpos($selfSrc,'api.github.com برقرار نشد')!==false
+        &&version_compare(APP_VERSION,'10.770','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -118376,6 +118426,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.770', t:'🔧 رفع خطای آپلود مستقیم تنظیمات به GitHub روی هاست‌های محدود', items:[
+    'در درخواست‌های PUT به API گیت‌هاب اکنون Content-Type صریحِ application/json ارسال می‌شود؛ بعضی هاست‌ها بدون آن درخواست آپلود را رد می‌کردند.',
+    'اگر cURL روی هاست نصب نباشد، ارتباط امن با API از مسیر جایگزینِ PHP Streams انجام می‌شود و خطای واقعیِ اتصال نیز به‌صورت قابل‌تشخیص نمایش داده می‌شود.'
+  ]},
   {v:'10.769', t:'↔️ بازگشت مسیر دستیِ دانلود/آپلود تنظیمات در کنار همگام‌سازی مستقیم GitHub', items:[
     'مسیر مستقیم GitHub همچنان روش اصلی است و بسته را بدون عبور از مرورگر بین سرور و GitHub جابه‌جا می‌کند.',
     'دکمه‌های قدیمی دانلود و انتخاب فایل JSON دوباره در همان بخش «ذخیره و بازیابی همهٔ تنظیمات» قرار گرفتند؛ انتخاب بخش‌ها، کاوش بسته، بازیابی گزینشی و نسخهٔ .before-restore حفظ شده‌اند.'
