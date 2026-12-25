@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.775';
+const APP_VERSION = '10.776';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -31713,8 +31713,11 @@ echo json_encode(['ok'=>false,'error'=>'فایلی انتخاب نشده یا خ
 $tmpPath = $_FILES['importFile']['tmp_name'];
 $origName = $_FILES['importFile']['name'];
 $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
-if (!in_array($ext, ['csv','xls','xlsx','xml'])) {
-echo json_encode(['ok'=>false,'error'=>'فرمت فایل پشتیبانی نمی‌شود. CSV, XLS, XLSX مجاز است.'], JSON_UNESCAPED_UNICODE); exit;
+if ($ext === 'json') {
+echo json_encode(['ok'=>false,'error'=>'این بخش برای درون‌ریزیِ محصولات فقط CSV, XLS, XLSX و XML را می‌پذیرد. فایل JSON مربوط به «ذخیره و بازیابی همهٔ تنظیمات» است؛ آن را در بخش تنظیمات انتخاب کنید.'], JSON_UNESCAPED_UNICODE); exit;
+}
+if (!in_array($ext, ['csv','xls','xlsx','xml'], true)) {
+echo json_encode(['ok'=>false,'error'=>'فرمت فایل پشتیبانی نمی‌شود. برای محصولات فقط CSV, XLS, XLSX و XML مجاز است؛ JSON را در مسیر ذخیره و بازیابی تنظیمات استفاده کنید.'], JSON_UNESCAPED_UNICODE); exit;
 }
 if (!is_dir(UPLOAD_DIR)) @mkdir(UPLOAD_DIR, 0755, true);
 $savePath = UPLOAD_DIR . 'import_' . time() . '.' . $ext;
@@ -39486,10 +39489,113 @@ if (isset($_GET['backup_sections'])) {
 /* v10.13 (۲۶): بستهٔ آپلودشده را می‌خواند و می‌گوید داخلش چه بخش‌هایی
    واقعاً وجود دارد — تا کاربر پیش از جایگزینی، آگاهانه تیک بزند.
    هیچ فایلی نوشته نمی‌شود. */
+/* v10.776: chunked manual JSON import. A host may parse a multipart POST
+ * before PHP starts and reject a 4 MB file at post_max_size. Each chunk stays
+ * well below that limit; only the final assembled file is parsed/restored. */
+function s4BackupUploadId(string $id): string {
+    $id = trim($id);
+    return preg_match('~^[A-Za-z0-9_-]{12,96}$~D', $id) ? $id : '';
+}
+function s4BackupUploadPartPath(string $id): string { return UPLOAD_DIR . '.settings-upload-' . $id . '.part'; }
+function s4BackupUploadDonePath(string $id): string { return UPLOAD_DIR . '.settings-upload-' . $id . '.json'; }
+function s4BackupUploadGc(int $maxAge = 3600): void {
+    $cutoff = time() - max(300, $maxAge);
+    foreach ((array)glob(UPLOAD_DIR . '.settings-upload-*') as $path) {
+        if (is_file($path) && (int)@filemtime($path) < $cutoff) @unlink($path);
+    }
+}
+function s4BackupUploadCleanup(string $id): void {
+    if ($id === '') return;
+    @unlink(s4BackupUploadPartPath($id));
+    @unlink(s4BackupUploadDonePath($id));
+}
+if (($_POST['action'] ?? '') === 'backup_upload_chunk') {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    s4BackupUploadGc();
+    $id = s4BackupUploadId((string)($_POST['upload_id'] ?? ''));
+    $offset = filter_var($_POST['offset'] ?? null, FILTER_VALIDATE_INT);
+    $total = filter_var($_POST['total_size'] ?? null, FILTER_VALIDATE_INT);
+    $chunk = $_FILES['chunk'] ?? null;
+    if ($id === '' || $offset === false || $total === false || $offset < 0 || $total <= 0 || $total > 256 * 1024 * 1024
+        || !is_array($chunk) || (int)($chunk['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK
+        || !is_uploaded_file((string)($chunk['tmp_name'] ?? ''))) {
+        http_response_code(400);
+        echo json_encode(['ok'=>false,'error'=>'قطعهٔ فایل نامعتبر است'], JSON_UNESCAPED_UNICODE); exit;
+    }
+    $chunkSize = (int)($chunk['size'] ?? 0);
+    if ($chunkSize <= 0 || $offset + $chunkSize > $total) {
+        http_response_code(400);
+        echo json_encode(['ok'=>false,'error'=>'اندازهٔ قطعه با فایل اصلی سازگار نیست'], JSON_UNESCAPED_UNICODE); exit;
+    }
+    $part = s4BackupUploadPartPath($id);
+    if (!is_dir(UPLOAD_DIR)) @mkdir(UPLOAD_DIR, 0755, true);
+    $fp = @fopen($part, 'c+b');
+    if (!$fp || !@flock($fp, LOCK_EX)) {
+        if (is_resource($fp)) @fclose($fp);
+        http_response_code(500);
+        echo json_encode(['ok'=>false,'error'=>'بازکردن فایل موقت ناموفق بود'], JSON_UNESCAPED_UNICODE); exit;
+    }
+    $stat = @fstat($fp);
+    $current = is_array($stat) ? (int)($stat['size'] ?? 0) : 0;
+    /* Sequential chunks are deliberate: retrying the same offset is safe, but
+       silently appending out of order would corrupt a JSON bundle. */
+    if ($offset === 0) { @ftruncate($fp, 0); $current = 0; }
+    if ($current !== $offset) {
+        @flock($fp, LOCK_UN); @fclose($fp);
+        http_response_code(409);
+        echo json_encode(['ok'=>false,'error'=>'ترتیب قطعه‌ها نادرست است','expected_offset'=>$current], JSON_UNESCAPED_UNICODE); exit;
+    }
+    @fseek($fp, $offset);
+    $in = @fopen((string)$chunk['tmp_name'], 'rb'); $written = 0;
+    if ($in) {
+        while (!feof($in)) {
+            $buf = fread($in, 1024 * 1024);
+            if ($buf === '' || $buf === false) break;
+            $n = @fwrite($fp, $buf);
+            if ($n === false) { $written = -1; break; }
+            $written += $n;
+            if ($n < strlen($buf)) { $written = -1; break; }
+        }
+        @fclose($in);
+    } else $written = -1;
+    @fflush($fp);
+    $stat = @fstat($fp);
+    $newSize = is_array($stat) ? (int)($stat['size'] ?? 0) : -1;
+    @flock($fp, LOCK_UN); @fclose($fp);
+    if ($written < 0 || $newSize !== $offset + $chunkSize) {
+        http_response_code(500);
+        echo json_encode(['ok'=>false,'error'=>'نوشتن قطعه ناقص بود'], JSON_UNESCAPED_UNICODE); exit;
+    }
+    $complete = $newSize === $total;
+    if ($newSize > $total) {
+        s4BackupUploadCleanup($id);
+        http_response_code(400);
+        echo json_encode(['ok'=>false,'error'=>'حجم فایل با اندازهٔ اعلام‌شده برابر نیست'], JSON_UNESCAPED_UNICODE); exit;
+    }
+    if ($complete) {
+        $done = s4BackupUploadDonePath($id);
+        if (!@rename($part, $done)) {
+            http_response_code(500);
+            echo json_encode(['ok'=>false,'error'=>'نهایی‌کردن فایل موقت ناموفق بود'], JSON_UNESCAPED_UNICODE); exit;
+        }
+        $probe = json_decode((string)@file_get_contents($done), true);
+        if (!is_array($probe) || empty($probe['files']) || !is_array($probe['files'])) {
+            s4BackupUploadCleanup($id);
+            http_response_code(422);
+            echo json_encode(['ok'=>false,'error'=>'فایل JSON بستهٔ تنظیمات معتبر نیست'], JSON_UNESCAPED_UNICODE); exit;
+        }
+    }
+    echo json_encode(['ok'=>true,'upload_id'=>$id,'received'=>$newSize,'total'=>$total,'complete'=>$complete], JSON_UNESCAPED_UNICODE); exit;
+}
+
 if (($_POST['action'] ?? '') === 'backup_inspect') {
     header('Content-Type: application/json; charset=UTF-8');
     $bundle = null;
-    if (!empty($_FILES['file']['tmp_name'])) {
+    $uploadId = s4BackupUploadId((string)($_POST['upload_id'] ?? ''));
+    if ($uploadId !== '' && is_file(s4BackupUploadDonePath($uploadId))) {
+        $bundle = json_decode((string)@file_get_contents(s4BackupUploadDonePath($uploadId)), true);
+    } elseif (!empty($_FILES['file']['tmp_name'])) {
         $bundle = json_decode((string)@file_get_contents($_FILES['file']['tmp_name']), true);
     }
     if (!is_array($bundle) || empty($bundle['files'])) {
@@ -39611,7 +39717,10 @@ if (($_POST['action'] ?? '') === 'backup_restore') {
     $secSel = $secRaw === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $secRaw))));
     $bundle = null;
     $src = (string)($_POST['source'] ?? 'local');
-    if ($src === 'upload' && !empty($_FILES['file']['tmp_name'])) {
+    $uploadId = s4BackupUploadId((string)($_POST['upload_id'] ?? ''));
+    if ($src === 'upload' && $uploadId !== '' && is_file(s4BackupUploadDonePath($uploadId))) {
+        $bundle = json_decode((string)@file_get_contents(s4BackupUploadDonePath($uploadId)), true);
+    } elseif ($src === 'upload' && !empty($_FILES['file']['tmp_name'])) {
         $bundle = json_decode((string)@file_get_contents($_FILES['file']['tmp_name']), true);
     } elseif ($src === 'github') {
         $c = backupCfg();
@@ -39630,16 +39739,19 @@ if (($_POST['action'] ?? '') === 'backup_restore') {
         if (is_file($p)) $bundle = json_decode((string)@file_get_contents($p), true);
     }
     if (!is_array($bundle) || empty($bundle['files'])) {
+        if ($uploadId !== '') s4BackupUploadCleanup($uploadId);
         echo json_encode(['ok' => false, 'error' => 'بستهٔ بکاپ خوانده نشد'], JSON_UNESCAPED_UNICODE); exit;
     }
     $res = backupRestoreBundle($bundle, $only, $secSel);
     if (!$res['ok'] && empty($res['restored']) && $secSel) {
+        if ($uploadId !== '') s4BackupUploadCleanup($uploadId);
         echo json_encode(['ok' => false,
             'error' => 'بخش‌های انتخاب‌شده در این بسته نبودند — چیزی بازیابی نشد'], JSON_UNESCAPED_UNICODE); exit;
     }
     $res['from'] = $src;
     $res['bundle_at'] = (string)($bundle['created_at_h'] ?? '');
     backupLog(['restore' => $res['restored'] ?? [], 'from' => $src]);
+    if ($uploadId !== '') s4BackupUploadCleanup($uploadId);
     echo json_encode($res, JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -56719,6 +56831,14 @@ if (isset($_GET['selftest'])) {
         strpos($selfSrc,'http_get_last_response_headers')!==false
         &&strpos($selfSrc,'$http'.'_response_header')===false
         &&version_compare(APP_VERSION,'10.775','>='));
+    $add('10.776','درون‌ریزی JSON حجیم با آپلود قطعه‌ای از سقف multipart عبور می‌کند',
+        version_compare(APP_VERSION,'10.776','>=')
+        &&function_exists('s4BackupUploadId')
+        &&function_exists('s4BackupUploadCleanup')
+        &&strpos($selfSrc,"backup_upload_chunk")!==false
+        &&strpos($selfSrc,'function s4ChunkUpload')!==false
+        &&strpos($selfSrc,"fd.append('upload_id'")!==false
+        &&strpos($selfSrc,"fd.append('action','backup_inspect')")!==false);
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -118756,6 +118876,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.776', t:'📦 درون‌ریزی JSON حجیم با آپلود قطعه‌ای', items:[
+    'مسیر دستیِ بازیابی تنظیمات، فایل‌های JSON بزرگ را به قطعه‌های کوچک‌تر روی همان سرور منتقل می‌کند تا سقف واقعیِ post_max_size یا پراکسی، فایلِ حدود ۴ مگابایت را پیش از رسیدن به backup_inspect/backup_restore حذف نکند.',
+    'هر قطعه به‌ترتیب روی دیسک موقت نوشته می‌شود، بستهٔ نهایی قبل از کاوش اعتبارسنجی می‌شود و پس از بازیابی فایل موقت پاک می‌گردد؛ خطای HTTP و پاسخ نامعتبر نیز در رابط نمایش داده می‌شود.'
+  ]},
   {v:'10.775', t:'🛠️ حذف کاملِ متغیر deprecated در پاسخ JSON صف GitHub', items:[
     'مسیر PHP Streams دیگر متغیر جادوییِ deprecated را حتی به‌عنوان fallback لمس نمی‌کند؛ پاسخ endpointهای وضعیت برای کلاینت JSON تمیز می‌ماند.'
   ]},
@@ -129801,22 +129925,20 @@ function bkRestore(src,name){
         bkRefresh();
     }).catch(()=>bkSet('❌ خطای شبکه','#f87171'));
 }
-function bkRestoreUpload(){
+async function bkRestoreUpload(){
     const f=($('bkFile')||{}).files;
     if(!f||!f.length){showToast('اول فایل را انتخاب کنید',1);return;}
     if(!confirm('بازیابی از فایل انتخاب‌شده؟'+bkSecSuffix()))return;
-    const fd=new FormData();
-    fd.append('action','backup_restore');
-    fd.append('source','upload');
-    fd.append('file',f[0]);
-    bkSecAppend(fd);
-    bkSet('⏳ در حال بازیابی...','#67e8f9');
-    fetch('',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{
-        if(!d||!d.ok){bkSet('❌ '+esc((d&&d.error)||'بازیابی نشد'),'#f87171');return;}
+    try{
+        bkSet('⏳ بارگذاری قطعه‌ای فایل…','#67e8f9');
+        const uploadId=await s4ChunkUpload(f[0],(pct,i,total)=>bkSet('⏳ بارگذاری قطعه‌ای… '+toFa(pct)+'٪ ('+toFa(i)+' از '+toFa(total)+')','#67e8f9'));
+        const fd=new FormData();fd.append('action','backup_restore');fd.append('source','upload');fd.append('upload_id',uploadId);bkSecAppend(fd);
+        bkSet('⏳ در حال بازیابی...','#67e8f9');
+        const r=await fetch('',{method:'POST',body:fd,cache:'no-store',credentials:'same-origin'}),d=await r.json();
+        if(!r.ok||!d||!d.ok){bkSet('❌ '+esc((d&&d.error)||'بازیابی نشد'),'#f87171');return;}
         const pc=d.profile_count!==undefined?(' · '+toFa(d.profile_count)+' پروفایل'):'';
-        bkSet('✅ '+toFa((d.restored||[]).length)+' فایل برگردانده شد'+pc+' — صفحه را تازه کنید','#4ade80');
-        bkRefresh();
-    }).catch(()=>bkSet('❌ خطای شبکه','#f87171'));
+        bkSet('✅ '+toFa((d.restored||[]).length)+' فایل برگردانده شد'+pc+' — صفحه را تازه کنید','#4ade80');bkRefresh();
+    }catch(e){bkSet('❌ '+esc(e&&e.message||'خطای شبکه'),'#f87171');}
 }
 
 /* =====================================================================
@@ -129926,23 +130048,41 @@ function sxPickOnlyPresent(){
 }
 /* فایلی که کاربر انتخاب می‌کند را می‌کاود تا تیک‌ها با محتوای واقعیِ
    همان بسته هم‌راستا شوند — نه با دادهٔ این نصب. */
-function sxInspectFile(){
+let SX_UPLOAD_ID='';
+async function s4ChunkUpload(file, statusPrefix){
+    if(!file||file.size<=0)throw new Error('فایل خالی است');
+    const id='s4'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,14);
+    const chunkSize=256*1024, total=Math.ceil(file.size/chunkSize);
+    for(let i=0;i<total;i++){
+        const start=i*chunkSize,end=Math.min(file.size,start+chunkSize),fd=new FormData();
+        fd.append('action','backup_upload_chunk');fd.append('upload_id',id);fd.append('offset',String(start));
+        fd.append('total_size',String(file.size));fd.append('chunk_index',String(i));fd.append('total_chunks',String(total));
+        fd.append('chunk',file.slice(start,end),file.name+'.part');
+        const r=await fetch('',{method:'POST',body:fd,cache:'no-store',credentials:'same-origin'});
+        const text=await r.text();let d=null;try{d=JSON.parse(text);}catch(_){throw new Error('پاسخ JSON معتبر نبود (HTTP '+r.status+')');}
+        if(!r.ok||!d||!d.ok)throw new Error((d&&d.error)||('آپلود قطعه ناموفق بود (HTTP '+r.status+')'));
+        if(typeof statusPrefix==='function')statusPrefix(Math.round((end/file.size)*100),i+1,total);
+    }
+    return id;
+}
+async function sxInspectFile(){
     const f=($('sxFile')||{}).files;
-    if(!f||!f.length){SX_MODE='local';sxLoadSections();return;}
-    const fd=new FormData();
-    fd.append('action','backup_inspect');
-    fd.append('file',f[0]);
-    sxSet('⏳ در حال خواندنِ فایل...','#67e8f9');
-    fetch('',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{
-        if(!d||!d.ok){sxSet('❌ '+esc((d&&d.error)||'فایل خوانده نشد'),'#f87171');return;}
-        SX_SECS=d.sections||[];SX_MODE='bundle';
-        SX_SECS.forEach(s=>(s.subs||[]).forEach(x=>{SX_ON[x.id]=!!x.exists;}));
-        sxRenderSections();
-        const p=$('sxPicker');if(p)p.classList.remove('hidden');
+    SX_UPLOAD_ID='';SX_SECS=[];SX_ON={};SX_MODE='local';
+    if(!f||!f.length){sxLoadSections();return;}
+    const file=f[0];
+    sxSet('⏳ بارگذاری قطعه‌ای فایل…','#67e8f9');
+    try{
+        SX_UPLOAD_ID=await s4ChunkUpload(file,(pct,i,total)=>sxSet('⏳ بارگذاری قطعه‌ای… '+toFa(pct)+'٪ ('+toFa(i)+' از '+toFa(total)+')','#67e8f9'));
+        const fd=new FormData();fd.append('action','backup_inspect');fd.append('upload_id',SX_UPLOAD_ID);
+        const r=await fetch('',{method:'POST',body:fd,cache:'no-store',credentials:'same-origin'}),d=await r.json();
+        if(!r.ok||!d||!d.ok)throw new Error((d&&d.error)||'فایل خوانده نشد');
+        SX_SECS=d.sections||[];SX_MODE='bundle';SX_SECS.forEach(s=>(s.subs||[]).forEach(x=>{SX_ON[x.id]=!!x.exists;}));
+        sxRenderSections();const p=$('sxPicker');if(p)p.classList.remove('hidden');
         const when=d.created_at_h?(' — ساختِ '+esc(d.created_at_h)):'';
         sxSet('📄 فایل خوانده شد: '+toFa(sxSecCount())+' بخش داخلش هست'+when+' — تیک‌ها را بررسی کنید','#67e8f9');
-    }).catch(()=>sxSet('❌ خطای شبکه هنگام خواندنِ فایل','#f87171'));
+    }catch(e){SX_UPLOAD_ID='';sxSet('❌ '+esc(e&&e.message||'خطای شبکه هنگام خواندن فایل'),'#f87171');}
 }
+
 
 /* v9.59: «دانلود همهٔ تنظیمات و پروفایل‌ها» از بالای منوی تنظیمات
    v10.13 (۲۶): بخش‌های انتخاب‌شده به سرور فرستاده می‌شود */
@@ -129983,10 +130123,11 @@ function sxRestoreAll(){
         what='این بخش‌ها:\n'+names.join('\n');
     }
     if(!confirm(what+'\n\nاز این فایل بارگذاری و جایگزین شوند؟\nبخش‌های تیک‌نخورده دست‌نخورده می‌مانند و از هر فایلِ عوض‌شده یک کپی .before-restore کنارش می‌ماند.'))return;
+    if(!SX_UPLOAD_ID){showToast('ابتدا صبر کنید تا بارگذاری قطعه‌ای فایل کامل شود',1);return;}
     const fd=new FormData();
     fd.append('action','backup_restore');
     fd.append('source','upload');
-    fd.append('file',f[0]);
+    fd.append('upload_id',SX_UPLOAD_ID);
     if(sel)fd.append('sections',sel);
     sxSet('⏳ در حال بارگذاری و بازیابی...','#67e8f9');
     fetch('',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{

@@ -8,3 +8,6 @@
 .backup-log.json
 .cron_run.lock
 cron_last_run.json
+
+# Temporary files used by chunked settings import and image/product uploads.
+uploads/

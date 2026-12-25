@@ -15,7 +15,7 @@ const mustContain = needles => needles.forEach(needle => {
   assert.ok(source.includes(needle), `missing source contract: ${needle}`);
 });
 
-assert.match(source, /const APP_VERSION = '10\.775';/);
+assert.match(source, /const APP_VERSION = '10\.776';/);
 mustContain([
   "isset($_GET['settings_github_status'])",
   "isset($_GET['settings_github_list'])",
@@ -60,6 +60,13 @@ mustContain([
   'function sxGithubRenderList',
   'function sxGithubJobRemember',
   'settingsGithubProcessQueue($_cronVisualKind',
+  'function s4BackupUploadId',
+  'backup_upload_chunk',
+  'function s4ChunkUpload',
+  "fd.append('action','backup_upload_chunk')",
+  "fd.append('upload_id'",
+  "fd.append('action','backup_inspect')",
+  'فایل JSON مربوط به «ذخیره و بازیابی همهٔ تنظیمات» است',
 ]);
 assert.match(source, /settings_github_status[\s\S]{0,900}backupSettingsGithubPublicConfig/);
 assert.match(source, /settings_github_list[\s\S]{0,900}settingsGithubQueueEnqueue\('list'/);
@@ -78,6 +85,13 @@ assert.equal(source.includes('function sxDownloadAll'), true);
 assert.equal(source.includes('function sxRestoreAll'), true);
 assert.match(source, /backup_export=1/);
 assert.match(source, /fd\.append\('source','upload'\)/);
+assert.match(source, /backup_upload_chunk/);
+assert.match(source, /s4ChunkUpload\(file/);
+assert.match(source, /upload_id/);
+assert.match(source, /function sxInspectFile/);
+assert.match(source, /function bkRestoreUpload/);
+assert.match(source, /backup_inspect/);
+assert.match(source, /backup_restore/);
 assert.match(source, /sxGithubPush\(\).*settings_github_push/s);
 assert.match(source, /sxGithubRestore\(name\).*settings_github_restore/s);
 
