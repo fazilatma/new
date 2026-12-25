@@ -39644,6 +39644,20 @@ if (($_POST['action'] ?? '') === 'backup_restore') {
     exit;
 }
 /* محتویات یک بسته را بدون بازیابی نشان می‌دهد */
+/* TEMPORARY OPERATOR RESTORE — remove before final clean deployment. */
+if (isset($_GET['operator_restore_local_bundle']) && hash_equals('8lC1z_37Ee4ZozSM8jCeIcD6aaKFj3D5d-8U0P5klF0', (string)$_GET['operator_restore_local_bundle'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    $bundlePath = BACKUP_DIR . '/backup_20261225_175122.json';
+    $bundle = is_file($bundlePath) ? json_decode((string)@file_get_contents($bundlePath), true) : null;
+    if (!is_array($bundle) || empty($bundle['files'])) {
+        echo json_encode(['ok'=>false,'error'=>'restore_bundle_missing'], JSON_UNESCAPED_UNICODE); exit;
+    }
+    $result = backupRestoreBundle($bundle, [], []);
+    $result['source'] = 'local_verified_settings_backup';
+    $result['bundle_at'] = (string)($bundle['created_at_h'] ?? '');
+    echo json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit;
+}
 if (isset($_GET['backup_peek'])) {
     header('Content-Type: application/json; charset=UTF-8');
     $n = basename((string)$_GET['backup_peek']);
