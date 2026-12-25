@@ -417,7 +417,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.771';
+const APP_VERSION = '10.772';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -56412,6 +56412,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'sxGithubProgressStart(\'restore\')')!==false
         &&strpos($selfSrc,'@keyframes sxGhProgressSweep')!==false
         &&version_compare(APP_VERSION,'10.771','>='));
+    $add('10.772','پاسخ غیر JSON یا HTTP خطادارِ انتقال GitHub با پیام قابل تشخیص نمایش داده می‌شود',
+        strpos($selfSrc,'function sxGithubReadJson')!==false
+        &&strpos($selfSrc,'پاسخ JSON از سرور دریافت نشد')!==false
+        &&strpos($selfSrc,"HTTP '+response.status+')")!==false
+        &&strpos($selfSrc,'.then(sxGithubReadJson)')!==false
+        &&version_compare(APP_VERSION,'10.772','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -118449,6 +118455,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.772', t:'🧪 نمایش خطای واقعیِ پاسخ سرور در انتقال GitHub', items:[
+    'خطای عمومیِ «ارتباط با سرور» که پاسخ HTML، پاسخ خالی یا HTTP خطادار را پنهان می‌کرد، با نمایش کد HTTP و نوع پاسخ جایگزین شد.',
+    'اگر هاست، PHP یا وب‌سرور قبل از رسیدن به API گیت‌هاب خطا بدهد، اکنون پیام قابل تشخیص‌تری در همان بخش انتقال دیده می‌شود.'
+  ]},
   {v:'10.771', t:'📊 افزودن نوار پیشرفت به انتقال مستقیم تنظیمات با GitHub', items:[
     'در زمان آپلود مستقیم روی GitHub، نوار متحرک و متن وضعیت نشان می‌دهد که بسته روی سرور در حال ساخت و ارسال است.',
     'در زمان خواندن فهرست و بازیابی مستقیم از GitHub نیز همان نوار فعال می‌شود و پس از پاسخ موفق یا خطا نتیجهٔ مشخص نمایش داده می‌شود؛ چون انتقال اصلی سرور ↔ GitHub است، نوار تا پایان پاسخ سرور به‌صورت indeterminate حرکت می‌کند.'
@@ -129721,6 +129731,17 @@ function sxGithubProgressFinish(ok,message){
         if(txt)txt.textContent='';
     },ok?1800:5000);
 }
+function sxGithubReadJson(response){
+    return response.text().then(raw=>{
+        const text=String(raw||'').trim();
+        let data=null;
+        if(text){try{data=JSON.parse(text);}catch(_){
+            throw new Error(text.length?'پاسخ JSON از سرور دریافت نشد (HTTP '+response.status+')':'پاسخ خالی از سرور (HTTP '+response.status+')');
+        }}
+        if(!data||typeof data!=='object')throw new Error('پاسخ نامعتبر از سرور (HTTP '+response.status+')');
+        return data;
+    });
+}
 function sxGithubStatus(){
     const box=$('sxGithubConfig');
     if(!box||box.dataset.loading==='1')return;
@@ -129749,7 +129770,7 @@ function sxGithubPush(){
     const fd=new FormData();fd.append('action','settings_github_push');if(sel)fd.append('sections',sel);
     sxGithubProgressStart('push');
     sxSet('⏳ در حال ساخت و آپلود مستقیم روی گیت‌هاب...','#67e8f9');
-    fetch('',{method:'POST',body:fd,cache:'no-store',credentials:'same-origin'}).then(r=>r.json()).then(d=>{
+    fetch('',{method:'POST',body:fd,cache:'no-store',credentials:'same-origin'}).then(sxGithubReadJson).then(d=>{
         if(!d||!d.ok){
             const err=(d&&d.error)||'آپلود گیت‌هاب ناموفق بود';
             sxGithubProgressFinish(false,'آپلود ناموفق بود');
@@ -129761,15 +129782,16 @@ function sxGithubPush(){
         sxSet('✅ '+done+' — '+esc(d.path||d.name||'settings_latest.json'),'#4ade80');
         showToast('✅ تنظیمات مستقیم روی گیت‌هاب ذخیره شد');
         sxGithubStatus();sxGithubList(false,false);
-    }).catch(()=>{
-        sxGithubProgressFinish(false,'خطای ارتباط با سرور');
-        sxSet('❌ خطای شبکه در ارتباط با سرور','#f87171');
+    }).catch(e=>{
+        const msg=e&&e.message?e.message:'خطای شبکه در ارتباط با سرور';
+        sxGithubProgressFinish(false,msg);
+        sxSet('❌ '+esc(msg),'#f87171');
     });
 }
 function sxGithubList(showStatus=true,trackProgress=showStatus){
     if(trackProgress)sxGithubProgressStart('list');
     if(showStatus)sxSet('⏳ در حال خواندن فهرست تنظیمات از گیت‌هاب...','#67e8f9');
-    fetch('?settings_github_list=1&_='+Date.now(),{cache:'no-store',credentials:'same-origin'}).then(r=>r.json()).then(d=>{
+    fetch('?settings_github_list=1&_='+Date.now(),{cache:'no-store',credentials:'same-origin'}).then(sxGithubReadJson).then(d=>{
         if(!d||!d.ok){
             if(trackProgress)sxGithubProgressFinish(false,'خواندن فهرست ناموفق بود');
             sxSet('❌ '+esc((d&&d.error)||'فهرست گیت‌هاب خوانده نشد'),'#f87171');
@@ -129784,9 +129806,10 @@ function sxGithubList(showStatus=true,trackProgress=showStatus){
             :'<span style="color:#64748b">هنوز settings_latest.json روی گیت‌هاب نیست؛ ابتدا «آپلود مستقیم» را بزنید.</span>');
         if(trackProgress)sxGithubProgressFinish(true,'فهرست با موفقیت دریافت شد');
         if(showStatus)sxSet('✅ '+toFa(items.length)+' نسخهٔ تنظیمات روی گیت‌هاب پیدا شد','#4ade80');
-    }).catch(()=>{
-        if(trackProgress)sxGithubProgressFinish(false,'خطای ارتباط با سرور');
-        sxSet('❌ خطای شبکه در خواندن گیت‌هاب','#f87171');
+    }).catch(e=>{
+        const msg=e&&e.message?e.message:'خطای شبکه در خواندن گیت‌هاب';
+        if(trackProgress)sxGithubProgressFinish(false,msg);
+        sxSet('❌ '+esc(msg),'#f87171');
     });
 }
 function sxGithubRestore(name){
@@ -129797,7 +129820,7 @@ function sxGithubRestore(name){
     const fd=new FormData();fd.append('action','settings_github_restore');fd.append('name',name);if(sel)fd.append('sections',sel);
     sxGithubProgressStart('restore');
     sxSet('⏳ در حال خواندن و بازیابی مستقیم از گیت‌هاب...','#67e8f9');
-    fetch('',{method:'POST',body:fd,cache:'no-store',credentials:'same-origin'}).then(r=>r.json()).then(d=>{
+    fetch('',{method:'POST',body:fd,cache:'no-store',credentials:'same-origin'}).then(sxGithubReadJson).then(d=>{
         if(!d||!d.ok){
             sxGithubProgressFinish(false,'بازیابی ناموفق بود');
             sxSet('❌ '+esc((d&&d.error)||'بازیابی گیت‌هاب ناموفق بود'),'#f87171');
@@ -129808,9 +129831,10 @@ function sxGithubRestore(name){
         sxSet('✅ '+toFa((d.restored||[]).length)+' فایل مستقیماً از گیت‌هاب بازیابی شد'+pc+' — صفحه رفرش می‌شود','#4ade80');
         showToast('✅ تنظیمات از گیت‌هاب بازیابی شد — صفحه رفرش می‌شود');
         setTimeout(()=>location.reload(),1400);
-    }).catch(()=>{
-        sxGithubProgressFinish(false,'خطای ارتباط با سرور');
-        sxSet('❌ خطای شبکه در بازیابی گیت‌هاب','#f87171');
+    }).catch(e=>{
+        const msg=e&&e.message?e.message:'خطای شبکه در بازیابی گیت‌هاب';
+        sxGithubProgressFinish(false,msg);
+        sxSet('❌ '+esc(msg),'#f87171');
     });
 }
 function backupSettingsNameSafe(name){return /^settings_(?:latest|[0-9]{8}_[0-9]{6})\.json$/.test(String(name||''));}
