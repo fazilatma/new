@@ -1,1 +1,10 @@
 .toolcache/
+
+# Runtime state and credentials written beside scraper4.php.
+.settings-github-queue.json
+.settings-github-queue.lock
+.settings-github-queue.tmp.*
+.backup-config.json
+.backup-log.json
+.cron_run.lock
+cron_last_run.json

@@ -408,6 +408,12 @@ const AUTO_RESUME_WINDOW   = 3600;
 const BACKUP_CFG_FILE  = __DIR__ . '/.backup-config.json';
 const BACKUP_LOG_FILE  = __DIR__ . '/.backup-log.json';
 const BACKUP_DIR       = __DIR__ . '/_backups';
+/* v10.773: durable server-side GitHub settings jobs. Button requests only
+   enqueue work; internal/external cron keeps retrying until it succeeds. */
+const SETTINGS_GITHUB_QUEUE_FILE = __DIR__ . '/.settings-github-queue.json';
+const SETTINGS_GITHUB_QUEUE_LOCK = __DIR__ . '/.settings-github-queue.lock';
+const SETTINGS_GITHUB_QUEUE_KEEP = 80;
+const SETTINGS_GITHUB_QUEUE_STALE = 900;
 const ORDERS_MGR_NOTES_FILE = __DIR__ . '/orders_mgr_notes.json';
 const PROCUREMENT_STATE_FILE = __DIR__ . '/procurement_center.json'; // v10.686: source purchase tasks and policy
 const TASKS_RESUME_ALL_STATE_FILE = __DIR__ . '/tasks_resume_all_state.json';
@@ -417,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.772';
+const APP_VERSION = '10.773';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -39511,9 +39517,23 @@ if (isset($_GET['backup_remote_list'])) {
     echo json_encode(['ok' => true, 'items' => $items], JSON_UNESCAPED_UNICODE);
     exit;
 }
-/* v10.768: همگام‌سازیِ مستقیمِ بخش «ذخیره و بازیابی همهٔ تنظیمات» با
-   گیت‌هاب. بسته روی خودِ هاست ساخته و از همان‌جا به API گیت‌هاب فرستاده
-   یا از آن خوانده می‌شود؛ هیچ JSON حجیمی از مرورگر عبور نمی‌کند. */
+/* v10.773: همگام‌سازیِ مستقیمِ بخش «ذخیره و بازیابی همهٔ تنظیمات» با
+   گیت‌هاب. دکمه فقط یک کار پایدار روی دیسک می‌سازد؛ اجرای واقعی را کران
+   داخلی/خارجی انجام می‌دهد و شکست شبکه یا هاست باعث از دست رفتن درخواست
+   نمی‌شود. هیچ JSON حجیمی از مرورگر عبور نمی‌کند. */
+if (isset($_GET['settings_github_job_status'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    $job = settingsGithubQueueGet((string)($_GET['job'] ?? ''));
+    if (empty($job['ok'])) {
+        http_response_code(404);
+        echo json_encode(['ok' => false, 'error' => (string)($job['error'] ?? 'کار GitHub پیدا نشد')], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    echo json_encode(['ok' => true, 'job' => $job['job']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
 if (isset($_GET['settings_github_status'])) {
     header('Content-Type: application/json; charset=UTF-8');
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
@@ -39530,46 +39550,50 @@ if (isset($_GET['settings_github_list'])) {
     header('Content-Type: application/json; charset=UTF-8');
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     header('Pragma: no-cache');
-    $cfg = backupCfg();
-    $items = backupSettingsGithubList($cfg);
-    if (empty($items['ok'])) {
-        echo json_encode(['ok' => false, 'error' => (string)($items['error'] ?? 'خواندن فهرست گیت‌هاب ناموفق بود')], JSON_UNESCAPED_UNICODE);
+    /* Listing is a network operation too: enqueue it instead of making the
+       browser hold open a synchronous GitHub request. The small item list is
+       saved in the same durable job result and is returned only by status. */
+    $r = settingsGithubQueueEnqueue('list', 'settings_list', []);
+    if (empty($r['ok'])) {
+        http_response_code(503);
+        echo json_encode($r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;
     }
-    echo json_encode(['ok' => true, 'config' => backupSettingsGithubPublicConfig($cfg),
-        'items' => (array)($items['items'] ?? [])], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['ok' => true, 'queued' => true, 'job_id' => (string)$r['job_id'],
+        'duplicate' => !empty($r['duplicate']), 'job' => $r['job']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
 }
 if (($_POST['action'] ?? '') === 'settings_github_push') {
     header('Content-Type: application/json; charset=UTF-8');
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     header('Pragma: no-cache');
-    $cfg = backupCfg();
     $selRaw = (string)($_POST['sections'] ?? '');
     $sel = $selRaw === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $selRaw))));
-    $r = backupSettingsGithubPushBundle($cfg, $sel);
+    $r = settingsGithubQueueEnqueue('push', 'settings_latest.json', $sel);
     if (!empty($r['ok'])) {
-        backupLog(['ok' => true, 'settings_github' => 'push', 'name' => (string)($r['name'] ?? ''),
-            'files' => (int)($r['files'] ?? 0), 'bytes' => (int)($r['bytes'] ?? 0),
-            'sections' => $sel]);
+        echo json_encode(['ok' => true, 'queued' => true, 'job_id' => (string)$r['job_id'],
+            'duplicate' => !empty($r['duplicate']), 'job' => $r['job']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    } else {
+        http_response_code(503);
+        echo json_encode($r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
-    echo json_encode($r, JSON_UNESCAPED_UNICODE);
     exit;
 }
 if (($_POST['action'] ?? '') === 'settings_github_restore') {
     header('Content-Type: application/json; charset=UTF-8');
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     header('Pragma: no-cache');
-    $cfg = backupCfg();
     $name = basename((string)($_POST['name'] ?? ''));
     $selRaw = (string)($_POST['sections'] ?? '');
     $sel = $selRaw === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $selRaw))));
-    $r = backupSettingsGithubRestoreBundle($cfg, $name, $sel);
+    $r = settingsGithubQueueEnqueue('restore', $name, $sel);
     if (!empty($r['ok'])) {
-        backupLog(['ok' => true, 'settings_github' => 'restore', 'name' => $name,
-            'restore' => $r['restored'] ?? [], 'sections' => $sel]);
+        echo json_encode(['ok' => true, 'queued' => true, 'job_id' => (string)$r['job_id'],
+            'duplicate' => !empty($r['duplicate']), 'job' => $r['job']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    } else {
+        http_response_code(400);
+        echo json_encode($r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
-    echo json_encode($r, JSON_UNESCAPED_UNICODE);
     exit;
 }
 /* بازیابی: از فایل محلی، از گیت‌هاب، یا از فایل آپلودشده */
@@ -40509,6 +40533,247 @@ function backupSettingsGithubLastLog(): array {
         if (in_array((string)($log[$i]['settings_github'] ?? ''), ['push', 'restore'], true)) return (array)$log[$i];
     }
     return [];
+}
+
+function settingsGithubQueueBlank(): array {
+    return ['version' => 1, 'jobs' => []];
+}
+function settingsGithubQueueReadUnlocked(): array {
+    $d = is_file(SETTINGS_GITHUB_QUEUE_FILE)
+        ? json_decode((string)@file_get_contents(SETTINGS_GITHUB_QUEUE_FILE), true) : null;
+    if (!is_array($d) || !is_array($d['jobs'] ?? null)) return settingsGithubQueueBlank();
+    return ['version' => 1, 'jobs' => (array)$d['jobs']];
+}
+function settingsGithubQueueWriteUnlocked(array $state): bool {
+    $json = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    if (!is_string($json)) return false;
+    /* The queue is the source of truth. Write a complete temporary document
+       and rename it while the queue lock is held, so a killed PHP process
+       cannot leave a half-written JSON file for the next cron pulse. */
+    $dir = dirname(SETTINGS_GITHUB_QUEUE_FILE);
+    $tmp = @tempnam($dir, '.settings-github-queue.tmp.');
+    if ($tmp === false) return false;
+    @chmod($tmp, 0600);
+    $written = @file_put_contents($tmp, $json, LOCK_EX);
+    if ($written === false || $written !== strlen($json) || !@rename($tmp, SETTINGS_GITHUB_QUEUE_FILE)) {
+        @unlink($tmp);
+        return false;
+    }
+    @chmod(SETTINGS_GITHUB_QUEUE_FILE, 0600);
+    return true;
+}
+function settingsGithubQueueRecoverStale(array &$state, ?int $now = null): void {
+    $now = $now ?? time();
+    foreach ((array)($state['jobs'] ?? []) as $id => &$job) {
+        if (($job['status'] ?? '') !== 'running') continue;
+        $updated = (int)($job['updated_at'] ?? $job['started_at'] ?? 0);
+        if ($updated <= 0 || $now - $updated < SETTINGS_GITHUB_QUEUE_STALE) continue;
+        $job['status'] = 'retrying';
+        $job['next_attempt_at'] = $now;
+        $job['updated_at'] = $now;
+        $job['stage'] = 'تلاش قبلی متوقف شد؛ در کران بعدی دوباره امتحان می‌شود';
+        $job['last_error'] = 'پردازهٔ تلاش قبلی پیش از ثبت نتیجه متوقف شد';
+    }
+    unset($job);
+}
+function settingsGithubQueueMutate(callable $mutator): array {
+    $fp = @fopen(SETTINGS_GITHUB_QUEUE_LOCK, 'c');
+    if (is_resource($fp)) @chmod(SETTINGS_GITHUB_QUEUE_LOCK, 0600);
+    if (!$fp || !@flock($fp, LOCK_EX)) {
+        if (is_resource($fp)) @fclose($fp);
+        return ['ok' => false, 'error' => 'قفل صف تنظیمات GitHub باز نشد'];
+    }
+    $state = settingsGithubQueueReadUnlocked();
+    settingsGithubQueueRecoverStale($state);
+    try {
+        $result = $mutator($state);
+        if (!is_array($result)) $result = ['ok' => true];
+        if (!settingsGithubQueueWriteUnlocked($state) && !empty($result['ok'])) {
+            $result = ['ok' => false, 'error' => 'ذخیرهٔ صف تنظیمات GitHub ناموفق بود'];
+        }
+    } catch (Throwable $e) {
+        $result = ['ok' => false, 'error' => mb_substr($e->getMessage(), 0, 300)];
+    }
+    @flock($fp, LOCK_UN); @fclose($fp);
+    return $result;
+}
+function settingsGithubQueueNormalizeSections(array $sections): array {
+    $out = [];
+    foreach ($sections as $section) {
+        $section = trim((string)$section);
+        if ($section === '' || strlen($section) > 120 || !preg_match('~^[A-Za-z0-9_.-]+$~D', $section)) continue;
+        $out[] = $section;
+    }
+    return array_values(array_unique($out));
+}
+function settingsGithubQueueNewId(): string {
+    try { return 'ghjob_' . bin2hex(random_bytes(12)); }
+    catch (Throwable $e) { return 'ghjob_' . hash('sha256', __FILE__ . '|' . microtime(true) . '|' . mt_rand()); }
+}
+function settingsGithubQueuePublicJob(array $job): array {
+    return [
+        'id' => (string)($job['id'] ?? ''), 'kind' => (string)($job['kind'] ?? ''),
+        'name' => (string)($job['name'] ?? ''), 'status' => (string)($job['status'] ?? 'queued'),
+        'sections' => array_values((array)($job['sections'] ?? [])),
+        'attempts' => (int)($job['attempts'] ?? 0), 'progress' => (int)($job['progress'] ?? 0),
+        'stage' => (string)($job['stage'] ?? ''), 'last_error' => (string)($job['last_error'] ?? ''),
+        'next_attempt_at' => (int)($job['next_attempt_at'] ?? 0),
+        'created_at' => (int)($job['created_at'] ?? 0), 'updated_at' => (int)($job['updated_at'] ?? 0),
+        'finished_at' => (int)($job['finished_at'] ?? 0), 'result' => (array)($job['result'] ?? []),
+    ];
+}
+function settingsGithubQueueEnqueue(string $kind, string $name, array $sections = []): array {
+    if (!in_array($kind, ['list', 'push', 'restore'], true)) return ['ok' => false, 'error' => 'نوع کار GitHub معتبر نیست'];
+    $name = basename($name);
+    if ($kind === 'list') {
+        $name = 'settings_list';
+        $sections = [];
+    } elseif ($kind === 'restore' && !backupSettingsGithubNameAllowed($name)) {
+        return ['ok' => false, 'error' => 'نام فایل تنظیمات گیت‌هاب معتبر نیست'];
+    }
+    $sections = settingsGithubQueueNormalizeSections($sections);
+    $now = time();
+    return settingsGithubQueueMutate(static function (&$state) use ($kind, $name, $sections, $now): array {
+        foreach ((array)$state['jobs'] as $job) {
+            if (($job['kind'] ?? '') !== $kind || ($job['name'] ?? '') !== $name
+                || implode(',', (array)($job['sections'] ?? [])) !== implode(',', $sections)
+                || !in_array(($job['status'] ?? ''), ['queued', 'retrying', 'running'], true)) continue;
+            return ['ok' => true, 'queued' => true, 'duplicate' => true,
+                'job_id' => (string)$job['id'], 'job' => settingsGithubQueuePublicJob($job)];
+        }
+        $id = settingsGithubQueueNewId();
+        $state['jobs'][$id] = [
+            'id' => $id, 'kind' => $kind, 'name' => $name, 'sections' => $sections,
+            'status' => 'queued', 'attempts' => 0, 'progress' => 0, 'stage' => 'در صف کران',
+            'last_error' => '', 'next_attempt_at' => $now, 'created_at' => $now,
+            'updated_at' => $now, 'started_at' => 0, 'finished_at' => 0, 'result' => [],
+        ];
+        /* Completed history is useful for the UI but must not grow forever. */
+        foreach ((array)$state['jobs'] as $oldId => $old) {
+            if (in_array(($old['status'] ?? ''), ['success', 'cancelled'], true)
+                && $now - (int)($old['finished_at'] ?? $old['updated_at'] ?? 0) > 604800) unset($state['jobs'][$oldId]);
+        }
+        while (count($state['jobs']) > SETTINGS_GITHUB_QUEUE_KEEP) {
+            $remove = null; $oldest = PHP_INT_MAX;
+            foreach ($state['jobs'] as $oldId => $old) {
+                if (in_array(($old['status'] ?? ''), ['queued', 'retrying', 'running'], true)) continue;
+                $stamp = (int)($old['updated_at'] ?? 0);
+                if ($stamp < $oldest) { $oldest = $stamp; $remove = $oldId; }
+            }
+            if ($remove === null) break;
+            unset($state['jobs'][$remove]);
+        }
+        return ['ok' => true, 'queued' => true, 'duplicate' => false,
+            'job_id' => $id, 'job' => settingsGithubQueuePublicJob($state['jobs'][$id])];
+    });
+}
+function settingsGithubQueueGet(string $id): array {
+    $id = trim($id);
+    if (!preg_match('~^ghjob_[A-Za-z0-9]+$~D', $id)) return ['ok' => false, 'error' => 'شناسهٔ کار GitHub معتبر نیست'];
+    return settingsGithubQueueMutate(static function (&$state) use ($id): array {
+        if (!isset($state['jobs'][$id]) || !is_array($state['jobs'][$id])) return ['ok' => false, 'error' => 'کار GitHub پیدا نشد'];
+        return ['ok' => true, 'job' => settingsGithubQueuePublicJob($state['jobs'][$id])];
+    });
+}
+function settingsGithubQueueClaim(): array {
+    $now = time();
+    return settingsGithubQueueMutate(static function (&$state) use ($now): array {
+        $pick = null;
+        foreach ((array)$state['jobs'] as $id => $job) {
+            if (!in_array(($job['status'] ?? ''), ['queued', 'retrying'], true)
+                || (int)($job['next_attempt_at'] ?? 0) > $now) continue;
+            if ($pick === null || (int)($job['created_at'] ?? 0) < (int)($state['jobs'][$pick]['created_at'] ?? 0)) $pick = $id;
+        }
+        if ($pick === null) return ['ok' => true, 'empty' => true];
+        $state['jobs'][$pick]['status'] = 'running';
+        $state['jobs'][$pick]['attempts'] = (int)($state['jobs'][$pick]['attempts'] ?? 0) + 1;
+        $state['jobs'][$pick]['progress'] = 10;
+        $state['jobs'][$pick]['stage'] = 'کران در حال اجرای تلاش ' . (int)$state['jobs'][$pick]['attempts'];
+        $state['jobs'][$pick]['last_error'] = '';
+        $state['jobs'][$pick]['started_at'] = $now;
+        $state['jobs'][$pick]['updated_at'] = $now;
+        return ['ok' => true, 'empty' => false, 'job' => $state['jobs'][$pick]];
+    });
+}
+function settingsGithubQueueSafeResult(array $result): array {
+    $out = ['ok' => !empty($result['ok'])];
+    foreach (['name','path','files','bytes','sha','html_url','from','bundle_at','profile_count','profile_tombstones_cleared'] as $key) {
+        if (array_key_exists($key, $result)) $out[$key] = $result[$key];
+    }
+    if (isset($result['restored']) && is_array($result['restored'])) $out['restored'] = array_values(array_map('strval', $result['restored']));
+    /* A list result is deliberately reduced to public file metadata. Never
+       persist or echo the GitHub token/configuration through the job API. */
+    if (isset($result['items']) && is_array($result['items'])) {
+        $items = [];
+        foreach (array_slice($result['items'], 0, 200) as $item) {
+            if (!is_array($item)) continue;
+            $name = basename((string)($item['name'] ?? ''));
+            if (!backupSettingsGithubNameAllowed($name)) continue;
+            $items[] = ['name' => $name, 'size' => (int)($item['size'] ?? 0),
+                'sha' => (string)($item['sha'] ?? '')];
+        }
+        $out['items'] = $items;
+    }
+    if (!empty($result['error'])) $out['error'] = mb_substr((string)$result['error'], 0, 500);
+    return $out;
+}
+function settingsGithubQueueFinish(string $id, bool $success, array $result): array {
+    $now = time();
+    return settingsGithubQueueMutate(static function (&$state) use ($id, $success, $result, $now): array {
+        if (!isset($state['jobs'][$id]) || !is_array($state['jobs'][$id])) return ['ok' => false, 'error' => 'کار GitHub پیدا نشد'];
+        $job =& $state['jobs'][$id];
+        $job['updated_at'] = $now;
+        $job['result'] = settingsGithubQueueSafeResult($result);
+        if ($success) {
+            $job['status'] = 'success'; $job['progress'] = 100; $job['stage'] = 'با موفقیت کامل شد';
+            $job['last_error'] = ''; $job['finished_at'] = $now; $job['next_attempt_at'] = 0;
+        } else {
+            $attempts = max(1, (int)($job['attempts'] ?? 1));
+            $delay = min(3600, max(30, 30 * (2 ** min(7, $attempts - 1))));
+            $job['status'] = 'retrying'; $job['progress'] = 10;
+            $job['stage'] = 'ناموفق؛ تلاش بعدی کران تا ' . s4TehranDate('Y/m/d H:i:s', $now + $delay);
+            $job['last_error'] = mb_substr((string)($result['error'] ?? 'عملیات GitHub ناموفق بود'), 0, 500);
+            $job['next_attempt_at'] = $now + $delay;
+        }
+        return ['ok' => true, 'job' => settingsGithubQueuePublicJob($job)];
+    });
+}
+function settingsGithubProcessQueue(string $source = 'cron', int $limit = 1): array {
+    $done = []; $limit = max(1, min(3, $limit));
+    for ($i = 0; $i < $limit; $i++) {
+        $claim = settingsGithubQueueClaim();
+        if (empty($claim['ok'])) return ['ok' => false, 'error' => $claim['error'] ?? 'صف GitHub خوانده نشد', 'done' => $done];
+        if (!empty($claim['empty'])) break;
+        $job = (array)($claim['job'] ?? []); $id = (string)($job['id'] ?? '');
+        if ($id === '') break;
+        try {
+            $cfg = backupCfg();
+            $kind = (string)($job['kind'] ?? '');
+            if ($kind === 'list') {
+                $result = backupSettingsGithubList($cfg);
+            } elseif ($kind === 'push') {
+                $result = backupSettingsGithubPushBundle($cfg, (array)($job['sections'] ?? []));
+            } elseif ($kind === 'restore') {
+                $result = backupSettingsGithubRestoreBundle($cfg, (string)($job['name'] ?? ''), (array)($job['sections'] ?? []));
+            } else {
+                $result = ['ok' => false, 'error' => 'نوع کار GitHub در صف ناشناخته است'];
+            }
+            if (!is_array($result)) $result = ['ok' => false, 'error' => 'پاسخ نامعتبر از عملیات GitHub'];
+        } catch (Throwable $e) {
+            $result = ['ok' => false, 'error' => mb_substr($e->getMessage(), 0, 500)];
+        }
+        $finished = settingsGithubQueueFinish($id, !empty($result['ok']), $result);
+        if (!empty($result['ok'])) {
+            backupLog(['ok' => true, 'settings_github' => (string)($job['kind'] ?? ''),
+                'job_id' => $id, 'name' => (string)($job['name'] ?? ''), 'files' => (int)($result['files'] ?? count((array)($result['restored'] ?? []))),
+                'bytes' => (int)($result['bytes'] ?? 0), 'sections' => (array)($job['sections'] ?? [])]);
+        } else {
+            backupLog(['ok' => false, 'settings_github' => (string)($job['kind'] ?? ''),
+                'job_id' => $id, 'error' => (string)($result['error'] ?? 'ناموفق'), 'attempts' => (int)($job['attempts'] ?? 0)]);
+        }
+        $done[] = !empty($finished['job']) ? $finished['job'] : settingsGithubQueuePublicJob($job);
+    }
+    return ['ok' => true, 'processed' => count($done), 'jobs' => $done, 'source' => $source];
 }
 
 function backupLog(array $row): void {
@@ -41790,6 +42055,14 @@ register_shutdown_function(function () use ($cronLockFp) {
         @fclose($cronLockFp);
     }
 });
+/* v10.773: queued settings transfers are owned by cron, not by the browser.
+   One job per pulse keeps a large profiles bundle from starving the rest of
+   the scheduler; failed jobs remain durable and are retried with backoff. */
+try {
+    $_settingsGithubCron = settingsGithubProcessQueue($_cronVisualKind . '_cron', 1);
+} catch (Throwable $_settingsGithubCronErr) {
+    $_settingsGithubCron = ['ok' => false, 'error' => mb_substr($_settingsGithubCronErr->getMessage(), 0, 300)];
+}
 /* v10.640: On a host without a persistent daemon, extraction checkpoints are
    the first-class cron workload. Run exactly one attached bounded segment and
    return; the next pulse fairly picks the oldest remaining row. Heavy matrix
@@ -41844,6 +42117,7 @@ $cn = loadConnections();
 try { if(!s4WorkerIsActive()) { $workerWake=s4SpawnPersistentWorker(); } } catch(Throwable $_workerWakeErr) { $workerWake=['ok'=>false,'error'=>$_workerWakeErr->getMessage()]; }
 // v8.37: ok صریح، تا ابزارهای بیرونی بتوانند موفقیت اجرا را تشخیص دهند
 $results = ['ok' => true, 'time' => $now, 'profiles' => []];
+if(isset($_settingsGithubCron))$results['settings_github_queue']=$_settingsGithubCron;
 if(isset($workerWake))$results['worker_wake']=$workerWake;
 if(isset($GLOBALS['_cronTasksResumeAll']))$results['tasks_resume_all']=$GLOBALS['_cronTasksResumeAll'];
 if(isset($GLOBALS['_cronDailyAiTest']))$results['daily_ai_test']=$GLOBALS['_cronDailyAiTest'];
@@ -56418,6 +56692,19 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"HTTP '+response.status+')")!==false
         &&strpos($selfSrc,'.then(sxGithubReadJson)')!==false
         &&version_compare(APP_VERSION,'10.772','>='));
+    $add('10.773','آپلود و بازیابی مستقیم GitHub به صف سرورساید سپرده و با کران تا موفقیت تکرار می‌شود',
+        defined('SETTINGS_GITHUB_QUEUE_FILE')
+        &&function_exists('settingsGithubQueueEnqueue')
+        &&function_exists('settingsGithubProcessQueue')
+        &&function_exists('settingsGithubQueueGet')
+        &&strpos($selfSrc,"settingsGithubQueueEnqueue('list'")!==false
+        &&strpos($selfSrc,'settings_github_job_status')!==false
+        &&strpos($selfSrc,"'queued' => true")!==false
+        &&strpos($selfSrc,'sxGithubTrackJob')!==false
+        &&strpos($selfSrc,'sxGithubRenderList')!==false
+        &&strpos($selfSrc,'sxGithubJobRemember')!==false
+        &&strpos($selfSrc,'settingsGithubProcessQueue($_cronVisualKind')!==false
+        &&version_compare(APP_VERSION,'10.773','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -107367,8 +107654,8 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 </div>
 <div style="font-size:10px;color:#64748b;margin-top:6px;line-height:1.7">
-در مسیرِ GitHub آپلود و بازیابی فقط روی سرور انجام می‌شود و مرورگر صرفاً وضعیت کوتاه عملیات را می‌گیرد؛ هیچ فایلِ تنظیماتی در این مسیر به رایانه منتقل نمی‌شود.
-بازیابی، فایل‌های انتخاب‌شده را جایگزین می‌کند و نسخهٔ قبلی هر فایل را با پسوند <code style="direction:ltr">.before-restore</code> کنار آن نگه می‌دارد.
+در مسیرِ GitHub دکمه فقط کار را روی سرور در صف پایدار ثبت می‌کند؛ اجرای واقعی را کران داخلی/خارجی انجام می‌دهد و بعد از بسته‌شدن مرورگر هم تا موفقیت دوباره تلاش می‌کند. هیچ فایلِ تنظیماتی در این مسیر به رایانه منتقل نمی‌شود.
+بازیابی، فایل‌های انتخاب‌شده را جایگزین می‌کند و نسخهٔ قبلی هر فایل را با پسوند <code style="direction:ltr">.before-restore</code> کنار آن نگه می‌دارد؛ خطا، تعداد تلاش و زمان تلاش بعدی در نوار وضعیت دیده می‌شود.
 </div>
 <div class="status" id="sxStatus" style="margin-top:8px;text-align:center">—</div>
 </div>
@@ -118455,6 +118742,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.773', t:'🔁 صف سرورساید و تلاش مجدد کرانی برای انتقال تنظیمات با GitHub', items:[
+    'دکمه‌های آپلود، فهرست‌خوانی و بازیابی دیگر منتظر ارتباط طولانی مرورگر نمی‌مانند؛ فقط یک کار پایدار روی سرور ثبت می‌کنند و مرورگر می‌تواند بسته شود.',
+    'کران داخلی یا خارجی هر بار یک کار را برمی‌دارد و تا موفقیت دوباره تلاش می‌کند؛ خطاها، تعداد تلاش، نوبت بعدی و نتیجه در صف ذخیره می‌شود و پس از رفرش هم قابل پیگیری است.'
+  ]},
   {v:'10.772', t:'🧪 نمایش خطای واقعیِ پاسخ سرور در انتقال GitHub', items:[
     'خطای عمومیِ «ارتباط با سرور» که پاسخ HTML، پاسخ خالی یا HTTP خطادار را پنهان می‌کرد، با نمایش کد HTTP و نوع پاسخ جایگزین شد.',
     'اگر هاست، PHP یا وب‌سرور قبل از رسیدن به API گیت‌هاب خطا بدهد، اکنون پیام قابل تشخیص‌تری در همان بخش انتقال دیده می‌شود.'
@@ -129742,6 +130033,82 @@ function sxGithubReadJson(response){
         return data;
     });
 }
+let SX_GH_JOB_TIMER=0;
+function sxGithubJobRemember(id,kind){try{localStorage.setItem('sxGithubPendingJob',JSON.stringify({id:String(id||''),kind:String(kind||'')}));}catch(_){}
+}
+function sxGithubJobForget(){try{localStorage.removeItem('sxGithubPendingJob');}catch(_){}
+}
+function sxGithubTrackJob(id,kind,showProgress=true){
+    id=String(id||'');kind=String(kind||'');if(!id)return;
+    const visible=showProgress!==false;
+    sxGithubJobRemember(id,kind);
+    if(SX_GH_JOB_TIMER)window.clearTimeout(SX_GH_JOB_TIMER);
+    const poll=()=>{
+        fetch('?settings_github_job_status=1&job='+encodeURIComponent(id)+'&_='+Date.now(),{cache:'no-store',credentials:'same-origin'})
+          .then(sxGithubReadJson).then(d=>{
+            const j=(d&&d.job)||{};
+            if(!d||!d.ok||!j.id)throw new Error((d&&d.error)||'وضعیت کار GitHub خوانده نشد');
+            if(j.status==='success'){
+                sxGithubJobForget();
+                const r=j.result||{};
+                if(kind==='list'){
+                    sxGithubRenderList(Array.isArray(r.items)?r.items:[],visible);
+                    if(visible){
+                        sxGithubProgressFinish(true,'فهرست با موفقیت دریافت شد');
+                        sxSet('✅ '+toFa((r.items||[]).length)+' نسخهٔ تنظیمات پس از اجرای کران پیدا شد','#4ade80');
+                    }
+                    return;
+                }
+                sxGithubProgressFinish(true,kind==='push'?'آپلود کرانی با موفقیت کامل شد':'دانلود و بازیابی کرانی با موفقیت کامل شد');
+                if(kind==='push'){
+                    sxSet('✅ '+toFa(r.files||0)+' فایل، '+sxHuman(r.bytes||0)+' پس از تلاش کران روی گیت‌هاب ذخیره شد — '+esc(r.path||r.name||'settings_latest.json'),'#4ade80');
+                    showToast('✅ آپلود تنظیمات توسط کران کامل شد');
+                    sxGithubStatus();sxGithubList(false,false);
+                }else{
+                    const pc=r.profile_count!==undefined?(' · '+toFa(r.profile_count)+' پروفایل'):'';
+                    sxSet('✅ '+toFa((r.restored||[]).length)+' فایل پس از تلاش کران از گیت‌هاب بازیابی شد'+pc+' — صفحه رفرش می‌شود','#4ade80');
+                    showToast('✅ بازیابی تنظیمات توسط کران کامل شد');
+                    setTimeout(()=>location.reload(),1400);
+                }
+                return;
+            }
+            if(!['queued','retrying','running'].includes(j.status)){
+                sxGithubJobForget();
+                const err=j.last_error||'کار GitHub متوقف شد';
+                if(visible){sxGithubProgressFinish(false,err);sxSet('❌ '+esc(err),'#f87171');}
+                return;
+            }
+            if(visible){
+                const stage=String(j.stage||'در صف کران');
+                const attempt=j.attempts?(' · تلاش '+toFa(j.attempts)):' · هنوز تلاش نشده';
+                const retry=j.next_attempt_at&&j.status!=='running'?(' · نوبت بعدی: '+new Date(j.next_attempt_at*1000).toLocaleTimeString('fa-IR')):'';
+                const last=j.last_error?(' · آخرین خطا: '+j.last_error):'';
+                const message=stage+attempt+retry+last;
+                const txt=$('sxGithubProgressText');if(txt)txt.textContent=message;
+                sxSet('⏳ '+esc(message),'#67e8f9');
+            }
+            SX_GH_JOB_TIMER=window.setTimeout(poll,j.status==='running'?2500:5000);
+          }).catch(e=>{
+            const msg=e&&e.message?e.message:'وضعیت کار دریافت نشد';
+            if(visible){
+                const txt=$('sxGithubProgressText');if(txt)txt.textContent='در انتظار پاسخ وضعیت کران…';
+                sxSet('⏳ کار روی سرور باقی است؛ بررسی دوباره… ('+esc(msg)+')','#67e8f9');
+            }
+            SX_GH_JOB_TIMER=window.setTimeout(poll,7000);
+          });
+    };
+    if(visible){
+        sxGithubProgressStart(kind);
+        sxSet('⏳ درخواست روی سرور ثبت شد؛ کران تا موفقیت دوباره تلاش می‌کند…','#67e8f9');
+    }
+    poll();
+}
+function sxGithubResumeJob(){
+    try{
+        const raw=localStorage.getItem('sxGithubPendingJob');if(!raw)return;
+        const p=JSON.parse(raw);if(p&&p.id)sxGithubTrackJob(p.id,p.kind||'push');
+    }catch(_){}
+}
 function sxGithubStatus(){
     const box=$('sxGithubConfig');
     if(!box||box.dataset.loading==='1')return;
@@ -129761,6 +130128,7 @@ function sxGithubStatus(){
           +' · <span style="color:#64748b">برنچ:</span> <code dir="ltr">'+esc(c.branch||'—')+'</code><br>'
           +'<span style="color:#64748b">مسیر فایل:</span> <code dir="ltr">'+esc(path)+'</code>'
           +' · '+(c.has_token?'<span style="color:#4ade80">توکن آماده است</span>':'<span style="color:#fbbf24">توکن خالی است</span>')+last;
+        sxGithubResumeJob();
       }).catch(()=>{box.dataset.loading='0';box.innerHTML='<span style="color:#f87171">❌ وضعیت گیت‌هاب خوانده نشد</span>';});
 }
 function sxGithubPush(){
@@ -129777,6 +130145,10 @@ function sxGithubPush(){
             sxSet('❌ '+esc(err),'#f87171');
             return;
         }
+        if(d.queued){
+            sxGithubTrackJob(d.job_id,'push');
+            return;
+        }
         const done=toFa(d.files||0)+' فایل، '+sxHuman(d.bytes||0)+' مستقیماً روی گیت‌هاب ذخیره شد';
         sxGithubProgressFinish(true,'آپلود با موفقیت کامل شد');
         sxSet('✅ '+done+' — '+esc(d.path||d.name||'settings_latest.json'),'#4ade80');
@@ -129788,26 +130160,35 @@ function sxGithubPush(){
         sxSet('❌ '+esc(msg),'#f87171');
     });
 }
+function sxGithubRenderList(items,showStatus=false){
+    const box=$('sxGithubList');if(!box)return;
+    items=Array.isArray(items)?items:[];
+    box.innerHTML='<div style="color:#67e8f9;font-size:10.5px;margin-bottom:5px">☁️ نسخه‌های موجود روی گیت‌هاب — بازیابی مستقیم روی همین سرور:</div>'
+      +(items.length?items.map(f=>'<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;background:#08101e;border:1px solid #334155;border-radius:7px;padding:6px 8px;margin-bottom:4px">'
+        +'<div><code dir="ltr" style="font-size:10px">'+esc(f.name)+'</code><br><span style="color:#64748b;font-size:9.5px">'+sxHuman(f.size||0)+'</span></div>'
+        +'<button class="btn btn-orange" style="font-size:9.5px;padding:3px 8px" onclick="sxGithubRestore(\''+esc(f.name)+'\')">♻️ بازیابی مستقیم</button></div>').join('')
+        :'<span style="color:#64748b">هنوز settings_latest.json روی گیت‌هاب نیست؛ ابتدا «آپلود مستقیم» را بزنید.</span>');
+    if(showStatus)sxSet('✅ '+toFa(items.length)+' نسخهٔ تنظیمات روی گیت‌هاب پیدا شد','#4ade80');
+}
 function sxGithubList(showStatus=true,trackProgress=showStatus){
     if(trackProgress)sxGithubProgressStart('list');
-    if(showStatus)sxSet('⏳ در حال خواندن فهرست تنظیمات از گیت‌هاب...','#67e8f9');
+    if(showStatus)sxSet('⏳ در حال ثبتِ خواندن فهرست روی سرور...','#67e8f9');
     fetch('?settings_github_list=1&_='+Date.now(),{cache:'no-store',credentials:'same-origin'}).then(sxGithubReadJson).then(d=>{
         if(!d||!d.ok){
             if(trackProgress)sxGithubProgressFinish(false,'خواندن فهرست ناموفق بود');
-            sxSet('❌ '+esc((d&&d.error)||'فهرست گیت‌هاب خوانده نشد'),'#f87171');
+            sxSet('❌ '+esc((d&&d.error)||'فهرست گیت‌هاب در صف ثبت نشد'),'#f87171');
             return;
         }
-        const box=$('sxGithubList');if(!box){if(trackProgress)sxGithubProgressFinish(true,'فهرست دریافت شد');return;}
-        const items=d.items||[];
-        box.innerHTML='<div style="color:#67e8f9;font-size:10.5px;margin-bottom:5px">☁️ نسخه‌های موجود روی گیت‌هاب — بازیابی مستقیم روی همین سرور:</div>'
-          +(items.length?items.map(f=>'<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;background:#08101e;border:1px solid #334155;border-radius:7px;padding:6px 8px;margin-bottom:4px">'
-            +'<div><code dir="ltr" style="font-size:10px">'+esc(f.name)+'</code><br><span style="color:#64748b;font-size:9.5px">'+sxHuman(f.size||0)+'</span></div>'
-            +'<button class="btn btn-orange" style="font-size:9.5px;padding:3px 8px" onclick="sxGithubRestore(\''+esc(f.name)+'\')">♻️ بازیابی مستقیم</button></div>').join('')
-            :'<span style="color:#64748b">هنوز settings_latest.json روی گیت‌هاب نیست؛ ابتدا «آپلود مستقیم» را بزنید.</span>');
+        if(d.queued){
+            sxGithubTrackJob(d.job_id,'list',trackProgress);
+            return;
+        }
+        /* Compatibility with an older deployed copy: render an already
+           completed synchronous response if one is ever returned. */
+        sxGithubRenderList(d.items||[],showStatus);
         if(trackProgress)sxGithubProgressFinish(true,'فهرست با موفقیت دریافت شد');
-        if(showStatus)sxSet('✅ '+toFa(items.length)+' نسخهٔ تنظیمات روی گیت‌هاب پیدا شد','#4ade80');
     }).catch(e=>{
-        const msg=e&&e.message?e.message:'خطای شبکه در خواندن گیت‌هاب';
+        const msg=e&&e.message?e.message:'خطای شبکه در ثبت فهرست گیت‌هاب';
         if(trackProgress)sxGithubProgressFinish(false,msg);
         sxSet('❌ '+esc(msg),'#f87171');
     });
@@ -129824,6 +130205,10 @@ function sxGithubRestore(name){
         if(!d||!d.ok){
             sxGithubProgressFinish(false,'بازیابی ناموفق بود');
             sxSet('❌ '+esc((d&&d.error)||'بازیابی گیت‌هاب ناموفق بود'),'#f87171');
+            return;
+        }
+        if(d.queued){
+            sxGithubTrackJob(d.job_id,'restore');
             return;
         }
         const pc=d.profile_count!==undefined?(' · '+toFa(d.profile_count)+' پروفایل'):'';

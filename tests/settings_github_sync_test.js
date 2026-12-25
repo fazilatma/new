@@ -15,7 +15,7 @@ const mustContain = needles => needles.forEach(needle => {
   assert.ok(source.includes(needle), `missing source contract: ${needle}`);
 });
 
-assert.match(source, /const APP_VERSION = '10\.772';/);
+assert.match(source, /const APP_VERSION = '10\.773';/);
 mustContain([
   "isset($_GET['settings_github_status'])",
   "isset($_GET['settings_github_list'])",
@@ -47,9 +47,26 @@ mustContain([
   'function sxGithubReadJson',
   'پاسخ JSON از سرور دریافت نشد',
   '.then(sxGithubReadJson)',
+  'settings_github_job_status',
+  'function settingsGithubQueueEnqueue',
+  "settingsGithubQueueEnqueue('list'",
+  'function settingsGithubProcessQueue',
+  'function settingsGithubQueueGet',
+  'function settingsGithubQueueWriteUnlocked',
+  "tempnam($dir, '.settings-github-queue.tmp.')",
+  "'queued' => true",
+  'function sxGithubTrackJob',
+  'function sxGithubRenderList',
+  'function sxGithubJobRemember',
+  'settingsGithubProcessQueue($_cronVisualKind',
 ]);
 assert.match(source, /settings_github_status[\s\S]{0,900}backupSettingsGithubPublicConfig/);
-assert.match(source, /settings_github_list[\s\S]{0,900}backupSettingsGithubPublicConfig/);
+assert.match(source, /settings_github_list[\s\S]{0,900}settingsGithubQueueEnqueue\('list'/);
+const listRouteStart = source.indexOf("isset($_GET['settings_github_list'])");
+const listRouteEnd = source.indexOf("($_POST['action'] ?? '') === 'settings_github_push'", listRouteStart);
+assert.ok(listRouteStart >= 0 && listRouteEnd > listRouteStart);
+assert.equal(source.slice(listRouteStart, listRouteEnd).includes('backupSettingsGithubList($cfg)'), false,
+  'settings_github_list must not perform synchronous GitHub I/O');
 
 // GitHub is the server-to-server path, while the legacy manual JSON path
 // remains available in the same panel for users who still need it.
@@ -63,9 +80,12 @@ assert.match(source, /fd\.append\('source','upload'\)/);
 assert.match(source, /sxGithubPush\(\).*settings_github_push/s);
 assert.match(source, /sxGithubRestore\(name\).*settings_github_restore/s);
 
-// Cloud sync is server-to-GitHub: the browser receives status/list metadata,
-// while the PHP endpoint reads/writes the bundle and restores it locally.
-assert.match(source, /backupSettingsGithubPushBundle\(\$cfg, \$sel\)/);
+// Cloud sync is server-to-GitHub: the browser only queues a durable job;
+// cron performs the bundle transfer and local restore on the server.
+assert.match(source, /settingsGithubQueueEnqueue\('push',/);
+assert.match(source, /settingsGithubQueueEnqueue\('restore',/);
+assert.match(source, /backupSettingsGithubPushBundle\(\$cfg, \(array\)\(\$job\['sections'\]/);
+assert.match(source, /backupSettingsGithubRestoreBundle\(\$cfg, \(string\)\(\$job\['name'\]/);
 assert.match(source, /backupSettingsGithubReadBundle\(\$cfg, \$name\)/);
 assert.match(source, /backupRestoreBundle\(\(array\)\$read\['bundle'\], \[\], \$sections\)/);
 
