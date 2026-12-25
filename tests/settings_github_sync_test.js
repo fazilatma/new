@@ -15,7 +15,7 @@ const mustContain = needles => needles.forEach(needle => {
   assert.ok(source.includes(needle), `missing source contract: ${needle}`);
 });
 
-assert.match(source, /const APP_VERSION = '10\.776';/);
+assert.match(source, /const APP_VERSION = '10\.777';/);
 mustContain([
   "isset($_GET['settings_github_status'])",
   "isset($_GET['settings_github_list'])",
@@ -67,6 +67,10 @@ mustContain([
   "fd.append('upload_id'",
   "fd.append('action','backup_inspect')",
   'فایل JSON مربوط به «ذخیره و بازیابی همهٔ تنظیمات» است',
+  'function s4SettingsDropRestore',
+  'SETTINGS_RESTORE_DROP_FILE',
+  'settings_drop_restore',
+  'drop_removed',
 ]);
 assert.match(source, /settings_github_status[\s\S]{0,900}backupSettingsGithubPublicConfig/);
 assert.match(source, /settings_github_list[\s\S]{0,900}settingsGithubQueueEnqueue\('list'/);
@@ -92,6 +96,8 @@ assert.match(source, /function sxInspectFile/);
 assert.match(source, /function bkRestoreUpload/);
 assert.match(source, /backup_inspect/);
 assert.match(source, /backup_restore/);
+assert.match(source, /settings_drop_restore/);
+assert.match(source, /drop_removed/);
 assert.match(source, /sxGithubPush\(\).*settings_github_push/s);
 assert.match(source, /sxGithubRestore\(name\).*settings_github_restore/s);
 

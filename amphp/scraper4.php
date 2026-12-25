@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.776';
+const APP_VERSION = '10.777';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -41037,6 +41037,40 @@ function backupRestoreBundle(array $bundle, array $only = [], array $sections = 
     return $res;
 }
 
+/* v10.777: a deploy panel can place a verified settings bundle in this hidden
+ * drop file without putting the bundle in PHP source. The explicit GET below
+ * consumes it once on the same runtime, then removes it. This is useful when
+ * a browser cannot POST a large bundle, while the normal chunked browser path
+ * remains the user-facing import route. */
+const SETTINGS_RESTORE_DROP_FILE = __DIR__ . '/.settings-restore-drop.json';
+function s4SettingsDropRestore(): array {
+    if (!is_file(SETTINGS_RESTORE_DROP_FILE)) {
+        return ['ok'=>false,'error'=>'فایل بازیابی سروری پیدا نشد'];
+    }
+    $bundle = json_decode((string)@file_get_contents(SETTINGS_RESTORE_DROP_FILE), true);
+    if (!is_array($bundle) || (string)($bundle['app'] ?? '') !== 'scraper'
+        || empty($bundle['files']) || !is_array($bundle['files'])) {
+        return ['ok'=>false,'error'=>'فایل بازیابی سروری بستهٔ تنظیمات معتبر نیست'];
+    }
+    $res = backupRestoreBundle($bundle, [], []);
+    $res['from'] = 'server_drop';
+    $res['drop_file'] = basename(SETTINGS_RESTORE_DROP_FILE);
+    $res['bundle_at'] = (string)($bundle['created_at_h'] ?? '');
+    backupLog(['restore'=>$res['restored'] ?? [], 'from'=>'server_drop']);
+    /* A valid drop is one-shot even if one individual file could not be
+       written; retaining it would make every future probe repeat a restore. */
+    @unlink(SETTINGS_RESTORE_DROP_FILE);
+    $res['drop_removed'] = !is_file(SETTINGS_RESTORE_DROP_FILE);
+    return $res;
+}
+if (isset($_GET['settings_drop_restore'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    $drop = s4SettingsDropRestore();
+    if (empty($drop['ok'])) http_response_code(422);
+    echo json_encode($drop, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit;
+}
+
 /**
  * v10.13 (۲۶): برشِ تازه را روی محتوای فعلیِ فایل می‌نشاند.
  * فقط کلیدهایی که در برش آمده‌اند عوض می‌شوند؛ بقیهٔ کلیدهای هر رکورد
@@ -56839,6 +56873,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'function s4ChunkUpload')!==false
         &&strpos($selfSrc,"fd.append('upload_id'")!==false
         &&strpos($selfSrc,"fd.append('action','backup_inspect')")!==false);
+    $add('10.777','بازیابی سرورسایدِ بستهٔ تنظیمات فقط از drop یک‌بارمصرف انجام می‌شود',
+        version_compare(APP_VERSION,'10.777','>=')
+        &&defined('SETTINGS_RESTORE_DROP_FILE')
+        &&function_exists('s4SettingsDropRestore')
+        &&strpos($selfSrc,'settings_drop_restore')!==false
+        &&strpos($selfSrc,'drop_removed')!==false);
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -118876,6 +118916,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.777', t:'♻️ بازیابی سرورسایدِ بستهٔ تنظیمات روی همان runtime', items:[
+    'برای حالتی که reverse proxy یا مرورگر اجازهٔ POST مستقیم بستهٔ بزرگ را نمی‌دهد، deploy panel می‌تواند فایل را در یک drop مخفی و یک‌بارمصرف روی همین runtime قرار دهد؛ endpoint صریح آن را بازیابی و بلافاصله حذف می‌کند.',
+    'این مسیر به URL یا branch دلخواه وابسته نیست و نتیجهٔ کوتاهِ تعداد فایل‌ها و پروفایل‌های بازیابی‌شده را همان‌جا گزارش می‌کند.'
+  ]},
   {v:'10.776', t:'📦 درون‌ریزی JSON حجیم با آپلود قطعه‌ای', items:[
     'مسیر دستیِ بازیابی تنظیمات، فایل‌های JSON بزرگ را به قطعه‌های کوچک‌تر روی همان سرور منتقل می‌کند تا سقف واقعیِ post_max_size یا پراکسی، فایلِ حدود ۴ مگابایت را پیش از رسیدن به backup_inspect/backup_restore حذف نکند.',
     'هر قطعه به‌ترتیب روی دیسک موقت نوشته می‌شود، بستهٔ نهایی قبل از کاوش اعتبارسنجی می‌شود و پس از بازیابی فایل موقت پاک می‌گردد؛ خطای HTTP و پاسخ نامعتبر نیز در رابط نمایش داده می‌شود.'

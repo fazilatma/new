@@ -6,6 +6,7 @@
 .settings-github-queue.tmp.*
 .backup-config.json
 .backup-log.json
+.settings-restore-drop.json
 .cron_run.lock
 cron_last_run.json
 
