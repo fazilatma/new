@@ -226,7 +226,7 @@ test('backup_sections + backup_export', async () => {
 
 test('chunked upload -> inspect -> restore (sections)', async () => {
   const bundle = {
-    app: 'scraper', version: '10.791', created_at: 1, created_at_h: 'x',
+    app: 'scraper', version: '10.792', created_at: 1, created_at_h: 'x',
     files: {
       'connections.json': {
         size: 2,
@@ -828,7 +828,7 @@ test('suggest_selectors against local fixture page', async () => {
   }
 });
 
-// ------------------------------------------------------------ v10.791 wp site plugins
+// ------------------------------------------------------------ v10.792 wp site plugins
 let mockWp = null;
 
 function mockWpPlugin(plugin, name, version, status) {
@@ -948,7 +948,7 @@ after(async () => {
   if (mockWp) await new Promise((r) => mockWp.server.close(r));
 });
 
-test('v10.791: wp_site_save stores wordpress config and never leaks secrets', async () => {
+test('v10.792: wp_site_save stores wordpress config and never leaks secrets', async () => {
   const mock = await startMockWp();
   const save = await postForm('/?wp_site_save=1', {
     action: 'wp_site_save',
@@ -981,7 +981,7 @@ test('v10.791: wp_site_save stores wordpress config and never leaks secrets', as
   assert.ok(!st.text.includes('app-pass-1234'));
 });
 
-test('v10.791: site plugin list/install/toggle/delete over mock WP REST', async () => {
+test('v10.792: site plugin list/install/toggle/delete over mock WP REST', async () => {
   const list1 = await getJson('/?wp_site_plugins=1');
   assert.equal(list1.json.ok, true);
   assert.ok(list1.json.plugins.some((p) => p.plugin === 'akismet/akismet' && p.status === 'active'));
@@ -1018,7 +1018,7 @@ test('v10.791: site plugin list/install/toggle/delete over mock WP REST', async 
   assert.ok(!list2.json.plugins.some((p) => p.plugin === 'akismet/akismet'));
 });
 
-test('v10.791: zip upload installs via wp-admin flow and activates via REST', async () => {
+test('v10.792: zip upload installs via wp-admin flow and activates via REST', async () => {
   const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(128, 7)]);
   const fd = new FormData();
   fd.append('action', 'wp_site_plugin_upload');
@@ -1034,7 +1034,7 @@ test('v10.791: zip upload installs via wp-admin flow and activates via REST', as
   assert.ok(list.json.plugins.some((p) => p.plugin === 'testplug/testplug' && p.status === 'active'));
 });
 
-test('v10.791: zip upload without wp password fails with guidance; non-zip rejected', async () => {
+test('v10.792: zip upload without wp password fails with guidance; non-zip rejected', async () => {
   const mock = await startMockWp();
   const cleared = await postForm('/?wp_site_save=1', { action: 'wp_site_save', wp_site_url: mock.base, wp_username: 'admin', wp_password: '__CLEAR__' });
   assert.equal(cleared.json.ok, true);
