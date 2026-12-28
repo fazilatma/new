@@ -375,6 +375,7 @@ export function makeSseWriter(res) {
 
 export class ExtractService {
   constructor(store) {
+    this.afterExtractHook = null;
     this.store = store;
     this.jobs = [];
     this.running = null; // {queueId, profileKey, startedAt, beatAt}
@@ -384,6 +385,9 @@ export class ExtractService {
   }
 
   now() { return nowSec(); }
+
+  /** Hook awaited (best-effort) after a successful runExtract. */
+  setAfterExtractHook(fn) { this.afterExtractHook = fn; }
 
   // -- queue / progress / lock file helpers ---------------------------------
 
@@ -2481,7 +2485,7 @@ export class ExtractService {
       });
 
       await releaseLock();
-      return {
+      const finalResult = {
         ok: finalComplete && productsSavedFinal,
         queue_id: queueId, extracted: reportedFinalCount,
         new: newCountF, price_changed: priceChangedF, removed: removedCountFinal,
@@ -2495,7 +2499,12 @@ export class ExtractService {
         error: (finalComplete && productsSavedFinal) ? '' : (finalShrinkGuard !== '' ? 'catalog_guard_blocked' : 'extraction_incomplete'),
         extract_stage: !finalComplete ? 'detail' : ((phase === 'list' && detailConfigured) ? 'list_done' : 'complete'),
         stock_out: stockOut, stock_back: stockBack,
+        trigger, origin_trigger: originTrigger,
       };
+      if (this.afterExtractHook) {
+        try { await this.afterExtractHook(finalResult, profile); } catch { /* send pipeline must never break extraction */ }
+      }
+      return finalResult;
     } catch (err) {
       // Never leave the shared progress/queue claiming "running" forever.
       try {

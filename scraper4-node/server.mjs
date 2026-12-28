@@ -57,6 +57,9 @@ import { createStore } from './src/store.mjs';
 import { saveConnections } from './src/connections.mjs';
 import { AccessManager, defaultAccessCookieName } from './src/access.mjs';
 import { createExtractService } from './src/extract.mjs';
+import { createSendService } from './src/send.mjs';
+import { createNotifier } from './src/notify.mjs';
+import { handleSyncGet, handleSyncPost } from './src/syncHandlers.mjs';
 import {
   handleDeleteProfile,
   handleDuplicateProfile,
@@ -264,6 +267,12 @@ function handleHealth(res, dataDir) {
       'extract_queue',
       'cron_tick',
       'sse_streams',
+      'woo_bsl_send_queues',
+      'sync_matrix',
+      'manual_sync_pipeline',
+      'retire_after_extract',
+      'basalam_orders_chats',
+      'messenger_notifications',
     ],
     dataDir,
     proxyOrigin: process.env.S4_PHP_ORIGIN || '',
@@ -486,6 +495,10 @@ export function createServer(options = {}) {
   const dataDir = options.dataDir || process.env.S4_DATA_DIR || HERE;
   const store = createStore(dataDir);
   const extract = createExtractService(store);
+  const notifier = createNotifier(store);
+  const sync = createSendService(store, extract, { notifier });
+  extract.setAfterExtractHook((result, profile) => sync.afterExtract(result, profile));
+  sync.start();
   const access = new AccessManager({
     dataDir,
     store,
@@ -584,6 +597,11 @@ export function createServer(options = {}) {
         if (await handleExtractGet(extract, q, res)) return;
       }
 
+      // Stage-6/7 GET endpoints (matrix, send queues, orders/chats).
+      if (req.method === 'GET' && isPagePath) {
+        if (await handleSyncGet(sync, notifier, store, q, res)) return;
+      }
+
       // Stage-2 POST endpoints on the page path.  The body is buffered
       // once so un-migrated actions can still be proxied raw.
       if (req.method === 'POST' && isPagePath) {
@@ -646,6 +664,8 @@ export function createServer(options = {}) {
           await store.recordBeat('cron_run');
           return sendJson(res, 200, await extract.cronTick());
         }
+        // Stage 6/7: destination sync actions (matrix, queues, resend).
+        if (await handleSyncPost(sync, notifier, store, fields, q, res)) return;
         if (q.has('detail_stream')) {
           return extract.handleDetailStream(res, q, fields);
         }
@@ -695,6 +715,8 @@ export function createServer(options = {}) {
     }
   });
   server.extractService = extract;
+  server.syncService = sync;
+  server.notifierService = notifier;
   server.store = store;
   return server;
 }
