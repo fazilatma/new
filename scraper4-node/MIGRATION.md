@@ -376,6 +376,71 @@ prompt، selftest).
 > می‌ماند؛ معیار هر گام همان تست‌های برابری و پاسخ صریح 501 برای
 > بخش‌های باقیمانده است.
 
+## گام ۹ — منوی همبرگری (settingsAdmin) ✅ انجام شده
+
+همه‌ی بخش‌های منوی تنظیمات که قبلاً 501 می‌دادند تکمیل شدند. فایل جدید
+`src/settingsAdmin.mjs` (~۴۶۰۰ خط) همه‌ی اندپوینت‌های زیر را پیاده می‌کند
+و در `server.mjs` هم GET و هم POST به آن وصل است:
+
+- **نسخه‌ی کد (`vc_*`)**: `vc_check/branches/files/deploy_info/settings`
+  (ذخیره با ماسک توکن، `__CLEAR__`، پین شاخه با 422 برای شاخه‌ی
+  پیکربندی‌نشده)، `code_update` (POST-only، توکن deploy، قفل/محافظ دانگرید)
+  و `code_update_status/sync_state`. هش محلی روی `server.mjs` حساب می‌شود.
+- **پشتیبان‌گیری (`backup_*` + `settings_github_*`)**: کانفیگ، اجرا (لوکال +
+  گیت‌هاب، هرس keep)، دانلود/پیک/اکسپورت با بخش‌بندی (`backup_sections`)،
+  آپلود تکه‌ای با offset و GC یک‌ساعته، بازگردانی slice-merge روی بخش‌های
+  انتخابی با فایل `.before-restore`، و صف `settings_github` (list/push/
+  restore با تلاش مجدد و kick درجا در Node). توکن در وضعیت ماسک می‌شود.
+- **`push_*`**: اشتراک/لغو (تا ۳۰ اشتراک)، وضعیت با کلید عمومی VAPID،
+  ذخیره‌ی مسیر worker/najva، تست اشتراک. ارسال واقعی WebPush در Node
+  در دسترس نیست و صادقانه `{error:'webpush_not_available_in_node'}`
+  برمی‌گردد (معوق).
+- **پروب‌ها و امنیت**: `sec_check`، `src_probe` (تشخیص mode/diagnosis)،
+  `render_probe` (health رندر؛ launch در Node پشتیبانی نمی‌شود).
+- **صف‌ها**: `queues_overview`، `queue_watchdog` (dry و recovery واقعی روی
+  ردیف‌های running گیرکرده)، `remote_map` (نمایش/پاک‌کردن).
+- **`catlearn`**: لیست/تست/فراموش/پاک + `catlearn_bulk` (تطبیق دسته‌ی
+  آموخته‌شده روی عنوان‌ها). واژه‌های اسکیپ‌شده‌ی PHP رعایت می‌شوند.
+- **سلامت اعلان‌ها**: `notif_health`، `notif_test`
+  (orders/chats/products/ping/source)، `notif_test_send`، `msgr_log`،
+  `ping_log`.
+- **گفتگوهای باسلام**: `bsl_chats` (نرمال‌سازی پیام‌ها با کش ۲ ثانیه‌ای)،
+  `bsl_chat_response_stats` (میانگین زمان پاسخ در بازه‌های روز/هفته/ماه).
+- **آمار شروع**: `start_product_stats` (۱۶ متریک + ماتریس مقصدها) و
+  `start_profile_destination_equalize` (اکولایز سلول پروفایل).
+- **گالری/پروکسی**: `gallery_test/gallery_suggest`، `visual_proxy`
+  (با حالت `full/fullpage_inspect` سبک؛ اینسپکتور کامل PHP پورت نشده)،
+  `image_proxy` (پاس‌ترو + کراپ پایین PNG با zlib؛ JPEG/WebP در Node
+  کراپ نمی‌شوند و بدون تغییر رد می‌شوند)، `suggest_selectors`.
+- **ویرایشگر مقصد و عکس**: `dest_list` (woo/bsl)، `bulk_edit` (شروع POST)،
+  `bulk_status/bulk_result`، `photo_fix` (شروع GET) و `photo_status` —
+  در `aiRun.mjs`.
+- **صف‌های ارسال**: فایل محصولات صف (`bsl/woo_queue_save_products` با
+  چانک)، `bsl_queue_get_products/update_progress/mark_done/pause/
+  set_checkpoint/resume/recycle/restart_server/requeue_profile` با
+  انتقال وضعیت روی فایل صف و استارت worker از طریق سرویس sync.
+- **`github_product_files`** (درخت گیت‌هاب + fallback لوکال)، **`pag_probe`**
+  (آزمون صفحه‌بندی با تشخیص bounce/selector اشتباه/چالش ضدربات)،
+  **`product_hash_diff`** (bsl/woo با کش هش SHA-256 و clear).
+- **`bsl_cats`** (وضعیت کش دسته‌ها با TTL سی‌روزه، clear، rebuild).
+- **`procurement_eligibility_api`**: `capabilities` کامل؛ `research` روی
+  پروفایل‌های ذخیره‌شده با ریاضی سود پورت‌شده از PHP (قیمت پیشنهادی،
+  حاشیه، کمیسیون، حمل سفارشی) و امتیاز تطبیق عنوان/کد؛ اسکرپرهای زنده‌ی
+  دیجی‌کالا/ترب/ایمالز و `update_all_shops_price` در Node صریحاً معوق‌اند.
+- **متفرقه**: `whoami`، `app_ready`، `runtime_health`،
+  `sync_report_clear`، `s4_feedback` (snappshop)، `internal_browser_keep`،
+  `ai_test_start` (نام مستعار `ai_test_all`)، `selagent_prompt_save/preview`،
+  `catprompt_preview`، و `php_runtime_apply` واقعی (توکن‌گیت؛ در Node فقط
+  گزارش برمی‌گردد چون `.user.ini` بی‌اثر است).
+
+معوقِ صریح این گام: ارسال WebPush، لانچ مرورگر رندر از `render_probe`،
+کراپ JPEG/WebP و اینسپکتور بصری کامل `visual_proxy`، اسکرپرهای مستقیم
+`procurement` و اجرای موازی پس‌زمینه‌ی `settings_github` (در Node درجا).
+
+تست‌ها: `test/settingsAdmin.test.mjs` (۳۷ تست)؛ کل مجموعه ۱۴۰/۱۴۰.
+پروب کلیدهای منوی همبرگری: ۲۳۶ handled / ۳ deferred / بقیه پارامترهای
+فرعیِ بنام (نه اندپوینت).
+
 ## معیار پذیرش هر مرحله
 
 - تست‌های golden برای آن اندپوینت‌ها سبز باشند.

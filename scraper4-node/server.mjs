@@ -61,6 +61,7 @@ import { createSendService } from './src/send.mjs';
 import { createNotifier } from './src/notify.mjs';
 import { handleSyncGet, handleSyncPost } from './src/syncHandlers.mjs';
 import { createAiService, handleAiGet, handleAiPost } from './src/aiRun.mjs';
+import { handleAdminGet, handleAdminPost, phpRuntimeApply } from './src/settingsAdmin.mjs';
 import {
   handleDeleteProfile,
   handleDuplicateProfile,
@@ -609,6 +610,11 @@ export function createServer(options = {}) {
         if (await handleSyncGet(sync, notifier, store, q, res)) return;
       }
 
+      // Stage-9 hamburger-menu admin endpoints (vc/backup/push/probes/...).
+      if (req.method === 'GET' && isPagePath) {
+        if (await handleAdminGet(store, q, res, req, { sync })) return;
+      }
+
       // Stage-2 POST endpoints on the page path.  The body is buffered
       // once so un-migrated actions can still be proxied raw.
       if (req.method === 'POST' && isPagePath) {
@@ -675,6 +681,7 @@ export function createServer(options = {}) {
         if (await handleAiPost(ai, notifier, q, fields, res)) return;
         // Stage 6/7: destination sync actions (matrix, queues, resend).
         if (await handleSyncPost(sync, notifier, store, fields, q, res)) return;
+        if (await handleAdminPost(store, q, fields, parsed.files, res, req, { sync })) return;
         if (q.has('detail_stream')) {
           return extract.handleDetailStream(res, q, fields);
         }
@@ -698,7 +705,8 @@ export function createServer(options = {}) {
           return sendJson(res, 200, getPhpRuntimeStatus(LEGACY_VERSION));
         }
         if (action === 'php_runtime_apply') {
-          return sendJson(res, 200, { ok: false, http: 400, error: 'php_runtime_apply_not_applicable_to_node', deferred: true });
+          const r = await phpRuntimeApply(store, fields, req);
+          return sendJson(res, r.http || 200, r);
         }
         if (legacyOrigin) return proxyRaw(req, res, legacyOrigin, raw);
         return notMigrated(res, pathname, q);

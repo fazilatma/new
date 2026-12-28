@@ -4202,6 +4202,18 @@ export async function handleAiGet(svc, notifier, q, res) {
         detail,
       });
     }
+    if (has(q, 'ai_test_start')) {
+      if (svc.running.has('ai_test')) return sendJson(res, { ok: false, running: true, error: 'تستِ مدل‌ها هنوز در حال اجراست — اجرای موازی ساخته نشد' });
+      const per = clampInt(getParam(q, null, 'per_provider') || 50, 1, 500, 50);
+      const conc = clampInt(getParam(q, null, 'conc') || 4, 1, 16, 4);
+      const delay = clampInt(getParam(q, null, 'delay') || 120, 0, 60000, 120);
+      const nonchat = truthy(getParam(q, null, 'nonchat'));
+      const msg = getParam(q, null, 'msg') || 'سلام';
+      const cat = getParam(q, null, 'cat') || 'ادو پرفیوم';
+      const started = await startBackground(svc, 'ai_test', () => aiRunTestBackground(svc, { per, conc, delay, nonchat, msg, cat, q, fields: null }));
+      if (!started) return sendJson(res, { ok: false, running: true, error: 'تستِ مدل‌ها هنوز در حال اجراست — اجرای موازی ساخته نشد' });
+      return sendJson(res, { ok: true, started: true });
+    }
     if (has(q, 'ai_test_all')) {
       const per = clampInt(getParam(q, null, 'per_provider') || 50, 1, 500, 50);
       const conc = clampInt(getParam(q, null, 'conc') || 4, 1, 16, 4);
@@ -4641,12 +4653,87 @@ export async function handleAiGet(svc, notifier, q, res) {
     if (has(q, 'bulk_edit')) {
       return sendJson(res, { ok: true, version: LEGACY_VERSION, status: await readProgress(store, BULKEDIT_PROGRESS_FILE) });
     }
+    if (has(q, 'bulk_status')) {
+      const st = await readProgress(store, BULKEDIT_PROGRESS_FILE);
+      return sendJson(res, { ok: true, status: st });
+    }
     if (has(q, 'bulk_edit_status')) return sendJson(res, await statusPayload(store, BULKEDIT_PROGRESS_FILE, q, 300));
+    if (has(q, 'bulk_result')) {
+      const r = await store.readJsonRaw(BULKEDIT_RESULT_FILE).catch(() => null);
+      return sendJson(res, { ok: isObj(r), result: r });
+    }
     if (has(q, 'bulk_edit_result')) {
       const r = await readProgress(store, BULKEDIT_RESULT_FILE);
       return sendJson(res, { ok: true, result: r });
     }
+    if (has(q, 'photo_fix')) {
+      const cn = await store.loadConnections().catch(() => ({}));
+      const dry = truthy(getParam(q, null, 'dry'));
+      const profile = String(getParam(q, null, 'profile') || '');
+      let notify = truthy(getParam(q, null, 'notify'));
+      let cp = null;
+      if (truthy(getParam(q, null, 'resume'))) {
+        const old = await readProgress(store, PHOTOFIX_PROGRESS_FILE);
+        const oldCp = isObj(old?.checkpoint) ? old.checkpoint : null;
+        if (oldCp && String(oldCp.profile || '') === profile && !!oldCp.dry === dry) {
+          cp = oldCp;
+          notify = notify || !!oldCp.notify;
+        }
+      }
+      const started = await startBackground(svc, 'photofix', () => photoFixRun(svc, cn, { dry, profile, notify }, cp));
+      if (!started) return sendJson(res, { ok: false, error: 'یک اجرا در جریان است', running: true });
+      return sendJson(res, { ok: true, started: true, dry });
+    }
+    if (has(q, 'photo_status')) {
+      const st = await readProgress(store, PHOTOFIX_PROGRESS_FILE);
+      const r = await store.readJsonRaw(PHOTOFIX_RESULT_FILE).catch(() => null);
+      return sendJson(res, { ok: true, status: st, result: isObj(r) ? r : null });
+    }
     if (has(q, 'photo_fix_status')) return sendJson(res, await statusPayload(store, PHOTOFIX_PROGRESS_FILE, q, 300));
+    if (has(q, 'dest_list')) {
+      const cn = await store.loadConnections().catch(() => ({}));
+      const target = String(getParam(q, null, 'target') || 'woo');
+      const page = Math.max(1, int(getParam(q, null, 'page')) || 1);
+      const qs = String(getParam(q, null, 'q') || '').trim();
+      const rows = [];
+      if (target === 'woo') {
+        const w = isObj(cn.woocommerce) ? cn.woocommerce : {};
+        if (!w.store_url) return sendJson(res, { ok: false, error: 'تنظیمات ووکامرس ناقص' });
+        const ep = `products?per_page=50&status=any&page=${page}` + (qs !== '' ? `&search=${encodeURIComponent(qs)}` : '');
+        const r = await wooReq(w.store_url, w.consumer_key, w.consumer_secret, 'GET', ep).catch(() => ({ ok: false, code: 0 }));
+        if (!r?.ok) return sendJson(res, { ok: false, error: `خطا ${int(r?.code)}` });
+        for (const p of (Array.isArray(r.body) ? r.body : [])) {
+          rows.push({
+            id: int(p?.id), title: String(p?.name || ''),
+            price: int(String(p?.regular_price ?? '0').replace(/[^0-9]/g, '')),
+            stock: p?.stock_quantity ?? null, status: String(p?.status || ''),
+            has_image: Array.isArray(p?.images) && p.images.length > 0,
+            link: `${String(w.store_url).replace(/\/+$/, '')}/wp-admin/post.php?post=${int(p?.id)}&action=edit`,
+          });
+        }
+      } else {
+        const bs = isObj(cn.basalam) ? cn.basalam : {};
+        const tk = String(bs.token || '');
+        const vid = int(bs.vendor_id);
+        if (tk === '' || vid <= 0) return sendJson(res, { ok: false, error: 'تنظیمات باسلام ناقص' });
+        const ep = `vendors/${vid}/products?per_page=50&page=${page}&statuses=2976&statuses=3790&statuses=3568&statuses=3567` + (qs !== '' ? `&title=${encodeURIComponent(qs)}` : '');
+        const r = await bslReq(cn, tk, 'GET', ep).catch(() => ({ ok: false, code: 0 }));
+        if (!r?.ok) return sendJson(res, { ok: false, error: `خطا ${int(r?.code)}` });
+        const arr = Array.isArray(r.body?.data) ? r.body.data : (Array.isArray(r.body) ? r.body : []);
+        for (const p of arr) {
+          const st = int(p?.status?.id ?? p?.status);
+          const pr = int(p?.price ?? p?.primary_price);
+          rows.push({
+            id: int(p?.id), title: String(p?.title || p?.name || ''),
+            price: pr > 0 ? Math.round(pr / 10) : 0,
+            stock: p?.stock ?? null, status: String(st), status_id: st,
+            has_image: !!p?.photo,
+            link: `https://basalam.com/p/${int(p?.id)}`,
+          });
+        }
+      }
+      return sendJson(res, { ok: true, target, page, count: rows.length, products: rows });
+    }
     if (has(q, 'suffix_status')) return sendJson(res, await statusPayload(store, SUFFIX_PROGRESS_FILE, q, 300));
     if (has(q, 'suffix_result')) {
       const r = await readProgress(store, SUFFIX_RESULT_FILE);
@@ -5072,6 +5159,50 @@ export async function handleAiPost(svc, notifier, q, fields, res) {
       const text = String(getParam(q, fields, 'prompt') || getParam(q, fields, 'text') || '');
       const saved = await catPromptSave(store, text).catch(() => false);
       return sendJson(res, { ok: !!saved });
+    }
+    if (has(q, 'bulk_edit')) {
+      const target = String(getParam(q, fields, 'target') || 'woo');
+      if (target !== 'woo' && target !== 'bsl') return sendJson(res, { ok: false, error: 'مقصد نامعتبر' });
+      let ids = [];
+      let ops = {};
+      try { ids = JSON.parse(String(getParam(q, fields, 'ids') || '[]')); } catch { ids = []; }
+      try { ops = JSON.parse(String(getParam(q, fields, 'ops') || '{}')); } catch { ops = {}; }
+      if (!Array.isArray(ids)) ids = [];
+      if (!isObj(ops)) ops = {};
+      const dry = truthy(getParam(q, fields, 'dry'));
+      const notify = truthy(getParam(q, fields, 'notify'));
+      let cp = null;
+      if (truthy(getParam(q, null, 'resume'))) {
+        const old = await readProgress(store, BULKEDIT_PROGRESS_FILE);
+        if (isObj(old?.checkpoint) && (old.checkpoint.target === 'woo' || old.checkpoint.target === 'bsl')) cp = old.checkpoint;
+      }
+      const started = await startBackground(svc, 'bulkedit', () => bulkEditRun(svc, cp ? { checkpoint: cp } : { target, ids, ops, dry, notify }));
+      if (!started) return sendJson(res, { ok: false, error: 'یک ویرایش گروهی در حال اجراست', running: true });
+      return sendJson(res, { ok: true, started: true, total: cp ? ((cp.remaining_ids || []).length || 0) : ids.length });
+    }
+    if (has(q, 'selagent_prompt_save')) {
+      const cur = await selagentLoadPrompts(store);
+      const kind = String(getParam(q, fields, 'kind') || 'list') === 'detail' ? 'detail' : 'list';
+      const next = { list: cur.list, detail: cur.detail };
+      next[kind] = { mode: String(getParam(q, fields, 'mode') || 'append'), text: String(getParam(q, fields, 'text') || '') };
+      await selagentSavePrompts(store, next);
+      const after = await selagentLoadPrompts(store);
+      return sendJson(res, { ok: true, kind, saved: after[kind], error: '' });
+    }
+    if (has(q, 'selagent_prompt_preview')) {
+      const kind = String(getParam(q, fields, 'kind') || 'list') === 'detail' ? 'detail' : 'list';
+      const url = String(getParam(q, fields, 'url') || '') || 'https://example.com/page';
+      const final = selagentSystemPrompt(kind, url, { [kind]: { mode: String(getParam(q, fields, 'mode') || 'append'), text: String(getParam(q, fields, 'text') || '') } });
+      return sendJson(res, { ok: true, kind, prompt: final, chars: [...final].length });
+    }
+    if (has(q, 'catprompt_preview')) {
+      const title = String(getParam(q, fields, 'title') || '').trim() || 'کیف چرم زنانه دست دوز';
+      const payload = aiCatPayload(title, '11: کیف و کوله\n22: چرم و مصنوعات چرمی\n33: پوشاک زنانه', [], '', {
+        mode: String(getParam(q, fields, 'mode') || 'append'),
+        text: String(getParam(q, fields, 'text') || ''),
+      });
+      const txt = String(payload?.messages?.[1]?.content || '');
+      return sendJson(res, { ok: true, prompt: txt, chars: [...txt].length });
     }
     if (has(q, 'selagent_save')) {
       const text = getParam(q, fields, 'prompt') || getParam(q, fields, 'text') || '';
