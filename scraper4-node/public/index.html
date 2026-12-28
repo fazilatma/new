@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.783</span>
+        onclick="toggleSettingsPanel()">v10.784</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.783</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.784</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -13123,7 +13123,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.783';
+const S4_LOADED_VERSION='10.784';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13196,6 +13196,12 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.784', t:'⚡ بهبود سرعت و سبکی: فشرده‌سازی، کش و فونت داخلی', items:[
+    'پاسخ‌های متنی (صفحهٔ مدیریت، JSONها، ویترین و فید ترب) با gzip فشرده می‌شوند؛ حجم انتقالی صفحهٔ مدیریت حدود ۸۰٪ کمتر شد. پاسخ‌های باینری (عکس/فونت) دست‌نخورده می‌مانند.',
+    'ردیف‌های محصولات ویترین و فید ترب بر اساس زمان و حجم فایل پروفایل‌ها کش می‌شوند؛ روی کاتالوگ‌های بزرگ، ساخت دوبارهٔ ردیف‌ها در هر بازدید حذف شد و با هر ذخیرهٔ پروفایل خودکار تازه می‌شود.',
+    'خلاصهٔ پروفایل‌های صفحهٔ اول از سایدکار `.profile_summary_cache.json` خوانده می‌شود و کل فایل پروفایل‌ها در هر بار لود صفحه پارس نمی‌شود (با اعتبارسنجی اندازه/زمان فایل و حذف‌شده‌ها).',
+    'فونت وزیرمتن ویترین self-host شد (زیرمجموعه‌های عربی/لاتین، مجموعاً ۱۳۶KB در /fonts/) و وابستگی ویترین به CDN حذف شد؛ گارد پروسس هم اضافه شد: خطای مهلک لاگ و خروج تمیز برای restart توسط pm2/systemd، و ردپای rejectionها فقط لاگ می‌شود.'
+  ]},
   {v:'10.783', t:'🛍️ ویترین همیشه فعال است (حذف تیک فعال‌سازی)', items:[
     'صفحهٔ ریشه (/) همیشه ویترین را نشان می‌دهد و دیگر نیازی به تیک «فعال‌سازی ویترین مستقل» نیست؛ تیک از پنل و زیرمنوی افزونه‌های وردپرس حذف شد و وضعیت پنل همیشه «فعال» است.',
     'تنها گیت باقی‌مانده «کد اسکرپر» است: اگر کدی ست شده باشد مسیر عمومی ویترین بسته می‌شود و ریشه پنل مدیریت را نشان می‌دهد؛ با خالی‌کردن کد، ویترین دوباره روی ریشه می‌آید. مدیریت همیشه روی /admin است.'
@@ -24744,7 +24750,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.783';
+  const cur='10.784';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'

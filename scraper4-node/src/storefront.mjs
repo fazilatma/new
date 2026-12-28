@@ -16,12 +16,13 @@
 // with `checkout_require_login` enforcement, and a unified sf_auth login
 // that first tries staff (s4 access) then customers.
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual, verify as cryptoVerify, createPublicKey } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { applyCompression } from './httpCompress.mjs';
 
-export const LEGACY_VERSION = '10.783';
+export const LEGACY_VERSION = '10.784';
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const ORDERS_FILE = 'standalone_orders.json';
 const CHAT_FILE = 'standalone_chat.json';
@@ -57,8 +58,10 @@ function tsOf(v) {
 }
 function sendJsonRaw(res, status, obj, headers = {}) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=UTF-8', ...headers });
-  res.end(body);
+  const hdrs = { 'Content-Type': 'application/json; charset=UTF-8', ...headers };
+  const outBody = applyCompression(res, hdrs, body);
+  res.writeHead(status, hdrs);
+  res.end(outBody);
   return true;
 }
 function sfOk(res, data, status = 200, headers = {}) {
@@ -225,9 +228,30 @@ function imgUrlOf(v, seen) {
   return null;
 }
 
+// Rows are rebuilt from the full profiles file on every call otherwise
+// (parse + per-product hashing). Cache the last build keyed by the
+// profiles/deleted files' mtime+size and the display currency; any
+// save or external edit changes the key and rebuilds. Callers only
+// read rows (productForClient copies), so sharing the Map is safe.
+let rowsCache = null;
+async function profilesCacheKey(store, currency) {
+  const parts = [];
+  for (const name of ['profiles.json', 'profiles.json.bak', 'profiles_deleted.json']) {
+    try {
+      const st = await stat(store.filePath(name));
+      parts.push(`${st.mtimeMs}:${st.size}`);
+    } catch { parts.push('x'); }
+  }
+  // loadProfiles() falls back to .bak when the main file is unreadable,
+  // so its stat is part of the key as well.
+  return `${parts.join('|')}|${currency}`;
+}
+
 export async function standaloneProductRows(store, cn) {
   const cfg = standaloneConfig(cn);
   const currency = String(cfg.currency_symbol || 'تومان');
+  const cacheKey = await profilesCacheKey(store, currency).catch(() => '');
+  if (cacheKey && rowsCache && rowsCache.key === cacheKey) return rowsCache.rows;
   const profiles = await store.loadProfiles().catch(() => ({}));
   const rows = new Map();
   if (!isObj(profiles)) return rows;
@@ -326,6 +350,7 @@ export async function standaloneProductRows(store, cn) {
       });
     }
   }
+  if (cacheKey) rowsCache = { key: cacheKey, rows };
   return rows;
 }
 
@@ -1126,12 +1151,14 @@ async function renderStorefrontPage(store, access, q, res, req) {
     .split('%%PAGE_TITLE%%').join(esc(title))
     .split('%%PAGE_DESC%%').join(esc(desc))
     .split('</head>').join(ldJson + '</head>');
-  res.writeHead(200, {
+  const pageHeaders = {
     'Content-Type': 'text/html; charset=UTF-8',
     'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
     'X-S4-Storefront': 'standalone-node',
-  });
-  res.end(html);
+  };
+  const outHtml = applyCompression(res, pageHeaders, html);
+  res.writeHead(200, pageHeaders);
+  res.end(outHtml);
   return true;
 }
 

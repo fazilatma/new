@@ -512,6 +512,23 @@ prompt، selftest).
 نشان می‌دهند. تست‌های صفحهٔ ریشه در access/server/proxy/stage2 به
 `/admin` منتقل شدند.
 
+### بهبودهای کارایی 10.784
+
+- **gzip** (`src/httpCompress.mjs`): روی فرستنده‌های مرکزی سرور،
+  settingsAdmin و storefront؛ فقط text/JSON و فقط با `Accept-Encoding`
+  مشتری، آستانهٔ 1KB، بدون دست‌کاری باینری.
+- **کش ردیف‌های ویترین** در `standaloneProductRows` با کلید
+  mtime+size فایل‌های profiles/.bak/deleted و ارز نمایشی.
+- **سایدکار خلاصه**: `store.loadProfileSummaryRowsCached()` برای
+  صفحهٔ اول مدیریت؛ اعتبارسنجی با size/mtime/inode و نبود کلید
+  حذف‌شده، وگرنه بازسازی کامل.
+- **فونت self-host**: زیرمجموعه‌های وزیرمتن از @fontsource/vazirmatn
+  در `public/fonts/` (۱۳۶KB)؛ ویترین دیگر به CDN وابسته نیست.
+  پنل مدیریت همچنان از سیستم فونت-boot خودش (CDN) استفاده می‌کند.
+- **گارد پروسس** فقط در اجرای اصلی: `uncaughtException` → لاگ +
+  خروج برای restart سوپروایزر؛ `unhandledRejection` → فقط لاگ.
+  اجرای تک‌اینستنس توصیه می‌شود (قفل‌های فایلی بین پروسسی نیستند).
+
 ## معیار پذیرش هر مرحله
 
 - تست‌های golden برای آن اندپوینت‌ها سبز باشند.

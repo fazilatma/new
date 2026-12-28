@@ -29,7 +29,7 @@ test('GET /healthz reports node port status', async () => {
   const body = await res.json();
   assert.equal(body.ok, true);
   assert.equal(body.service, 'scraper4-node');
-  assert.equal(body.legacyVersion, '10.783');
+  assert.equal(body.legacyVersion, '10.784');
 });
 
 test('GET /admin serves the preserved UI; GET / is the vitrine', async () => {
@@ -47,6 +47,17 @@ test('GET /admin serves the preserved UI; GET / is the vitrine', async () => {
   const rootHtml = await rootRes.text();
   assert.doesNotMatch(rootHtml, /S4_LOADED_VERSION/);
   assert.match(rootHtml, /const BOOT =/);
+});
+
+test('gzip compression kicks in for large text responses when accepted', async () => {
+  const gz = await fetch(`${base}/admin`, { headers: { 'accept-encoding': 'gzip' } });
+  assert.equal(gz.headers.get('content-encoding'), 'gzip');
+  const html = await gz.text(); // fetch transparently decompresses
+  assert.match(html, /S4_LOADED_VERSION/);
+
+  const plain = await fetch(`${base}/admin`, { headers: { 'accept-encoding': 'identity' } });
+  assert.notEqual(plain.headers.get('content-encoding'), 'gzip');
+  await plain.text();
 });
 
 test('theme cookie recolours the served UI', async () => {

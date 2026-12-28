@@ -15,6 +15,7 @@ import { createServer } from '../server.mjs';
 import { hashPassword } from '../src/bcrypt.mjs';
 import { createStore } from '../src/store.mjs';
 import { saveConnections } from '../src/connections.mjs';
+import { standaloneProductRows } from '../src/storefront.mjs';
 
 let server;
 let base;
@@ -107,10 +108,17 @@ test('fresh install: root is the vitrine by default (no activation tick)', async
   assert.equal(root.status, 200);
   assert.match(root.text, /فروشگاه آنلاین/); // default shop title from stock config
   assert.doesNotMatch(root.text, /S4_LOADED_VERSION/);
+  // Self-hosted Vazirmatn subset (no CDN dependency for the vitrine).
+  assert.match(root.text, /\/fonts\/vazirmatn-arabic-400-normal\.woff2/);
+  assert.doesNotMatch(root.text, /cdn\.jsdelivr\.net/);
+  const font = await req('/fonts/vazirmatn-arabic-400-normal.woff2');
+  assert.equal(font.status, 200);
+  assert.match(font.headers.get('content-type'), /font\/woff2/);
+  assert.ok(font.text.length > 1000);
 
   const admin = await req('/admin');
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.783'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.784'/);
 
   // sf_auth is routed at the root with zero configuration (no enable flag).
   const reg = await sfPost('/?sf_auth=register', {
@@ -137,11 +145,11 @@ test('enabled storefront: root is the vitrine, /admin is the scraper page', asyn
 
   const admin = await req('/admin');
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.783'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.784'/);
 
   const legacy = await req('/index.html');
   assert.equal(legacy.status, 200);
-  assert.match(legacy.text, /S4_LOADED_VERSION='10\.783'/);
+  assert.match(legacy.text, /S4_LOADED_VERSION='10\.784'/);
 
   const detailId = boot.products[0].id;
   const detail = await req('/?product=' + encodeURIComponent(detailId));
@@ -331,7 +339,7 @@ test('staff login through the storefront form redirects to /admin', async () => 
 
   const admin = await req('/admin', { cookie: staffCookie });
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.783'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.784'/);
 
   const anonAdmin = await req('/admin');
   assert.equal(anonAdmin.status, 200);
@@ -521,4 +529,22 @@ test('storefront gateway list reads list-shaped adapters from disk', async () =>
   const z = gw.json.data.gateways.find((g) => g.id === 'zarinpal');
   assert.equal(z.available, true);
   assert.equal(z.title, 'زرین‌پال لیستی');
+});
+
+test('product rows are cached by profiles mtime and invalidated on save', async () => {
+  const cn = await store.loadConnections();
+  const rows1 = await standaloneProductRows(store, cn);
+  assert.ok(rows1.size >= 1);
+  const rows2 = await standaloneProductRows(store, cn);
+  assert.equal(rows2, rows1); // same Map instance: cache hit, no re-parse
+
+  await store.saveProfiles({
+    fresh1: {
+      title: 'تازه',
+      products: [['n1', { title: 'کالای کش جدید', price: 12345, category: 'عمومی' }]],
+    },
+  });
+  const rows3 = await standaloneProductRows(store, await store.loadConnections());
+  assert.notEqual(rows3, rows1);
+  assert.ok([...rows3.values()].some((p) => p.title === 'کالای کش جدید'));
 });

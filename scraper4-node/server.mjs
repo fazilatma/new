@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.783).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.784).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -63,6 +63,7 @@ import { handleSyncGet, handleSyncPost } from './src/syncHandlers.mjs';
 import { createAiService, handleAiGet, handleAiPost } from './src/aiRun.mjs';
 import { handleAdminGet, handleAdminPost, phpRuntimeApply } from './src/settingsAdmin.mjs';
 import { handleStandaloneGet, handleStandalonePost, standaloneActive } from './src/storefront.mjs';
+import { applyCompression } from './src/httpCompress.mjs';
 import {
   handleDeleteProfile,
   handleDuplicateProfile,
@@ -86,7 +87,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.783';
+export const LEGACY_VERSION = '10.784';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
@@ -112,13 +113,15 @@ const MIME = {
 
 function sendJson(res, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
-  res.writeHead(status, {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
     ...extraHeaders,
-  });
-  res.end(body);
+  };
+  const outBody = applyCompression(res, headers, body);
+  res.writeHead(status, headers);
+  res.end(outBody);
 }
 
 // Static shape of the PHP procurement_eligibility_api=capabilities
@@ -144,12 +147,14 @@ function procurementCapabilities() {
 }
 
 function sendText(res, status, text, contentType = 'text/plain; charset=utf-8') {
-  res.writeHead(status, {
+  const headers = {
     'Content-Type': contentType,
     'Content-Length': Buffer.byteLength(text),
     'Cache-Control': 'no-store',
-  });
-  res.end(text);
+  };
+  const outText = applyCompression(res, headers, text);
+  res.writeHead(status, headers);
+  res.end(outText);
 }
 
 function notMigrated(res, pathname, query) {
@@ -201,8 +206,7 @@ async function serveIndex(req, res, store) {
   // where $initialProfiles = loadProfileSummaries().  The extracted static
   // file carries an empty array; inject the real summary rows here.
   try {
-    const profiles = await store.loadProfiles();
-    const rows = store.profileSummaryRows(profiles);
+    const rows = await store.loadProfileSummaryRowsCached();
     const json = JSON.stringify(rows).replace(/</g, '\\u003c');
     out = out.replace('let profiles =[];', `let profiles =${json};`);
   } catch {
@@ -564,12 +568,14 @@ export function createServer(options = {}) {
       // App-shell service worker (public for the exact ?sw shape, like PHP).
       if (req.method === 'GET' && q.has('sw') && [...q.keys()].every((k) => ['sw', 'app_v', '_'].includes(k))) {
         const js = await access.renderServiceWorker(LEGACY_VERSION);
-        res.writeHead(200, {
+        const swHeaders = {
           'Content-Type': 'application/javascript; charset=UTF-8',
           'Cache-Control': 'no-cache',
           'Service-Worker-Allowed': '/',
-        });
-        return res.end(js);
+        };
+        const swOut = applyCompression(res, swHeaders, js);
+        res.writeHead(200, swHeaders);
+        return res.end(swOut);
       }
 
       // Access actions can also arrive via GET ($_REQUEST in PHP).
@@ -773,4 +779,15 @@ if (isMain) {
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
+  // Process guards (main entry only): an uncaught exception leaves the
+  // process in an unknown state, so fail fast and let the supervisor
+  // (pm2/systemd) restart a clean instance. Rejections are logged and
+  // the server keeps serving.
+  process.on('uncaughtException', (err) => {
+    console.error('uncaughtException (fatal; restart via supervisor):', err);
+    setTimeout(() => process.exit(1), 150);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('unhandledRejection (continuing):', reason);
+  });
 }

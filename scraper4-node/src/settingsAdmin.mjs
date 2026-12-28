@@ -27,8 +27,9 @@ import { catLearnLoad, CATLEARN_FILE, catFirstWord, catLearnWordCount, catLearnL
 import { getPhpRuntimeStatus } from './initialHandlers.mjs';
 import { saveConnections as saveConnectionsAction } from './connections.mjs';
 import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORTED_ADAPTERS, STANDALONE_ORDERS_FILE } from './storefront.mjs';
+import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.783';
+const LEGACY_VERSION = '10.784';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
@@ -50,13 +51,17 @@ function truthy(v) { return v !== undefined && v !== null && v !== '' && v !== '
 function hasField(obj, k) { return obj !== null && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, k); }
 function sendJson(res, obj, status = 200) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=UTF-8' });
-  res.end(body);
+  const headers = { 'Content-Type': 'application/json; charset=UTF-8' };
+  const outBody = applyCompression(res, headers, body);
+  res.writeHead(status, headers);
+  res.end(outBody);
   return true;
 }
 function sendText(res, text, status = 200) {
-  res.writeHead(status, { 'Content-Type': 'text/plain; charset=UTF-8', 'Cache-Control': 'no-store' });
-  res.end(text);
+  const headers = { 'Content-Type': 'text/plain; charset=UTF-8', 'Cache-Control': 'no-store' };
+  const outText = applyCompression(res, headers, text);
+  res.writeHead(status, headers);
+  res.end(outText);
   return true;
 }
 function param(q, fields, name) {

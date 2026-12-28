@@ -356,6 +356,46 @@ export class DataStore {
     };
   }
 
+  /**
+   * First-screen summary rows without re-parsing the whole profiles
+   * file when the sidecar is provably current (same size/mtime/inode
+   * as profiles.json and no tombstoned keys inside). Any doubt falls
+   * back to the full load and refreshes the sidecar.
+   */
+  async loadProfileSummaryRowsCached() {
+    try {
+      const st = await stat(this.filePath('profiles.json'));
+      const side = await this.readJsonRaw('.profile_summary_cache.json');
+      if (side && side.schema === 1 && isPlainObject(side.source) && isPlainObject(side.profiles)
+        && side.source.size === st.size
+        && side.source.mtime === Math.floor(st.mtimeMs / 1000)
+        && Number(side.source.inode || 0) === Number(st.ino || 0)) {
+        const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles());
+        const rows = [];
+        let stale = false;
+        for (const entry of Object.values(side.profiles)) {
+          if (!isPlainObject(entry)) continue;
+          if (Object.prototype.hasOwnProperty.call(deleted, entry.key)) { stale = true; break; }
+          rows.push({
+            key: entry.key,
+            name: entry.name ?? entry.key,
+            url: entry.url ?? '',
+            updatedAt: entry.updatedAt ?? 0,
+            productCount: entry.productCount ?? 0,
+          });
+        }
+        if (!stale) {
+          rows.sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+          return rows;
+        }
+      }
+    } catch { /* fall through to the full load */ }
+    const profiles = await this.loadProfiles();
+    const rows = this.profileSummaryRows(profiles);
+    try { await this.refreshProfileSummaryCache(profiles); } catch { /* best effort */ }
+    return rows;
+  }
+
   /** Port of s4ProfileSummaryRows(): the lightweight first-screen list. */
   profileSummaryRows(profiles) {
     const rows = [];
