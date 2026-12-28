@@ -950,7 +950,7 @@ function bbsRowsOf(body) {
   return Array.isArray(arr) ? arr : [];
 }
 
-async function bbsMergeProducts(store, mapped) {
+export async function bbsMergeProducts(store, mapped) {
   const key = basalamBestSellersProfileKey();
   let saved = 0;
   let catalogCount = 0;

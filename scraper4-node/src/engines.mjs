@@ -10,7 +10,7 @@ export const GALLERY_MAX_IMAGES = 30;
 export const FETCH_MISSING_IMAGES = true;
 
 export function extractionEngineAllowed() {
-  return ['selectors', 'auto', 'heuristic', 'jsonld', 'jina', 'digikala_api', 'basalam_api', 'playwright', 'selenium'];
+  return ['selectors', 'auto', 'heuristic', 'jsonld', 'jina', 'digikala_api', 'basalam_api', 'snappshop_api', 'playwright', 'selenium'];
 }
 
 export function normalizeExtractionEngine(v) {
@@ -20,6 +20,7 @@ export function normalizeExtractionEngine(v) {
   if (['reader', 'jina-reader', 'jina_reader', 'rjina', 'r.jina.ai'].includes(value)) return 'jina';
   if (['digikala', 'digikala-api', 'digikala_api', 'dk-api', 'dk_api'].includes(value)) return 'digikala_api';
   if (['basalam', 'basalam-api', 'basalam_api', 'bsl-api', 'bsl_api'].includes(value)) return 'basalam_api';
+  if (['snappshop', 'snappshop-api', 'snappshop_api', 'apix'].includes(value)) return 'snappshop_api';
   if (['webdriver', 'chromedriver'].includes(value)) return 'selenium';
   if (!extractionEngineAllowed().includes(value)) return 'selectors';
   return value;
@@ -49,6 +50,7 @@ export function extractionEngineLabel(engine) {
     jina: 'Jina Reader (r.jina.ai) → Auto parser',
     digikala_api: 'Digikala Official API (api.digikala.com)',
     basalam_api: 'Basalam Public API (core.basalam.com)',
+    snappshop_api: 'Snappshop apix API (apix.snappshop.ir)',
     playwright: 'Playwright/CDP render (Selenium fallback) → Auto parser',
     selenium: 'Selenium WebDriver render → Auto parser',
   };
@@ -225,6 +227,11 @@ export function extractMergeDetail(fresh, prev) {
   for (const f of ['_imgCached', '_imgValid']) {
     if (fresh[f] === undefined && prev[f] !== undefined) fresh[f] = prev[f];
   }
+  // v10.793: first-seen timestamp stability — a product's created_ts
+  // is set once and carried across re-extracts so Torob date_added
+  // and storefront ordering never jump forward on every save.
+  const prevCreated = parseInt(prev.created_ts ?? prev.created_at ?? 0, 10) || 0;
+  if (prevCreated > 0 && !(parseInt(fresh.created_ts ?? 0, 10) > 0)) fresh.created_ts = prevCreated;
   return fresh;
 }
 

@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.792';
+export const APP_VERSION = '10.793';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -604,7 +604,15 @@ export class ExtractService {
 
   _releaseSlot(queueId) {
     const qid = String(queueId ?? '');
-    if (qid && this.runningMap.delete(qid)) this._syncRunningCompat();
+    if (qid && this.runningMap.delete(qid)) {
+      this._syncRunningCompat();
+      // v10.793 queue-kick fix: freeing a lane must immediately look
+      // for pending jobs. Completions through _launchJob already
+      // re-pump, but direct runExtract callers (cronTick periodic
+      // syncs) release here — without this, a manual job queued while
+      // lanes were busy sat pending until the next enqueue.
+      this.pump();
+    }
   }
   pendingCount() { return this.jobs.length; }
 
@@ -889,13 +897,31 @@ export class ExtractService {
       this._syncRunningCompat();
     }
     (async () => {
+      let res = null;
       try {
-        await this.runExtract(job);
+        res = await this.runExtract(job);
       } catch (err) {
         // Defensive: runExtract handles its own errors; never wedge the queue.
         try { console.error('[extract] runner error:', err); } catch { /* ignore */ }
       } finally {
         this.pump();
+      }
+      // v10.793 queue-kick fix: runExtract returns {locked/retryable}
+      // when every lane (or this profile) was busy; the job used to
+      // sit pending until something else was enqueued. Re-enqueue
+      // lane-blocked jobs with a short backoff so they start as soon
+      // as a slot frees (bounded attempts; the profile checkpoint +
+      // auto-resume remain the long-term fallback).
+      if (res && (res.locked || res.retryable)) {
+        const attempts = (parseInt(job._retryAttempts ?? 0, 10) || 0) + 1;
+        if (attempts <= 40) {
+          const base = Math.max(50, parseInt(this._retryDelayMs ?? 3000, 10) || 3000);
+          const delay = Math.min(30000, base * attempts);
+          const t = setTimeout(() => {
+            try { this.enqueue({ ...job, _retryAttempts: attempts }); } catch { /* ignore */ }
+          }, delay);
+          t.unref?.();
+        }
       }
     })();
   }
@@ -949,12 +975,19 @@ export class ExtractService {
     let profile = isPlainObject(profiles0[pkIn]) ? profiles0[pkIn] : null;
     const profileKey = String(pkIn ?? '');
     if (!profile && profileKey === basalamBestSellersProfileKey()) {
-      // Managed best-sellers profile is seeded by its collector (Stage 7).
-      await this.writeProgress({
-        running: false, done: true, error: 'basalam_best_sellers_not_seeded', total: 0, current: 0,
-        started_at: startedAt, recent_log: ['❌ پروفایل پرفروش‌های باسلام هنوز ساخته نشده است'], total_log_count: 1,
-      });
-      return { ok: false, error: 'basalam_best_sellers_not_seeded', deferred: true };
+      // v10.793: seed the managed best-sellers profile on demand
+      // (the collector lives in basalam.mjs) instead of erroring.
+      try {
+        const bbsSeed = await import('./basalam.mjs');
+        profile = await bbsSeed.bbsEnsureManagedProfile(store);
+      } catch { profile = null; }
+      if (!profile) {
+        await this.writeProgress({
+          running: false, done: true, error: 'basalam_best_sellers_not_seeded', total: 0, current: 0,
+          started_at: startedAt, recent_log: ['❌ پروفایل پرفروش‌های باسلام ساخته نشد'], total_log_count: 1,
+        });
+        return { ok: false, error: 'basalam_best_sellers_not_seeded', deferred: true };
+      }
     }
     if (!profile) {
       await this.writeProgress({
@@ -1185,20 +1218,60 @@ export class ExtractService {
       });
 
       if (isManagedBbs) {
+        // v10.793: real collector — bbsExtract discovers pages via the
+        // Basalam search API (sorted by sales); bbsMergeProducts
+        // merges them into the managed profile. Replaces the
+        // not-ported error from earlier stages.
+        const bbsLogs = [];
+        let bbsResult = null;
+        try {
+          const bbs = await import('./basalam.mjs');
+          await bbs.bbsEnsureManagedProfile(store);
+          bbsResult = await bbs.bbsExtract(store, cn, profile, {
+            maxPages: pageSetting,
+            log: (m) => { bbsLogs.push(String(m)); },
+          });
+          if (bbsResult && bbsResult.ok) {
+            const mapped = Object.values(bbsResult.products || {});
+            if (mapped.length) await bbs.bbsMergeProducts(store, mapped);
+            bbsResult.saved_count = mapped.length;
+          }
+        } catch (err) {
+          bbsResult = { ok: false, error: String(err?.message || err) };
+        }
+        if (!bbsResult || !bbsResult.ok) {
+          const bbsErr = String(bbsResult?.error || 'خطای دریافت پرفروش‌های باسلام');
+          await this.writeProgress({
+            running: false, done: true, error: bbsErr,
+            total: 0, current: 0, started_at: startedAt, finished_at: this.now(),
+            last_progress_ts: this.now(), queue_id: queueId, profile_key: profileKey,
+            recent_log: [...bbsLogs, `❌ ${bbsErr}`],
+            total_log_count: bbsLogs.length + 1, extracted: 0, products_saved: false,
+          });
+          await this.updateQueueRow(queueId, (e) => {
+            e.status = 'failed'; e.error = bbsErr;
+            e.done_at = this.now(); e.updated_at = this.now();
+            return e;
+          });
+          await releaseLock();
+          return { ok: false, queue_id: queueId, error: bbsErr, profile_key: profileKey };
+        }
+        const savedCount = parseInt(bbsResult.saved_count ?? 0, 10) || 0;
         await this.writeProgress({
-          running: false, done: true, error: 'basalam_best_sellers_engine_not_ported_yet',
-          total: 0, current: 0, started_at: startedAt, finished_at: this.now(),
+          running: false, done: true, error: '',
+          total: savedCount, current: savedCount,
+          started_at: startedAt, finished_at: this.now(),
           last_progress_ts: this.now(), queue_id: queueId, profile_key: profileKey,
-          recent_log: ['🏆 موتور اختصاصی پرفروش‌های باسلام هنوز به Node منتقل نشده است (مرحلهٔ ۷)'],
-          total_log_count: 1, extracted: 0, products_saved: false,
+          recent_log: [...bbsLogs, `🏆 پرفروش‌های باسلام: ${savedCount} محصول به‌روز شد`],
+          total_log_count: bbsLogs.length + 1, extracted: savedCount, products_saved: true,
         });
         await this.updateQueueRow(queueId, (e) => {
-          e.status = 'failed'; e.error = 'basalam_best_sellers_engine_not_ported_yet';
-          e.done_at = this.now(); e.updated_at = this.now();
+          e.status = 'done'; e.done_at = this.now(); e.updated_at = this.now();
+          e.run_extracted = savedCount; e.products_count = savedCount;
           return e;
         });
         await releaseLock();
-        return { ok: false, queue_id: queueId, error: 'basalam_best_sellers_engine_not_ported_yet', deferred: true, profile_key: profileKey };
+        return { ok: true, queue_id: queueId, profile_key: profileKey, extracted: savedCount, products_saved: true };
       }
 
       // Previous products map (valid rows only for the baseline).
@@ -2461,6 +2534,22 @@ export class ExtractService {
           }
         } else {
           profileOnDisk.settingsUpdatedAt = store.profileSettingsTimestamp(profileOnDisk);
+          // v10.793: stable first-seen timestamps — created_ts is
+          // written once (carried from the previous save) and never
+          // moves again; updated_ts tracks the latest save. This
+          // keeps Torob date_added stable across re-extracts.
+          {
+            const stampNow = this.now();
+            for (const entry of productsData) {
+              const k = Array.isArray(entry) ? entry[0] : (entry?.key ?? '');
+              const p = Array.isArray(entry) ? entry[1] : entry;
+              if (!p || typeof p !== 'object') continue;
+              const prevTs = parseInt(prevByKey[k]?.created_ts ?? prevByKey[k]?.created_at ?? 0, 10) || 0;
+              p.created_ts = prevTs || (parseInt(p.created_ts ?? p.created_at ?? 0, 10) || 0) || stampNow;
+              if (!p.created_at) p.created_at = p.created_ts;
+              p.updated_ts = stampNow;
+            }
+          }
           profileOnDisk.products = productsData;
           profileOnDisk.productsOrder = productsOrder;
           profileOnDisk.updatedAt = this.now();
@@ -2829,6 +2918,15 @@ export class ExtractService {
       const syncKey = key;
       const interval = Math.max(0, parseInt(syncCfg.interval ?? 3600, 10) || 0);
       const lastRun = parseInt(state[syncKey]?.lastRun ?? 0, 10) || 0;
+      // v10.793 circuit breaker: after 3 consecutive periodic-sync
+      // failures the profile is paused instead of retrying every
+      // tick (mantoo used to hammer a dead host every few minutes
+      // despite a 12h interval). Auto-resumes after the pause.
+      const pausedUntil = parseInt(state[syncKey]?.paused_until ?? 0, 10) || 0;
+      if (pausedUntil > now) {
+        results.push({ profile_key: key, status: 'circuit_open', retry_at: pausedUntil, remaining: pausedUntil - now });
+        continue;
+      }
       if (interval > 0 && now - lastRun < interval) {
         results.push({ profile_key: key, status: 'not_due', remaining: interval - (now - lastRun) });
         continue;
@@ -2851,6 +2949,17 @@ export class ExtractService {
         // Destination sync (Woo/Basalam push) is staged separately (Stage 6).
         sync_deferred: true,
       });
+      if (exRes.ok) {
+        state[syncKey] = { ...(isPlainObject(state[syncKey]) ? state[syncKey] : {}), fail_streak: 0, paused_until: 0 };
+      } else if (!exRes.locked) {
+        const streak = (parseInt(state[syncKey]?.fail_streak ?? 0, 10) || 0) + 1;
+        state[syncKey] = { ...(isPlainObject(state[syncKey]) ? state[syncKey] : {}), fail_streak: streak };
+        if (streak >= 3) {
+          const pauseSec = Math.max(3600, interval > 0 ? interval * 2 : 3600);
+          state[syncKey].paused_until = now + pauseSec;
+          try { console.error(`[extract] circuit breaker open for ${key}: ${streak} consecutive failures, paused ${pauseSec}s`); } catch { /* ignore */ }
+        }
+      }
       state[syncKey] = {
         ...(isPlainObject(state[syncKey]) ? state[syncKey] : {}),
         // Slot-busy deferrals keep the old lastRun so the next tick retries.

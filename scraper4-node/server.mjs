@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.792).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.793).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -87,7 +87,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.792';
+export const LEGACY_VERSION = '10.793';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
@@ -330,6 +330,13 @@ async function handleStage2Get(store, q, res, extract) {
   }
   if (q.has('cron_visual_pulse')) {
     sendJson(res, 200, await getCronVisualPulse(store, q));
+    return true;
+  }
+  if (q.has('basalam_best_sellers_status')) {
+    // v10.793: wire the best-sellers collector status (the UI has
+    // called this endpoint since stage 9 but no route answered it).
+    const bbs = await import('./src/basalam.mjs');
+    sendJson(res, 200, await bbs.bbsStatus(store));
     return true;
   }
   if (q.has('ops_feedback')) {
@@ -782,6 +789,14 @@ export function createServer(options = {}) {
     extract.autoResume('cron', true).catch((err) => {
       try { console.error('[extract-scheduler]', err?.message || err); } catch { /* ignore */ }
     });
+    // v10.793: keep pending pump jobs moving even if a completion
+    // path missed its kick, and run one bounded managed
+    // best-sellers tick (self-throttled by its own
+    // next_run_at/backoff state inside bbsTick).
+    try { extract.pump(); } catch { /* ignore */ }
+    import('./src/basalam.mjs')
+      .then((m) => m.bbsTick(store, {}, 'cron'))
+      .catch(() => {});
   };
   const extractTimer = setInterval(extractTick, extractSchedulerMs);
   extractTimer.unref?.();

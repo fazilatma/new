@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyCompression } from './httpCompress.mjs';
 
-export const LEGACY_VERSION = '10.792';
+export const LEGACY_VERSION = '10.793';
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const ORDERS_FILE = 'standalone_orders.json';
 const CHAT_FILE = 'standalone_chat.json';
@@ -317,7 +317,7 @@ export async function standaloneProductRows(store, cn) {
       } else if (truthy(product.unavailable) || truthy(product.out_of_stock)) {
         stock = false;
       }
-      const createdTs = tsOf(product.created_ts ?? product.created_at ?? profileTs) || profileTs;
+      const createdTs = tsOf(product.created_ts ?? product.first_seen_ts ?? product.created_at ?? profileTs) || profileTs;
       const updatedTs = Math.max(createdTs, tsOf(product.updated_ts ?? product.updated_at ?? profileTs) || profileTs);
       rows.set(stable, {
         id: stable,

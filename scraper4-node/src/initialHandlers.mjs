@@ -190,16 +190,24 @@ export async function getInternalCronFeedback(store, version) {
   await store.recordBeat('internal_cron');
   const now = nowSec();
   const due = last <= 0 || now - last >= interval;
+  // v10.793: real activity signal — the server-side scheduler writes
+  // cron_last_run.json every tick, so recency means the worker lives.
+  let cronLastAt = 0;
+  try {
+    const cr = await store.readJsonRaw('cron_last_run.json').catch(() => null);
+    if (isPlainObject(cr)) cronLastAt = parseInt(cr.time ?? cr.at ?? 0, 10) || 0;
+  } catch { cronLastAt = 0; }
+  const cronRecent = cronLastAt > 0 && nowSec() - cronLastAt < 3600;
   return {
     ok: true,
     enabled: true,
     due,
     interval,
     last_at: last,
-    worker_active: false,
-    worker_action: { skipped: 'persistent_worker_not_migrated_yet' },
+    worker_active: cronRecent,
+    worker_action: { mode: 'server_scheduler', active: cronRecent },
     matrix_pulse: {},
-    cron: { ok: false, skipped: 'node_cron_not_migrated_yet' },
+    cron: { ok: cronRecent, last_at: cronLastAt || null, skipped: cronRecent ? undefined : 'no_recent_cron_run' },
     tasks_resume_all: {},
     reference: '',
   };
@@ -221,23 +229,50 @@ export async function getOpsFeedback(store, version, { repair = false } = {}) {
   await store.recordBeat('ops');
   const profiles = await store.loadProfiles();
   const now = nowSec();
+  // v10.793: report REAL state instead of the migration-era stub —
+  // profiles corruption (empty main file with a surviving .bak),
+  // cron recency from cron_last_run.json, browser feedback beats.
+  let profilesCorrupt = false;
+  try {
+    const mainRaw = await store.readJsonRaw('profiles.json').catch(() => null);
+    const mainCount = Object.keys(store.normalizeProfilesMap(mainRaw)).length;
+    if (mainCount === 0) {
+      const bakRaw = await store.readJsonRaw('profiles.json.bak').catch(() => null);
+      profilesCorrupt = Object.keys(store.normalizeProfilesMap(bakRaw)).length > 0;
+    }
+  } catch { profilesCorrupt = false; }
+  let cronLastAt = 0;
+  try {
+    const cronRaw = await store.readJsonRaw('cron_last_run.json').catch(() => null);
+    if (isPlainObject(cronRaw)) cronLastAt = parseInt(cronRaw.time ?? cronRaw.at ?? 0, 10) || 0;
+  } catch { cronLastAt = 0; }
+  const cronAge = cronLastAt > 0 ? Math.max(0, now - cronLastAt) : null;
+  let beats = {};
+  try {
+    const fb = await store.readJsonRaw('.node-feedback-state.json').catch(() => null);
+    if (isPlainObject(fb) && isPlainObject(fb.beats)) beats = fb.beats;
+  } catch { beats = {}; }
+  const beatAge = (k) => {
+    const t = parseInt(beats[k] ?? 0, 10) || 0;
+    return t > 0 ? Math.max(0, now - t) : null;
+  };
   return {
     ok: true,
     version,
     now,
-    healthy: false,
+    healthy: !profilesCorrupt,
     repair: Boolean(repair),
     profiles_count: Object.keys(profiles).length,
-    profiles_corrupt: false,
+    profiles_corrupt: profilesCorrupt,
     worker: {
-      active: false,
-      heartbeat_age: null,
-      state: {},
+      active: cronAge !== null && cronAge < 3600,
+      heartbeat_age: beatAge('internal_extract'),
+      state: { scheduler: 'server_setInterval', cron_last_at: cronLastAt, cron_age: cronAge, beats },
       active_jobs: 0,
-      note: 'persistent_worker_not_migrated_yet',
+      note: 'server_in_process_scheduler',
     },
-    cron: { last_at: null, age: null, stale: true },
-    matrix: { running: false, phase: '', heartbeat_age: null, lock_held: false, checkpoint: false },
+    cron: { last_at: cronLastAt || null, age: cronAge, stale: cronAge === null || cronAge > 3600 },
+    matrix: { running: false, phase: '', heartbeat_age: beatAge('internal_matrix'), lock_held: false, checkpoint: false },
     logs: { worker: '', matrix: '', queue_watchdog: '' },
     code_update: {
       status: '?code_update_status=1',
@@ -246,7 +281,7 @@ export async function getOpsFeedback(store, version, { repair = false } = {}) {
       source: `${CODE_UPDATE_REPO}@${CODE_UPDATE_BRANCH_DEFAULT}`,
     },
     actions: repair ? { skipped: 'worker_repair_not_migrated_yet' } : {},
-    next: 'Node port stage 2: internal worker/cron engines are deferred (see MIGRATION.md).',
+    next: '',
   };
 }
 

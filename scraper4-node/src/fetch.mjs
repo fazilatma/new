@@ -5,7 +5,8 @@
 // fetch_html_basalam_api.
 //
 // Deferred on purpose (later stages): the srcNet alternative transports
-// (DoH/manual-DNS/proxy/cloud-worker) and the Snappshop apix API fetcher.
+// (DoH/manual-DNS/proxy/cloud-worker). The Snappshop apix API fetcher
+// (v10.793) sits below next to the Digikala/Basalam fast-paths.
 // Direct fetching is always attempted, which matches the PHP default
 // when no fallback transport is configured.
 
@@ -1169,13 +1170,430 @@ export async function fetchHtmlJinaReader(url, timeoutSec = 25, prev = {}) {
   };
 }
 
+// ------------------------------------------------------------ snappshop apix
+//
+// Public API behind snappshop.ir (apix.snappshop.ir). Prices are in
+// Toman exactly as returned. A guest JWT is fetched anonymously and
+// refreshed once on 401. NOTE: apix answers Iranian IPs only — from
+// outside Iran it 403s, in which case callers fall back to the direct
+// page / jina paths exactly like the Digikala fast-path failures.
+
+const SNAPPSHOP_APIX_BASE = String(process.env.S4_SNAPPSHOP_APIX_BASE || 'https://apix.snappshop.ir').replace(/\/+$/, '');
+
+let _snapGuestToken = '';
+let _snapGuestTokenAt = 0;
+
+function snapIsObj(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+export function snappshopParseRoute(url) {
+  const target = s4JinaUnwrapTargetUrl(url);
+  let parsed = null;
+  try { parsed = new URL(target); } catch { parsed = null; }
+  if (!parsed || !parsed.hostname || !isSnappshopUrl(target)) return { ok: false, url: target };
+  const path = '/' + parsed.pathname.replace(/^\/+/, '').replace(/\/+$/, '');
+  const q = {};
+  for (const [k, v] of parsed.searchParams.entries()) q[k] = v;
+  const page = Math.max(1, parseInt(q.page ?? 1, 10) || 1);
+  let m;
+  if ((m = /^\/product\/(?:snp-)?(\d+)(?:[/?#-]|$)/i.exec(path))) {
+    return { ok: true, kind: 'product', product_id: m[1], page: 1, url: target };
+  }
+  if ((m = /^\/category\/([^/?#]+)(?:\/([^/?#]+))?$/i.exec(path))) {
+    const slug = decodeURIComponent(m[1]);
+    const slug2 = m[2] ? decodeURIComponent(m[2]) : '';
+    if (slug2 && (/^\d+$/.test(slug2) || slug2.toLowerCase() === 'page')) {
+      return { ok: true, kind: 'category', slug, slug_2: '', page: /^\d+$/.test(slug2) ? parseInt(slug2, 10) : page, url: target };
+    }
+    return { ok: true, kind: slug2 ? 'category_brand' : 'category', slug, slug_2: slug2, page, url: target };
+  }
+  if (/^\/search$/i.test(path) && String(q.q ?? '').trim() !== '') {
+    return { ok: true, kind: 'search', query: String(q.q).trim(), page, url: target };
+  }
+  return { ok: false, url: target };
+}
+
+async function snappshopGuestToken(timeoutSec = 20, force = false) {
+  const now = Date.now();
+  if (!force && _snapGuestToken && now - _snapGuestTokenAt < 25 * 60 * 1000) return _snapGuestToken;
+  const r = await httpText(`${SNAPPSHOP_APIX_BASE}/guest/v2/token?lat=35.77331&lng=51.418591`, {
+    timeoutSec,
+    headers: {
+      Accept: 'application/json',
+      Origin: 'https://snappshop.ir',
+      Referer: 'https://snappshop.ir/',
+      'x-origin': 'https://snappshop.ir',
+    },
+  });
+  if (!r.ok) throw new Error(r.error || `HTTP ${r.code}`);
+  let j = null;
+  try { j = JSON.parse(r.text); } catch { j = null; }
+  const tok = String(j?.data?.token ?? j?.token ?? '').trim();
+  if (!tok) throw new Error('snappshop guest token missing');
+  _snapGuestToken = tok;
+  _snapGuestTokenAt = now;
+  return tok;
+}
+
+async function snappshopApiRequest(method, path, bodyObj, timeoutSec = 25) {
+  const doFetch = async (token) => httpText(`${SNAPPSHOP_APIX_BASE}${path}`, {
+    timeoutSec,
+    method,
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      Origin: 'https://snappshop.ir',
+      Referer: 'https://snappshop.ir/',
+      'x-origin': 'https://snappshop.ir',
+      's-device': 'DESKTOP',
+      's-device-source': 'shop',
+      's-area-ids': '29,197',
+    },
+    body: bodyObj ? JSON.stringify(bodyObj) : null,
+  });
+  let token = await snappshopGuestToken(timeoutSec);
+  let r = await doFetch(token);
+  if (r.code === 401) {
+    token = await snappshopGuestToken(timeoutSec, true);
+    r = await doFetch(token);
+  }
+  return r;
+}
+
+function snappshopPlpSection(json) {
+  const structure = json?.data?.structure;
+  if (!Array.isArray(structure)) return null;
+  return structure.find((s) => s && s.section_type === 'plp') || null;
+}
+
+function snappshopItemPrice(item) {
+  const disc = parseInt(item?.price?.discounted_price ?? 0, 10) || 0;
+  const base = parseInt(item?.price?.price ?? 0, 10) || 0;
+  return { price: disc > 0 ? disc : base, orig: base > 0 ? base : (disc > 0 ? disc : 0) };
+}
+
+/** Synthetic list HTML that parseSnappshopProductsHtml() understands. */
+function buildSnappshopListHtml(items) {
+  let cards = '';
+  let count = 0;
+  for (const it of items) {
+    if (!snapIsObj(it) || it.is_fake) continue;
+    const href = String(it.href ?? '').trim();
+    const idm = /\/product\/snp-(\d+)/i.exec(href);
+    if (!idm) continue;
+    const title = normalizeText(String(it.title ?? ''));
+    if (title === '') continue;
+    const link = `https://snappshop.ir/product/snp-${idm[1]}`;
+    const img = String(snapIsObj(it.image) ? (it.image.src ?? '') : (it.image ?? '')).trim();
+    const { price, orig } = snappshopItemPrice(it);
+    const oldHtml = orig > price && price > 0 ? `<del>${hEsc(`${fmtToman(orig)} تومان`)}</del> ` : '';
+    const priceHtml = price > 0 ? `<span class="price">${hEsc(`${fmtToman(price)} تومان`)}</span>` : '';
+    cards += `<article class="snappshop-product-card"><a href="${hEsc(link)}" title="${hEsc(title)}">${img !== '' ? `<img src="${hEsc(img)}" alt="${hEsc(title)}">` : ''}<h3>${hEsc(title)}</h3></a>${oldHtml}${priceHtml}</article>`;
+    count++;
+  }
+  const html = '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="UTF-8">'
+    + '<title>اسنپ‌شاپ</title></head><body data-snappshop-api="1">'
+    + `<main><div class="product-list">${cards}</div></main></body></html>`;
+  return { html, count };
+}
+
+/** Synthetic Woo-style detail HTML (mirrors the Digikala synth builder). */
+function buildSnappshopDetailHtml(data, sourceUrl, productId = '') {
+  const content = snapIsObj(data?.content) ? data.content : {};
+  const title = normalizeText(String(content.title_fa ?? content.title_en ?? data?.title ?? 'محصول اسنپ‌شاپ'));
+  const brand = normalizeText(String(data?.brand?.title_fa ?? data?.brand?.title ?? data?.brand?.title_en ?? ''));
+  const sku = String(productId || data?.id || '').trim();
+  const imgs = [];
+  for (const im of (Array.isArray(data?.images) ? data.images : [])) {
+    const u = String(snapIsObj(im) ? (im.src ?? im.url ?? '') : (im ?? '')).trim();
+    if (u !== '' && !imgs.includes(u)) imgs.push(u);
+  }
+  const mainImg = imgs[0] ?? '';
+  let galleryHtml = '';
+  for (const gi of imgs) {
+    galleryHtml += `<div class="woocommerce-product-gallery__image image-thumbnail"><a href="${hEsc(gi)}"><img src="${hEsc(gi)}" data-large_image="${hEsc(gi)}" alt="${hEsc(title)}"></a></div>`;
+  }
+
+  const attrTitleById = {};
+  const attrMeta = {};
+  for (const ca of (Array.isArray(data?.configurable_attribute) ? data.configurable_attribute : [])) {
+    if (!snapIsObj(ca)) continue;
+    const atitle = normalizeText(String(ca.title ?? ''));
+    const vals = Array.isArray(ca.value) ? ca.value : (ca.value ? [ca.value] : []);
+    for (const v of vals) {
+      if (!snapIsObj(v)) continue;
+      const vid = String(v.id ?? '').trim();
+      const vtitle = normalizeText(String(v.title ?? v.title_fa ?? ''));
+      if (vid && vtitle !== '') attrTitleById[vid] = { attr: atitle, title: vtitle };
+    }
+  }
+  const vendorTitle = {};
+  for (const vd of (Array.isArray(data?.vendors) ? data.vendors : [])) {
+    if (snapIsObj(vd) && vd.id !== undefined && vd.id !== null) vendorTitle[String(vd.id)] = normalizeText(String(vd.title ?? ''));
+  }
+  const warrantyName = {};
+  for (const wd of (Array.isArray(data?.warranties) ? data.warranties : [])) {
+    if (snapIsObj(wd) && wd.id !== undefined && wd.id !== null) warrantyName[String(wd.id)] = normalizeText(String(wd.name ?? wd.title ?? ''));
+  }
+
+  let bestToman = 0;
+  let origToman = 0;
+  let inStock = false;
+  const comboBest = {};
+  const warrantyNames = [];
+  const sellerNames = [];
+  const addNamed = (arr, v) => {
+    const t = normalizeText(v);
+    if (t !== '' && !arr.includes(t)) arr.push(t);
+  };
+  for (const vr of (Array.isArray(data?.variants) ? data.variants : [])) {
+    if (!snapIsObj(vr)) continue;
+    let vBest = 0;
+    let vOrig = 0;
+    for (const off of (Array.isArray(vr.vendor) ? vr.vendor : [])) {
+      if (!snapIsObj(off)) continue;
+      const sp = parseInt(off.special_price ?? 0, 10) || 0;
+      const bp = parseInt(off.price ?? 0, 10) || 0;
+      const sell = sp > 0 ? sp : bp;
+      const orig = bp > 0 ? bp : sell;
+      const stockRaw = off.stock;
+      const stock = (stockRaw === undefined || stockRaw === null) ? 1 : (parseInt(stockRaw, 10) || 0);
+      if (sell <= 0 || stock <= 0) continue;
+      if (vBest <= 0 || sell < vBest) { vBest = sell; vOrig = orig; }
+      addNamed(sellerNames, vendorTitle[String(off.vendor_id ?? '')] ?? '');
+      addNamed(warrantyNames, warrantyName[String(off.warranty_id ?? '')] ?? '');
+    }
+    if (vBest > 0) {
+      inStock = true;
+      if (bestToman <= 0 || vBest < bestToman) {
+        bestToman = vBest;
+        origToman = vOrig > vBest ? vOrig : vBest;
+      }
+    }
+    const varAttrs = {};
+    for (const aidRaw of (Array.isArray(vr.attribute_ids) ? vr.attribute_ids : [])) {
+      const aid = (snapIsObj(aidRaw) ? String(aidRaw.attribute_value_id ?? aidRaw.id ?? '') : String(aidRaw ?? '')).trim();
+      const info = attrTitleById[aid];
+      if (!info) continue;
+      const akey = info.attr || 'ویژگی';
+      varAttrs[`attribute_${akey}`] = info.title;
+      if (!attrMeta[akey]) attrMeta[akey] = { title: akey, values: {} };
+      if (!attrMeta[akey].values[aid]) attrMeta[akey].values[aid] = { title: info.title, price: 0 };
+      const cur = attrMeta[akey].values[aid];
+      if (vBest > 0 && (cur.price <= 0 || vBest < cur.price)) cur.price = vBest;
+    }
+    if (Object.keys(varAttrs).length && vBest > 0) {
+      const sig = Object.values(varAttrs).join('|');
+      if (!comboBest[sig] || vBest < comboBest[sig].display_price) {
+        comboBest[sig] = {
+          variation_id: String(vr.variation_id ?? vr.id ?? ''),
+          display_price: vBest,
+          display_regular_price: vOrig > vBest ? vOrig : vBest,
+          is_in_stock: true,
+          attributes: varAttrs,
+        };
+      }
+    }
+  }
+
+  let variationsHtml = '';
+  if (Object.keys(attrMeta).length) {
+    let groupsHtml = '';
+    let listGroupsHtml = '';
+    for (const [akey, gInfo] of Object.entries(attrMeta)) {
+      const values = Object.values(gInfo.values || {});
+      if (!values.length) continue;
+      let optsHtml = '';
+      let liHtml = '';
+      for (const vInfo of values) {
+        const vp = parseInt(vInfo.price ?? 0, 10) || 0;
+        const pAttr = vp > 0 ? ` data-price="${vp}"` : '';
+        optsHtml += `<option value="${hEsc(vInfo.title)}"${pAttr}>${hEsc(vInfo.title)}</option>`;
+        liHtml += `<li data-value="${hEsc(vInfo.title)}"${pAttr}>${hEsc(vInfo.title)}</li>`;
+      }
+      groupsHtml += `<div class="variations snappshop-variation-group" data-name="${hEsc(gInfo.title)}" aria-label="${hEsc(gInfo.title)}">`
+        + `<label>${hEsc(gInfo.title)}</label>`
+        + `<select name="attribute_${hEsc(akey)}" data-attribute_name="${hEsc(gInfo.title)}">${optsHtml}</select></div>`;
+      listGroupsHtml += `<ul class="list-unstyled snappshop-variation-list" data-name="${hEsc(gInfo.title)}" aria-label="${hEsc(gInfo.title)}" style="display:none">${liHtml}</ul>`;
+    }
+    if (groupsHtml !== '') {
+      const wcVariationsJson = Object.values(comboBest);
+      const varJsonAttr = wcVariationsJson.length ? ` data-product_variations="${hEsc(JSON.stringify(wcVariationsJson))}"` : '';
+      variationsHtml = `<form class="variations_form cart"${varJsonAttr}>${groupsHtml}${listGroupsHtml}</form>`;
+    }
+  }
+
+  const seenAttrTitles = new Set();
+  let attrRows = '';
+  let shortItems = '';
+  let shortCount = 0;
+  let weightVal = '';
+  const appendSpecRow = (k, v) => {
+    const kk = normalizeText(k);
+    const vv = normalizeText(v);
+    if (kk === '' || vv === '') return;
+    const sig = kk.toLowerCase();
+    if (seenAttrTitles.has(sig)) return;
+    seenAttrTitles.add(sig);
+    attrRows += `<tr><th>${hEsc(kk)}</th><td>${hEsc(vv)}</td></tr>`;
+    if (shortCount < 6 && [...vv].length <= 120) {
+      shortItems += `<li>${hEsc(`${kk}: ${vv}`)}</li>`;
+      shortCount++;
+    }
+    if (weightVal === '' && /وزن/u.test(kk)) weightVal = vv;
+  };
+  const valuesText = (vals) => {
+    if (Array.isArray(vals)) return vals.map((x) => (snapIsObj(x) ? String(x.title ?? x.value ?? x.title_fa ?? '') : String(x))).filter(Boolean).join('، ');
+    if (snapIsObj(vals)) return String(vals.title ?? vals.value ?? vals.title_fa ?? '');
+    return String(vals ?? '');
+  };
+  for (const ra of (Array.isArray(data?.attributes) ? data.attributes : [])) {
+    if (!snapIsObj(ra)) continue;
+    appendSpecRow(String(ra.title ?? ''), valuesText(ra.value ?? ra.values ?? ''));
+  }
+  if (warrantyNames.length) appendSpecRow('گارانتی', warrantyNames.slice(0, 3).join('، '));
+  if (sellerNames.length) appendSpecRow('فروشنده', sellerNames.slice(0, 4).join('، '));
+
+  const cats = [];
+  const catLinksHtml = [];
+  for (const c of (Array.isArray(data?.categories) ? data.categories : [])) {
+    const ct = normalizeText(snapIsObj(c) ? String(c.title_fa ?? c.title ?? c.name ?? '') : String(c ?? ''));
+    if (ct === '' || ct === title || ct === 'اسنپ شاپ' || ct === 'اسنپ‌شاپ') continue;
+    if (!cats.includes(ct)) cats.push(ct);
+    const curi = snapIsObj(c) ? String(c.href ?? '').trim() : '';
+    catLinksHtml.push(`<a href="${hEsc(curi !== '' ? makeAbsoluteUrl(curi, 'https://snappshop.ir') : '#')}">${hEsc(ct)}</a>`);
+  }
+
+  let descRaw = String(content.description ?? '').trim();
+  if (descRaw !== '') {
+    descRaw = descRaw.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p\s*>/gi, '\n\n');
+    descRaw = descRaw.replace(/<[^>]*>/g, '').trim();
+    descRaw = descRaw.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#039;|&apos;/g, "'");
+  }
+  const specHtml = attrRows !== '' ? `<table class="woocommerce-product-attributes shop_attributes"><tbody>${attrRows}</tbody></table>` : '';
+  const descNorm = descRaw !== '' ? descRaw.replace(/\r\n|\r/g, '\n') : '';
+  const nl2br = (s) => s.replace(/\n/g, '<br />\n');
+  const longInner = (descNorm !== '' ? `<div class="snappshop-desc-text">${nl2br(hEsc(descNorm))}</div>` : '') + specHtml;
+  const descHtml = longInner !== '' ? `<div id="tab-description" class="product-description entry-content woocommerce-Tabs-panel--description">${longInner}</div>` : '';
+  const shortHtml = shortItems !== '' ? `<div class="short-description product-short-description woocommerce-product-details__short-description"><ul>${shortItems}</ul></div>` : '';
+  const tagItems = [];
+  if (brand !== '') tagItems.push(`<a href="#">${hEsc(brand)}</a>`);
+  for (const cTag of cats.slice(-2)) tagItems.push(`<a href="#">${hEsc(cTag)}</a>`);
+  const metaHtml = '<div class="product_meta">'
+    + (sku !== '' ? `<span class="sku_wrapper">SKU: <span class="sku">${hEsc(sku)}</span></span> ` : '')
+    + (catLinksHtml.length ? `<span class="posted_in">Categories: ${catLinksHtml.join('، ')}</span> ` : '')
+    + (tagItems.length ? `<span class="tagged_as">Tags: ${tagItems.join('، ')}</span> ` : '')
+    + (brand !== '' ? `<span class="brand product-brand">${hEsc(brand)}</span> ` : '')
+    + (weightVal !== '' ? `<span class="weight product-weight">${hEsc(weightVal)}</span>` : '')
+    + '</div>';
+  const priceFormatted = (inStock && bestToman > 0) ? `${fmtToman(bestToman)} تومان` : '';
+  const ld = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: title,
+    url: sourceUrl,
+    sku,
+    image: imgs,
+    description: [...descRaw].slice(0, 2000).join(''),
+  };
+  if (brand !== '') ld.brand = { '@type': 'Brand', name: brand };
+  if (bestToman > 0) {
+    ld.offers = {
+      '@type': 'Offer',
+      price: String(bestToman),
+      priceCurrency: 'IRT',
+      availability: inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+      url: sourceUrl,
+    };
+  }
+  return '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="UTF-8">'
+    + `<title>${hEsc(title)}</title>`
+    + (mainImg !== '' ? `<meta property="og:image" content="${hEsc(mainImg)}">` : '')
+    + (bestToman > 0 ? `<meta property="product:price:amount" content="${bestToman}">` : '')
+    + `<meta property="product:availability" content="${inStock ? 'in stock' : 'out of stock'}">`
+    + `<script type="application/ld+json">${JSON.stringify(ld)}</script>`
+    + '</head><body data-snappshop-api-detail="1" data-digikala-api-detail="1"><main class="product single-product"><div class="summary entry-summary">'
+    + (cats.length ? `<nav class="woocommerce-breadcrumb breadcrumb">${hEsc(cats.join(' / '))}</nav>` : '')
+    + `<h1 class="product_title entry-title product-title">${hEsc(title)}</h1>`
+    + '<p class="price product-price">'
+    + (origToman > bestToman ? `<del class="old-price">${hEsc(`${fmtToman(origToman)} تومان`)}</del> ` : '')
+    + (priceFormatted !== '' ? `<ins><span class="amount text-bold">${hEsc(priceFormatted)}</span></ins>` : '')
+    + '</p>'
+    + `<p class="stock ${inStock ? 'in-stock' : 'out-of-stock'}">${inStock ? 'موجود' : 'ناموجود'}</p>`
+    + variationsHtml
+    + shortHtml
+    + metaHtml
+    + `</div><div class="product-gallery gallery woocommerce-product-gallery images-box">${galleryHtml}</div>`
+    + descHtml
+    + '</main></body></html>';
+}
+
+/** Port of fetch_html_snappshop_api() — apix fast-path for snappshop.ir. */
+export async function fetchHtmlSnappshopApi(url, timeoutSec = 25) {
+  const route = snappshopParseRoute(url);
+  const base = {
+    ok: false, error: '', code: 0, url: route.url || url, html: '',
+    mode: 'snappshop-api', snappshop_api: true, snappshop_api_via: 'apix',
+    snappshop_route_kind: route.kind || '',
+  };
+  if (!route.ok) return { ...base, error: 'snappshop_route_unsupported' };
+  try {
+    if (route.kind === 'product') {
+      const r = await snappshopApiRequest('GET', `/products/v2/${encodeURIComponent(route.product_id)}`, null, timeoutSec);
+      if (r.code === 404) return { ...base, code: 404, error: 'Snappshop API product 404' };
+      if (!r.ok) return { ...base, code: r.code || 0, error: r.error || `HTTP ${r.code}` };
+      let j = null;
+      try { j = JSON.parse(r.text); } catch { j = null; }
+      const data = snapIsObj(j?.data) ? j.data : null;
+      if (!data) return { ...base, code: r.code || 200, error: 'snappshop_api_empty_detail' };
+      const html = buildSnappshopDetailHtml(data, route.url, route.product_id);
+      return { ...base, ok: true, code: r.code || 200, html, snappshop_total_pages: 1 };
+    }
+    let path;
+    let bodyObj;
+    if (route.kind === 'search') {
+      path = '/search/v1';
+      bodyObj = { render: 4, query: route.query, skip: route.page - 1 };
+    } else {
+      path = '/landing/v2';
+      bodyObj = {
+        render: 4,
+        slug: route.slug,
+        exclude_filters: true,
+        page_type: route.kind === 'category_brand' ? 'category_brand' : 'category',
+        referrer: '',
+        skip: route.page - 1,
+      };
+      if (route.slug_2) bodyObj.slug_2 = route.slug_2;
+    }
+    const r = await snappshopApiRequest('POST', path, bodyObj, timeoutSec);
+    if (!r.ok) return { ...base, code: r.code || 0, error: r.error || `HTTP ${r.code}` };
+    let j = null;
+    try { j = JSON.parse(r.text); } catch { j = null; }
+    const section = j ? snappshopPlpSection(j) : null;
+    if (!section) return { ...base, code: r.code || 200, error: 'snappshop_no_plp_section' };
+    const items = Array.isArray(section.items) ? section.items : [];
+    const { html, count } = buildSnappshopListHtml(items);
+    const totalPages = parseInt(section.pagination?.total_pages ?? 0, 10) || 0;
+    return {
+      ...base, ok: true, code: r.code || 200, html,
+      snappshop_total_pages: totalPages, snappshop_product_count: count,
+    };
+  } catch (err) {
+    return { ...base, error: String(err?.message || err) };
+  }
+}
+
 // ------------------------------------------------------------ top-level fetch_html / smart / for-engine
 
 /**
- * Port of fetch_html() with the Digikala product fast-path.  The
- * Snappshop apix fast-path is deferred to the marketplace stage; a
- * direct fetch is attempted instead (the shell-page quality gates in
- * fetchHtmlSmart still apply).
+ * Port of fetch_html() with the Digikala and Snappshop (apix)
+ * fast-paths. Marketplace JS shells never reach the direct fetcher
+ * when their public APIs answer; failures fall through to a direct
+ * web fetch (the shell-quality gates in fetchHtmlSmart still apply).
  */
 export async function fetchHtml(url, timeoutSec = 25) {
   if (isDigikalaUrl(url)) {
@@ -1194,6 +1612,16 @@ export async function fetchHtml(url, timeoutSec = 25) {
       const web = await fetchHtmlDirect(url, Math.min(12, timeoutSec));
       if (web.ok && /application\/ld\+json/i.test(web.html)) return web;
       return api;
+    }
+  }
+  if (isSnappshopUrl(url)) {
+    const route = snappshopParseRoute(url);
+    if (route.ok) {
+      const api = await fetchHtmlSnappshopApi(url, timeoutSec);
+      if (api.ok) return api;
+      if (parseInt(api.code ?? 0, 10) === 404) return api;
+      // Fall through to a direct web fetch (JS shell; fetchHtmlSmart
+      // applies the jina/render fallbacks from there).
     }
   }
   return fetchHtmlDirect(url, timeoutSec);
@@ -1256,6 +1684,14 @@ export async function fetchHtmlForEngine(url, timeoutSec, engine, sel = {}, cn =
   const e = normalizeExtractionEngine(engine);
   if (e === 'digikala_api') return fetchHtmlDigikalaApi(url, timeoutSec);
   if (e === 'basalam_api') return fetchHtmlBasalamApi(url, timeoutSec);
+  if (e === 'snappshop_api') return fetchHtmlSnappshopApi(url, timeoutSec);
+  if (isSnappshopUrl(url)) {
+    // v10.793: apix first for every snappshop.ir URL (even profiles
+    // still set to jina/selectors) — the direct page is a JS shell
+    // and jina returns Empty for snappshop from Iranian servers.
+    const api = await fetchHtmlSnappshopApi(url, timeoutSec);
+    if (api.ok || parseInt(api.code ?? 0, 10) === 404) return api;
+  }
   if (e === 'jina') return fetchHtmlJinaReader(url, timeoutSec);
   if (!extractionEngineUsesRender(e)) return fetchHtmlSmart(url, timeoutSec, cn);
   const rc = renderCfg(cn || {});

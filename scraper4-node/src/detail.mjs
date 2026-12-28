@@ -636,7 +636,10 @@ export function galleryExtract(doc, ctx, baseUrl, cfg) {
         res.note = 'باکس عکس‌ها پیدا نشد';
       } else {
         res.tried = boxes.length;
-        for (const b of boxes) urls.push(...galleryImgsInside(b, baseUrl));
+        for (const b of boxes) {
+          if (isChromeContextNode(b)) continue; // v10.793: skip header/nav chrome
+          urls.push(...galleryImgsInside(b, baseUrl));
+        }
         res.note = `باکس پیدا شد — ${boxes.length} ظرف`;
       }
     }
@@ -652,6 +655,7 @@ export function galleryExtract(doc, ctx, baseUrl, cfg) {
         if (!ns.length) continue;
         hit++;
         for (const n of ns) {
+          if (isChromeContextNode(n)) continue; // v10.793: skip header/nav chrome
           const u = galleryImgFromNode(n, baseUrl);
           if (u !== '') { urls.push(u); continue; }
           urls.push(...galleryImgsInside(n, baseUrl));
@@ -680,6 +684,7 @@ export function galleryExtract(doc, ctx, baseUrl, cfg) {
         miss = 0;
         hit++;
         for (const n of ns) {
+          if (isChromeContextNode(n)) continue; // v10.793: skip header/nav chrome
           const u = galleryImgFromNode(n, baseUrl);
           if (u !== '') { urls.push(u); continue; }
           urls.push(...galleryImgsInside(n, baseUrl));
@@ -968,6 +973,27 @@ export function variationsImagesInside(box, baseUrl = '') {
   return imgs;
 }
 
+/**
+ * True when a node sits inside site chrome (header/nav/footer/aside,
+ * role=navigation, or a header/nav/menu/sidebar-like container).
+ * Variation/gallery selector matches there are navigation noise, not
+ * product data — e.g. avandprinter's `ul.list-unstyled` header menu
+ * captured as 12 fake variations per product (v10.793 guard).
+ */
+export function isChromeContextNode(node) {
+  let el = node;
+  let hops = 0;
+  while (isElement(el) && hops++ < 25) {
+    const tag = el.tag;
+    if (tag === 'header' || tag === 'nav' || tag === 'footer' || tag === 'aside') return true;
+    if (getAttr(el, 'role').trim().toLowerCase() === 'navigation') return true;
+    const cls = getAttr(el, 'class');
+    if (cls && /(?:^|\s)(?:site-?header|header|topbar|menu|main-?menu|nav|navigation|sidebar|footer|site-?footer)(?:\s|[-_]|$)/i.test(cls)) return true;
+    el = el.parent;
+  }
+  return false;
+}
+
 /** Port of variationsExtract(). `doc` is the parsed document; ctx may be null. */
 export function variationsExtract(doc, ctx, selStr, baseUrl = '') {
   const groups = [];
@@ -987,6 +1013,10 @@ export function variationsExtract(doc, ctx, selStr, baseUrl = '') {
       }
       if (!boxes.length) continue;
       for (const b of boxes) {
+        // v10.793 pollution guard: a variation selector like
+        // ul.list-unstyled also matches header navigation — never
+        // treat site chrome as product variations.
+        if (isChromeContextNode(b)) continue;
         const vals = variationsInside(b);
         for (const iu of variationsImagesInside(b, baseUrl)) {
           const norm = iu.replace(/[?#].*$/, '');

@@ -1226,19 +1226,51 @@ function proj_perform_deploy(array $p, ?string &$commitOut = null): array {
         'extract_stop_signal.json', 'extract_stop_signal.json.q.*.json',
         'extract_report_*.json', 'extract_staging_*.json', '*.tmp.*',
         '*_progress.json', '*_result.json', '*_stop.json',
+        '_predeploy_snapshots/',
     ];
+    // v10.793 ANTI-WIPE: scraper4 runtime state (profiles.json,
+    // connections.json, queues, ...) must NEVER be deleted by a deploy —
+    // including "clean reset" deploys. That exact branch wiped the
+    // profiles twice on 2026-12-28 because the v10.791 protection only
+    // covered the preserve branch. Scraper-state excludes now apply in
+    // BOTH branches whenever this project is the scraper4 app.
+    $isScraperProject = is_file($src . '/scraper4-node/server.mjs') || is_file($dest . '/scraper4-node/server.mjs');
+    $stateExcludes = $isScraperProject ? $scraperStateExcludes : [];
+    if (!$shouldPreserve && $isScraperProject) {
+        cli_log('[deploy] clean-reset requested for scraper4 project — runtime state is STILL preserved (anti-wipe v10.793)');
+    }
     $rsyncExcludes = $shouldPreserve ? array_merge([
         '.git', '.git*', '.git-cache', 'node_modules', '.env', '.env.*', '.env.local', '.env.wcp',
         'data/', 'storage/', 'uploads/', 'sessions/', 'logs/', 'db/',
         '*.sqlite', '*.sqlite3', '*.db', '*.local.*', 'config.local.*', '*.wcp_bak'
-    ], $scraperStateExcludes) : [
+    ], $stateExcludes) : array_merge([
         '.git', '.git*', '.git-cache', 'node_modules', '.env.wcp'
-    ];
+    ], $stateExcludes);
     $excludeArgs = implode(' ', array_map(fn($x) => '--exclude=' . escapeshellarg($x), $rsyncExcludes));
 
     // Ensure destination directory exists and has permissive write rights
     if (!is_dir($dest)) @mkdir($dest, 0777, true);
     @sh('chmod -R 777 ' . esc($dest) . ' 2>/dev/null || sudo -n chmod -R 777 ' . esc($dest) . ' 2>/dev/null || true');
+
+    // v10.793: timestamped pre-deploy snapshot of the scraper runtime
+    // state (kept inside the deploy dir, last 3). The post-deploy
+    // verify below restores profiles.json from it if it ever goes
+    // missing — a deploy must never silently lose the profiles again.
+    $predeploySnapProfiles = '';
+    if ($isScraperProject && is_file($dest . '/profiles.json') && filesize($dest . '/profiles.json') > 0) {
+        $predeploySnapDir = $dest . '/_predeploy_snapshots/' . date('Ymd_His');
+        @mkdir($predeploySnapDir, 0777, true);
+        foreach ($scraperStateExcludes as $stateFile) {
+            if (strpos($stateFile, '*') !== false || substr($stateFile, -1) === '/') continue;
+            $statePath = $dest . '/' . $stateFile;
+            if (is_file($statePath)) @copy($statePath, $predeploySnapDir . '/' . $stateFile);
+        }
+        $predeploySnapProfiles = $predeploySnapDir . '/profiles.json';
+        cli_log("[deploy] pre-deploy scraper state snapshot: $predeploySnapDir");
+        $snapDirs = glob($dest . '/_predeploy_snapshots/*', GLOB_ONLYDIR) ?: [];
+        sort($snapDirs);
+        while (count($snapDirs) > 3) { $oldSnap = array_shift($snapDirs); sh('rm -rf -- ' . esc($oldSnap)); }
+    }
 
     if (which('rsync')) {
         // Use -rlD --no-perms --no-owner --no-group --omit-dir-times to prevent Operation not permitted (1) on containers/Codespaces
@@ -1253,6 +1285,17 @@ function proj_perform_deploy(array $p, ?string &$commitOut = null): array {
     } else {
         $tarExcludes = implode(' ', array_map(fn($x) => '--exclude=' . escapeshellarg(rtrim($x, '/')), $rsyncExcludes));
         cli_checked('bash -o pipefail -c ' . esc('tar -C ' . esc($src) . ' ' . $tarExcludes . ' -cf - . | tar -C ' . esc($dest) . ' -xf -'));
+    }
+
+    // v10.793 post-deploy verify (anti-wipe): if profiles.json went
+    // missing during this deploy but the pre-deploy snapshot has it,
+    // restore it right away.
+    if ($predeploySnapProfiles !== '' && is_file($predeploySnapProfiles)) {
+        $destProfiles = $dest . '/profiles.json';
+        if (!is_file($destProfiles) || filesize($destProfiles) === 0) {
+            @copy($predeploySnapProfiles, $destProfiles);
+            cli_log('[deploy][anti-wipe] profiles.json missing after deploy — restored from pre-deploy snapshot');
+        }
     }
 
     // Build .env text

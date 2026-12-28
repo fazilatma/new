@@ -7,7 +7,7 @@
 // either implementation is readable by the other, and so the WebConsole
 // `preserve_configs` protection keeps working unchanged.
 
-import { copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -273,7 +273,62 @@ export class DataStore {
     const backup = await this.readJsonRaw('profiles.json.bak');
     const backupMap = this.normalizeProfilesMap(backup);
     if (Object.keys(backupMap).length) return strip(backupMap);
+    // Recovery path 2 (v10.793): both main and .bak are gone/empty —
+    // self-heal from the newest timestamped profiles snapshot kept in
+    // _backups/ (or profiles.json.before-restore) so a wiped runtime
+    // dir restores itself instead of showing zero profiles forever.
+    const healed = await this.healProfilesFromBackups().catch(() => null);
+    if (healed && Object.keys(healed).length) return strip(healed);
     return {};
+  }
+
+  /**
+   * v10.793 last-resort recovery: find the newest non-empty profiles
+   * snapshot under _backups/ (profiles-snapshot-*.json, written by
+   * saveProfilesGuarded) or profiles.json.before-restore, rewrite
+   * profiles.json + profiles.json.bak from it and return the map.
+   * Checked at most once per 30s so fresh installs stay cheap.
+   */
+  async healProfilesFromBackups() {
+    const nowMs = Date.now();
+    if (this._healCheckedAt && nowMs - this._healCheckedAt < 30000) return null;
+    this._healCheckedAt = nowMs;
+    const candidates = [];
+    const consider = async (fullPath) => {
+      try {
+        const st = await stat(fullPath);
+        if (st.isFile() && st.size >= 2) candidates.push({ p: fullPath, mtime: st.mtimeMs });
+      } catch { /* ignore */ }
+    };
+    try {
+      const rootNames = await readdir(this.dataDir).catch(() => []);
+      for (const n of rootNames) {
+        if (/^profiles\.json\.before-restore$/.test(n) || /^profiles.*\.bak(-\d+)?$/.test(n)) {
+          await consider(join(this.dataDir, n));
+        }
+      }
+    } catch { /* ignore */ }
+    try {
+      const bakDir = this.filePath('_backups');
+      const bakNames = await readdir(bakDir).catch(() => []);
+      for (const n of bakNames) {
+        if (/^profiles.*\.json$/.test(n) && !/^backup_/.test(n)) {
+          await consider(join(bakDir, n));
+        }
+      }
+    } catch { /* ignore */ }
+    candidates.sort((a, b) => b.mtime - a.mtime);
+    for (const c of candidates) {
+      let raw = null;
+      try { raw = JSON.parse(await readFile(c.p, 'utf8')); } catch { continue; }
+      const map = this.normalizeProfilesMap(raw);
+      if (!Object.keys(map).length) continue;
+      await this.writeJson('profiles.json', map).catch(() => null);
+      await copyFile(this.filePath('profiles.json'), this.filePath('profiles.json.bak')).catch(() => {});
+      try { console.error(`[store] profiles.json recovered from ${c.p} (${Object.keys(map).length} profiles)`); } catch { /* ignore */ }
+      return map;
+    }
+    return null;
   }
 
   async saveProfiles(profiles) {
@@ -405,6 +460,33 @@ export class DataStore {
         // (previously nothing in the Node port wrote .bak and recovery
         // resurrected an ancient PHP-era file, cementing data loss).
         await copyFile(this.filePath('profiles.json'), this.filePath('profiles.json.bak')).catch(() => {});
+        // v10.793: timestamped profiles snapshot in _backups/ (at most
+        // one per hour, last 8 kept) — the loadProfiles self-heal
+        // source if profiles.json + .bak are ever both lost (deploy
+        // wipe). Cheap: skipped while a fresh snapshot exists.
+        try {
+          const bakDir = this.filePath('_backups');
+          await mkdir(bakDir, { recursive: true });
+          const before = (await readdir(bakDir).catch(() => []))
+            .filter((f) => /^profiles-snapshot-.*\.json$/.test(f)).sort();
+          let freshEnough = false;
+          if (before.length) {
+            try {
+              const st = await stat(join(bakDir, before[before.length - 1]));
+              freshEnough = st.isFile() && (Date.now() - st.mtimeMs < 3600 * 1000);
+            } catch { freshEnough = false; }
+          }
+          if (!freshEnough) {
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            await copyFile(this.filePath('profiles.json'), join(bakDir, `profiles-snapshot-${stamp}.json`)).catch(() => {});
+            const after = (await readdir(bakDir).catch(() => []))
+              .filter((f) => /^profiles-snapshot-.*\.json$/.test(f)).sort();
+            while (after.length > 8) {
+              const old = after.shift();
+              await unlink(join(bakDir, old)).catch(() => {});
+            }
+          }
+        } catch { /* best effort */ }
         try { await this.refreshProfileSummaryCache(next); } catch { /* best effort */ }
       }
       return res;
