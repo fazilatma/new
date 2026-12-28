@@ -584,6 +584,37 @@ prompt، selftest).
   از نوشتن، سایدکار خلاصه را هم تازه می‌کند (مسیر بازیابی همچنان
   جایگزینی کامل و صریح است).
 
+### استخراج موازی بک‌اند 10.787
+
+- **علت سری ماندن استخراج‌ها**: تنظیم `extract_task_concurrency`
+  (ورودی «استخراج همزمان» در هدر تسک منیجر، ۱ تا ۸ با پیش‌فرض ۳) در
+  پورت Node اصلاً سیم‌کشی نشده بود: نه در `connections` نرمالایز
+  می‌شد، نه POST آن هندلر داشت، و پمپ صف استخراج با یک اسلات
+  سراسری (`this.running`) کاملاً سری بود. `aiRun` هم از قبل
+  `extract.taskConcurrency()`/`parallelRunning()` را صدا می‌زد که
+  وجود نداشتند (همیشه ۱/۰).
+- **مدل چنداسلاته**: `runningMap` جای اسلات تکی را گرفت (فیلد
+  `this.running` برای سازگاری به‌صورت mirror اولین اسلات نگه داشته
+  می‌شود). `pump()` تا سقف `extract_task_concurrency` جاب هم‌زمان
+  لانچ می‌کند و اسلات را هم‌زمان با لانچ رجیستر می‌کند؛
+  `runExtract` هنگام گرفتن اسلات، هم‌زمانی یک پروفایل (همیشه) و
+  سقف pool را چک می‌کند (`extract_lock_busy` /
+  `extract_concurrency_full`، هر دو retryable + checkpoint).
+  همهٔ نقاط مالکیت (lockBeat، autoResume، poll watchdog،
+  requestStop، queueStatus/Delete، writeQueue merge) چنداسلاته
+  شدند؛ آزادسازی اجباری اجرای گیرکردهٔ 10.785 هم اسلات را حذف و
+  پمپ را بیدار می‌کند.
+- **تنظیم**: POST روی ریشه با فیلد `tasks_extract_concurrency`
+  (مثل PHP) کلَمپ ۱..۸، ذخیره در `connections.extract_task_concurrency`
+  و dispatch فوری؛ در `connections.mjs` هم نرمالایز می‌شود.
+  `worker_status`/`queue_status` حالا `extract_task_concurrency` و
+  `extract_running` را برمی‌گردانند و `extract_lanes` سقف واقعی را
+  نشان می‌دهد. سقف CPU guard در PHP این سقف را بیشتر محدود
+  می‌کرد؛ در pool درون‌پروسسی Node اعمال نمی‌شود.
+- **cronTick**: اجرای دوره‌ای که به‌خاطر پر بودن اسلات‌ها عقب
+  می‌افتد (`deferred_locked`)، `lastRun` را جلو نمی‌برد تا تیک
+  بعدی دوباره تلاش کند.
+
 ## معیار پذیرش هر مرحله
 
 - تست‌های golden برای آن اندپوینت‌ها سبز باشند.

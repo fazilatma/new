@@ -531,9 +531,9 @@ test('v10.785: autoResume force-releases a wedged in-memory run and resumes it',
     run_extracted: 0, products_count: 0, phase: 'list',
   });
   await st.writeJson('extract_queue.json', queue);
-  // Simulate a wedged runner: slot held, pump flag stuck, beats 2h old.
-  extract.running = { queueId: 'ex_hung_test', profileKey: pk, startedAt: now - 7200, beatAt: now - 7200 };
-  extract._pumping = true;
+  // Simulate a wedged runner: slot held, beats 2h old.
+  extract.runningMap.set('ex_hung_test', { queueId: 'ex_hung_test', profileKey: pk, startedAt: now - 7200, beatAt: now - 7200 });
+  extract._syncRunningCompat();
   const res = await extract.autoResume('cron', false);
   assert.equal(res.ok, true);
   assert.ok(res.resumed.some((r) => r.key === pk));
@@ -697,5 +697,90 @@ test('v10.786: saveOneProfile inside withProfilesWriteLock does not deadlock', a
     assert.ok(after.lk2);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ------------------------------------------------------------ v10.787
+
+test('v10.787: tasks_extract_concurrency drives parallel backend extracts (and serial at 1)', async () => {
+  // Delayed shop tracking simultaneous in-flight list-page fetches.
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const dshop = createShopServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://localhost');
+    const m = /^\/d([a-d])$/.exec(u.pathname);
+    if (m) {
+      const page = Math.max(1, parseInt(u.searchParams.get('page') || '1', 10) || 1);
+      if (page === 1) {
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        setTimeout(() => {
+          inFlight--;
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(`<!doctype html><html><body><div class="card"><a href="/i/${m[1]}"><img src="/i.jpg"></a><h3 class="name">محصول ${m[1]}</h3><span class="price">5000</span></div></body></html>`);
+        }, 400);
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      return res.end('nf');
+    }
+    res.writeHead(404);
+    res.end('nf');
+  });
+  await new Promise((r) => dshop.listen(0, '127.0.0.1', r));
+  const dBase = `http://127.0.0.1:${dshop.address().port}`;
+  const mkProfile = async (name, path) => {
+    const saved = await postForm({
+      action: 'save_profile', url: `${dBase}${path}`, name,
+      selectors: SELECTORS, extractionEngine: 'selectors',
+      pages: '0', pagType: 'query_page', pagVal: 'page',
+    });
+    assert.equal(saved.body.ok, true);
+    return saved.body.key;
+  };
+  const setConcurrency = async (n) => {
+    const res = await postForm({ tasks_extract_concurrency: String(n) });
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.extract_task_concurrency, n);
+  };
+  const waitProducts = async (pk, timeoutMs = 15000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const profiles = JSON.parse(await readFile(join(dataDir, 'profiles.json'), 'utf8').catch(() => '{}'));
+      const count = Array.isArray(profiles[pk]?.products) ? profiles[pk].products.length : 0;
+      if (count >= 1) return count;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return 0;
+  };
+  try {
+    await waitExtractIdle(server.extractService);
+    // --- concurrency = 2: two backend extracts overlap
+    await setConcurrency(2);
+    const ws2 = await getJson('/?worker_status=1');
+    assert.equal(ws2.body.extract_task_concurrency, 2);
+    maxInFlight = 0;
+    const pkA = await mkProfile('موازی الف', '/da');
+    const pkB = await mkProfile('موازی ب', '/db');
+    await postForm({ action: 'backend_extract', profile_key: pkA, phase: 'list' });
+    await postForm({ action: 'backend_extract', profile_key: pkB, phase: 'list' });
+    assert.equal(await waitProducts(pkA), 1);
+    assert.equal(await waitProducts(pkB), 1);
+    assert.ok(maxInFlight >= 2, `expected overlap with concurrency=2, maxInFlight=${maxInFlight}`);
+    // --- concurrency = 1: strictly serial again
+    await setConcurrency(1);
+    await waitExtractIdle(server.extractService);
+    maxInFlight = 0;
+    const pkC = await mkProfile('سری ج', '/dc');
+    const pkD = await mkProfile('سری د', '/dd');
+    await postForm({ action: 'backend_extract', profile_key: pkC, phase: 'list' });
+    await postForm({ action: 'backend_extract', profile_key: pkD, phase: 'list' });
+    assert.equal(await waitProducts(pkC), 1);
+    assert.equal(await waitProducts(pkD), 1);
+    assert.equal(maxInFlight, 1);
+    // Restore the PHP default for cleanliness.
+    await setConcurrency(3);
+  } finally {
+    await new Promise((r) => dshop.close(r));
   }
 });

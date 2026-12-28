@@ -43,17 +43,25 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.786';
+export const APP_VERSION = '10.787';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
 const WORKER_QUEUE_FILE = 'worker_queue.json';
 const STOP_FILE = 'extract_stop_signal.json';
-// Auto page mode (profile pages = 0 / unset, v10.786+): effectively
+// Auto page mode (profile pages = 0 / unset, v10.787+): effectively
 // unlimited. The list loop still ends at natural stops — API-reported
 // total pages, missing Basalam cursor, HTTP 404/410, empty-page streak,
 // or the list time budget (with checkpoint resume).
 const AUTO_MAX_PAGES = 1000000;
+
+/** Pool size for parallel backend extractions (PHP extractTaskConcurrency
+ *  minus the CPU-guard cap, which the in-process Node pool does not
+ *  apply): clamp(cn.extract_task_concurrency ?? 3, 1, 8), default 3. */
+function extractConcurrencyOf(cn) {
+  const n = parseInt(isPlainObject(cn) ? cn.extract_task_concurrency ?? 3 : 3, 10) || 3;
+  return Math.max(1, Math.min(8, n));
+}
 const LOCK_META_FILE = 'extract.lock';
 
 function nowSec() { return Math.floor(Date.now() / 1000); }
@@ -383,7 +391,9 @@ export class ExtractService {
     this.afterExtractHook = null;
     this.store = store;
     this.jobs = [];
-    this.running = null; // {queueId, profileKey, startedAt, beatAt}
+    this.running = null; // compat mirror of the first runningMap slot {queueId, profileKey, startedAt, beatAt}
+    this.runningMap = new Map(); // queueId -> slot: parallel extract slots (v10.787)
+    this._lastCn = null; // last connections snapshot (taskConcurrency cache)
     this._pumping = false;
     this._lastPulseAt = 0;
     this._runProgressSaved = new Map();
@@ -406,16 +416,24 @@ export class ExtractService {
   async writeQueue(queue) {
     return this.store.withLock(QUEUE_FILE, async () => {
       const cur = await this.readQueue();
-      // Single-process runner: merge our own running row over the disk
-      // snapshot so a concurrent poller update is not lost.
-      if (this.running && isPlainObject(cur)) {
-        const ownerId = this.running.queueId;
-        const incoming = (queue.entries || []).find((e) => e && e.id === ownerId);
-        if (incoming) {
-          const merged = cur.entries.map((e) => (e && e.id === ownerId ? { ...e, ...incoming } : e));
-          if (!merged.some((e) => e && e.id === ownerId)) merged.push(incoming);
-          queue = { ...queue, entries: merged };
+      // Merge our own running rows over the disk snapshot so concurrent
+      // poller updates are not lost (all parallel slots, v10.787).
+      if (this.runningMap.size && isPlainObject(cur)) {
+        const incomingById = new Map();
+        for (const e of queue.entries || []) {
+          if (e && e.id) incomingById.set(String(e.id), e);
         }
+        const merged = cur.entries.map((e) => {
+          const inc = e && e.id ? incomingById.get(String(e.id)) : null;
+          return inc && this.runningMap.has(String(e.id)) ? { ...e, ...inc } : e;
+        });
+        for (const slot of this.runningMap.values()) {
+          if (!merged.some((e) => e && e.id === slot.queueId)) {
+            const inc = incomingById.get(slot.queueId);
+            if (inc) merged.push(inc);
+          }
+        }
+        queue = { ...queue, entries: merged };
       }
       return this.store.writeJson(QUEUE_FILE, queue);
     });
@@ -532,7 +550,7 @@ export class ExtractService {
     }
   }
 
-  /** Lift a stale stop-all signal (v10.786). Explicit user starts call
+  /** Lift a stale stop-all signal (v10.787). Explicit user starts call
    *  this so an old global stop cannot silently cancel every fresh run;
    *  per-row stop flags (stopped_by_user / stop_requested) are untouched. */
   async clearGlobalStopSignal() {
@@ -540,18 +558,54 @@ export class ExtractService {
   }
 
   async lockBeat(queueId, profileKey) {
-    if (this.running && this.running.queueId === queueId) this.running.beatAt = this.now();
+    const slot = this.runningMap.get(String(queueId ?? ''));
+    if (slot) slot.beatAt = this.now();
     await this.store.writeJson(LOCK_META_FILE, {
       queue_id: queueId, profile_key: profileKey, at: this.now(),
     }).catch(() => {});
   }
 
   lockBeatForQueue(queueId) {
-    if (this.running && this.running.queueId === queueId) return this.running.beatAt;
-    return 0;
+    const slot = this.runningMap.get(String(queueId ?? ''));
+    return slot ? slot.beatAt : 0;
   }
 
-  isRunning() { return Boolean(this.running); }
+  isRunning() { return this.runningMap.size > 0; }
+
+  /** Pool size for parallel backend extractions (see extractConcurrencyOf).
+   *  With no cn argument, uses the last connections snapshot the engine
+   *  loaded (pump/runExtract refresh it); default 3 like PHP. */
+  taskConcurrency(cn) {
+    return extractConcurrencyOf(isPlainObject(cn) ? cn : this._lastCn);
+  }
+
+  /** Number of backend extractions currently running in-process. */
+  parallelRunning() {
+    return this.runningMap.size;
+  }
+
+  _slotForQueue(queueId) {
+    return this.runningMap.get(String(queueId ?? '')) || null;
+  }
+
+  _slotForProfile(profileKey) {
+    const pk = String(profileKey ?? '');
+    if (pk === '') return null;
+    for (const slot of this.runningMap.values()) {
+      if (slot.profileKey === pk) return slot;
+    }
+    return null;
+  }
+
+  _syncRunningCompat() {
+    const first = this.runningMap.values().next();
+    this.running = first.done ? null : first.value;
+  }
+
+  _releaseSlot(queueId) {
+    const qid = String(queueId ?? '');
+    if (qid && this.runningMap.delete(qid)) this._syncRunningCompat();
+  }
   pendingCount() { return this.jobs.length; }
 
   // -- staging ---------------------------------------------------------------
@@ -750,9 +804,10 @@ export class ExtractService {
       out.reason = 'explicit_user_stop';
       return out;
     }
-    if (this.running && this.running.profileKey === profileKey) {
+    const busySlot = this._slotForProfile(profileKey);
+    if (busySlot) {
       out.reason = 'lock_held';
-      out.busy_queue_id = this.running.queueId;
+      out.busy_queue_id = busySlot.queueId;
       return out;
     }
     const reusedRow = resumeQueueId !== '';
@@ -795,10 +850,44 @@ export class ExtractService {
   }
 
   pump() {
-    if (this._pumping || this.running) return;
-    const job = this.jobs.shift();
-    if (!job) return;
+    if (this._pumping) return;
     this._pumping = true;
+    (async () => {
+      let limit = extractConcurrencyOf(null);
+      try {
+        const cn = await this.store.loadConnections().catch(() => ({}));
+        this._lastCn = isPlainObject(cn) ? cn : {};
+        limit = extractConcurrencyOf(this._lastCn);
+        while (this.jobs.length && this.runningMap.size < limit) {
+          const job = this.jobs.shift();
+          if (!job) break;
+          this._launchJob(job);
+        }
+      } catch (err) {
+        // Defensive: a pump failure must never wedge the queue.
+        try { console.error('[extract] pump error:', err); } catch { /* ignore */ }
+      } finally {
+        this._pumping = false;
+        // Jobs enqueued while connections were loading (or a slot freed
+        // meanwhile) get another pass; completions also re-pump.
+        if (this.jobs.length && this.runningMap.size < limit) this.pump();
+      }
+    })();
+  }
+
+  _launchJob(job) {
+    // Pre-register the slot synchronously so the pump loop's capacity
+    // check sees this run immediately (runExtract registers its slot
+    // only after several awaits). runExtract then finds its own slot
+    // and skips the busy check.
+    if (!job.reservedQueueId) {
+      job.reservedQueueId = `ex_${job.profileKey}_${this.now()}_${randomBytes(3).toString('hex')}`;
+    }
+    const qid = String(job.reservedQueueId);
+    if (!this.runningMap.has(qid)) {
+      this.runningMap.set(qid, { queueId: qid, profileKey: job.profileKey, startedAt: this.now(), beatAt: this.now() });
+      this._syncRunningCompat();
+    }
     (async () => {
       try {
         await this.runExtract(job);
@@ -806,7 +895,6 @@ export class ExtractService {
         // Defensive: runExtract handles its own errors; never wedge the queue.
         try { console.error('[extract] runner error:', err); } catch { /* ignore */ }
       } finally {
-        this._pumping = false;
         this.pump();
       }
     })();
@@ -965,21 +1053,30 @@ export class ExtractService {
     let queueId = String(reservedQueueId ?? '').trim();
     if (queueId === '') queueId = `ex_${profileKey}_${this.now()}_${randomBytes(3).toString('hex')}`;
 
-    // Single-flight lock (in-process equivalent of extract.lock).
-    if (this.running) {
-      await this.rememberRetryableCheckpoint(profileKey, phase, 'extract_lock_busy');
+    // Concurrency slots (v10.787, PHP extract_task_concurrency pool):
+    // up to extract_task_concurrency profiles extract in parallel; the
+    // same profile never runs twice at once. Jobs launched by pump()
+    // already own a slot (ownSlot) and skip the busy check.
+    this._lastCn = cn;
+    const ownSlot = this._slotForQueue(queueId);
+    const busySlot = this._slotForProfile(profileKey);
+    if ((!ownSlot && busySlot) || (!ownSlot && this.runningMap.size >= extractConcurrencyOf(cn))) {
+      await this.rememberRetryableCheckpoint(profileKey, phase, busySlot ? 'extract_lock_busy' : 'extract_concurrency_full');
       return {
         ok: false, retryable: true, resume_needed: true, queued: true,
         error: 'استخراجِ دیگری در حال اجراست', locked: true, phase, profile_key: profileKey,
-        queue_id: reservedQueueId, retry_reason: 'extract_lock_busy',
-        busy_queue_id: this.running.queueId,
+        queue_id: reservedQueueId, retry_reason: busySlot ? 'extract_lock_busy' : 'extract_concurrency_full',
+        busy_queue_id: (busySlot || ownSlot || {}).queueId ?? '',
       };
     }
-    this.running = { queueId, profileKey, startedAt, beatAt: this.now() };
+    if (!ownSlot) {
+      this.runningMap.set(queueId, { queueId, profileKey, startedAt, beatAt: this.now() });
+      this._syncRunningCompat();
+    }
     await this.lockBeat(queueId, profileKey);
 
     const releaseLock = async () => {
-      if (this.running && this.running.queueId === queueId) this.running = null;
+      this._releaseSlot(queueId);
     };
 
     try {
@@ -2535,7 +2632,7 @@ export class ExtractService {
           return e;
         });
       } catch { /* ignore */ }
-      if (this.running && this.running.queueId === queueId) this.running = null;
+      this._releaseSlot(queueId);
       return { ok: false, queue_id: queueId, error: String(err?.message || err), profile_key: profileKey };
     }
   }
@@ -2568,7 +2665,7 @@ export class ExtractService {
       if (row.stop_requested || row.stopped_by_user || String(row.paused_by ?? '') === 'user') continue;
       const qid = String(row.id ?? '');
       if (!qid) continue;
-      const ownerPresent = Boolean(this.running && this.running.queueId === qid);
+      const ownerPresent = this.runningMap.has(qid);
       const beat = Math.max(
         parseInt(row.last_product_progress_at ?? 0, 10) || 0,
         parseInt(row.updated_at ?? 0, 10) || 0,
@@ -2587,10 +2684,10 @@ export class ExtractService {
         // timeout, so this means the runner is stuck). Force-release the
         // slot + pump flag so the checkpoint pause/resume below can act —
         // otherwise `alreadyActive` blocks resumption forever and the
-        // serial pump stays frozen for every other profile too (v10.786).
+        // serial pump stays frozen for every other profile too (v10.787).
         try { console.error(`[extract] force-releasing wedged run queue=${qid} profile=${row.profile_key ?? ''} after ${idle}s without beat`); } catch { /* ignore */ }
-        if (this.running && this.running.queueId === qid) this.running = null;
-        this._pumping = false;
+        this._releaseSlot(qid);
+        this.pump();
       }
       if (ownerPresent && idle < stallCfg) continue;
 
@@ -2667,7 +2764,7 @@ export class ExtractService {
           continue;
         }
       }
-      const alreadyActive = (this.running && this.running.profileKey === rk)
+      const alreadyActive = Boolean(this._slotForProfile(rk))
         || this.jobs.some((j) => j.profileKey === rk)
         || queueNow.entries.some((e) => e && e.profile_key === rk && e.id !== rqId && ['running', 'waiting'].includes(String(e.status ?? '')));
       if (alreadyActive) {
@@ -2740,7 +2837,7 @@ export class ExtractService {
       });
       results.push({
         profile_key: key,
-        status: exRes.ok ? 'extracted' : 'failed',
+        status: exRes.ok ? 'extracted' : (exRes.locked ? 'deferred_locked' : 'failed'),
         extracted: exRes.extracted ?? 0,
         queue_id: exRes.queue_id ?? '',
         error: exRes.error ?? '',
@@ -2749,8 +2846,9 @@ export class ExtractService {
       });
       state[syncKey] = {
         ...(isPlainObject(state[syncKey]) ? state[syncKey] : {}),
-        lastRun: now,
-        status: exRes.ok ? 'idle' : 'extract_failed',
+        // Slot-busy deferrals keep the old lastRun so the next tick retries.
+        lastRun: exRes.locked ? lastRun : now,
+        status: exRes.locked ? 'deferred_locked' : (exRes.ok ? 'idle' : 'extract_failed'),
         last_extract_queue_id: exRes.queue_id ?? '',
         last_extract_error: exRes.error ?? '',
       };
@@ -2938,7 +3036,7 @@ export class ExtractService {
       const id = String(row.id ?? '');
       if (!id) continue;
       await this.setStopSignal(id);
-      const runnerOwns = Boolean(this.running && this.running.queueId === id);
+      const runnerOwns = this.runningMap.has(id);
       const isPending = runnerOwns || this.jobs.some((j) => j.reservedQueueId === id);
       if (!isPending) {
         await this.updateQueueRow(id, (e) => {
@@ -2995,7 +3093,7 @@ export class ExtractService {
       let beat = tasksHeartbeat(p);
       const lkBeat = this.lockBeatForQueue(String(p.queue_id ?? ''));
       if (lkBeat > beat) beat = lkBeat;
-      const workerAlive = Boolean(this.running && this.running.queueId === String(p.queue_id ?? ''));
+      const workerAlive = this.runningMap.has(String(p.queue_id ?? ''));
       const idle = beat > 0 ? this.now() - beat : Number.MAX_SAFE_INTEGER;
       const cn = await this.store.loadConnections();
       const maxIdle = Math.max(90, parseInt(cn.stall_after ?? 180, 10) || 180);
@@ -3059,7 +3157,7 @@ export class ExtractService {
       && (p.resume_needed || p.ran_out || p.paused)
       && !p.cancelled && !p.stopped_by_user) {
       const pk = String(p.profile_key ?? '');
-      const continuing = (this.running && pk !== '' && this.running.profileKey === pk)
+      const continuing = Boolean(this._slotForProfile(pk))
         || this.jobs.some((j) => j.profileKey === pk)
         || (Array.isArray(ar?.resumed) && ar.resumed.some((r) => r.key === pk));
       if (continuing) {
@@ -3078,7 +3176,7 @@ export class ExtractService {
     for (const row of queue.entries) {
       if (row && row.stop_requested) {
         const id = String(row.id ?? '');
-        const owned = Boolean(this.running && this.running.queueId === id) || this.jobs.some((j) => j.reservedQueueId === id);
+        const owned = this.runningMap.has(id) || this.jobs.some((j) => j.reservedQueueId === id);
         if (!owned) {
           await this.updateQueueRow(id, (e) => {
             e.status = 'paused'; e.paused_at = this.now(); e.updated_at = this.now();
@@ -3153,7 +3251,7 @@ export class ExtractService {
     const ar = await this.autoResume('queue_status', true);
     queue = await this.readQueue();
     progress = await this.readProgress();
-    return { ok: true, entries: queue.entries, progress, auto_resume: ar?.resumed ?? [] };
+    return { ok: true, entries: queue.entries, progress, auto_resume: ar?.resumed ?? [], extract_task_concurrency: extractConcurrencyOf(cn), extract_running: this.runningMap.size };
   }
 
   async extractReport(queueId) {
@@ -3181,7 +3279,7 @@ export class ExtractService {
   async queueDelete(queueId) {
     const qid = String(queueId ?? '').trim();
     if (qid === '') return { ok: false, error: 'missing_queue_id' };
-    const owned = Boolean(this.running && this.running.queueId === qid) || this.jobs.some((j) => j.reservedQueueId === qid);
+    const owned = this.runningMap.has(qid) || this.jobs.some((j) => j.reservedQueueId === qid);
     if (owned) return { ok: false, error: 'queue_row_active', removed: 0 };
     let removed = 0;
     await this.store.withLock(QUEUE_FILE, async () => {
@@ -3212,6 +3310,8 @@ export class ExtractService {
   }
 
   async workerStatus() {
+    const cnWs = await this.store.loadConnections().catch(() => ({}));
+    if (isPlainObject(cnWs)) this._lastCn = cnWs;
     const wq = await this.store.readJsonRaw(WORKER_QUEUE_FILE);
     const state = {};
     return {
@@ -3221,11 +3321,13 @@ export class ExtractService {
       exec_available: false,
       pending: this.pendingCount(),
       extract_lanes: {
-        supported: false, healthy: false, limit: 1,
-        running: this.isRunning() ? 1 : 0,
+        supported: true, healthy: true, limit: this.taskConcurrency(),
+        running: this.parallelRunning(),
         pending: this.pendingCount(),
         adopt_fails: 0, last_run_at: 0, last_kick: null,
       },
+      extract_task_concurrency: this.taskConcurrency(),
+      extract_running: this.parallelRunning(),
       web_worker: {},
       state,
       queue: isPlainObject(wq) ? wq : { entries: [] },

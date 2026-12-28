@@ -1,8 +1,8 @@
 {
   "name": "scraper4-node",
-  "version": "10.786.0",
+  "version": "10.787.0",
   "private": true,
-  "description": "Node.js port of scraper4 (legacy PHP v10.786): preserved admin UI (HTML/CSS/JS) served by a dependency-free Node server, with compat helpers ported and a phased backend migration (see MIGRATION.md).",
+  "description": "Node.js port of scraper4 (legacy PHP v10.787): preserved admin UI (HTML/CSS/JS) served by a dependency-free Node server, with compat helpers ported and a phased backend migration (see MIGRATION.md).",
   "type": "module",
   "engines": {
     "node": ">=18"

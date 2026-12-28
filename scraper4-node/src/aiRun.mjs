@@ -57,7 +57,7 @@ import { parseHtml, queryAllCss, queryFirstCss, queryInside, queryInsideFirst, t
 import { notifPrereq } from './notify.mjs';
 import { extractPrice } from './compat/text.mjs';
 
-export const LEGACY_VERSION = '10.786.0';
+export const LEGACY_VERSION = '10.787.0';
 const DEDUP_PROGRESS_FILE = 'dedup_progress.json';
 const DEDUP_RESULT_FILE = 'dedup_result.json';
 const DEDUP_STOP_FILE = 'dedup_stop.json';
@@ -3928,7 +3928,7 @@ async function tasksListPayload(svc) {
   const resumeState = await svc.store.readJsonRaw('tasks_resume_all_state.json').catch(() => null);
   let extractConcurrency = 1; let extractRunning = 0;
   try {
-    if (svc.extract && typeof svc.extract.taskConcurrency === 'function') extractConcurrency = svc.extract.taskConcurrency();
+    if (svc.extract && typeof svc.extract.taskConcurrency === 'function') extractConcurrency = svc.extract.taskConcurrency(cn);
     if (svc.extract && typeof svc.extract.parallelRunning === 'function') extractRunning = svc.extract.parallelRunning();
   } catch { /* ignore */ }
   return {

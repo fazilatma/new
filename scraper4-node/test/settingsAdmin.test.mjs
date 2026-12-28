@@ -226,7 +226,7 @@ test('backup_sections + backup_export', async () => {
 
 test('chunked upload -> inspect -> restore (sections)', async () => {
   const bundle = {
-    app: 'scraper', version: '10.786', created_at: 1, created_at_h: 'x',
+    app: 'scraper', version: '10.787', created_at: 1, created_at_h: 'x',
     files: {
       'connections.json': {
         size: 2,

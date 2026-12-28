@@ -540,6 +540,7 @@ export function normalizeSaveConnections(oldConnInput, post) {
   if (has('notif_remind_max')) conn.notif_remind_max = Math.max(0, phpInt(post.notif_remind_max));
   if (has('queue_dedup')) conn.queue_dedup = boolUnlessFalseString(post.queue_dedup);
   if (has('queue_dedup_stale')) conn.queue_dedup_stale = Math.max(0, phpInt(post.queue_dedup_stale));
+  if (has('extract_task_concurrency')) conn.extract_task_concurrency = clampInt(post.extract_task_concurrency, 3, 1, 8);
   if (has('cron_lock_min')) conn.cron_lock_min = clampInt(post.cron_lock_min, 30, 1, 240);
   if (has('internal_cron_enabled')) conn.internal_cron_enabled = boolUnlessFalseString(post.internal_cron_enabled);
   if (has('internal_cron_sec')) conn.internal_cron_sec = clampInt(post.internal_cron_sec, 60, 5, 86400);
