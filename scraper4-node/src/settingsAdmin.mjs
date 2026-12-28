@@ -30,7 +30,7 @@ import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORT
 import { wpSiteConfig, wpSiteStatus, wpRestAuthOptions, wpListPlugins, wpInstallFromOrg, wpSetPluginStatus, wpDeletePlugin, wpInstallPluginZip, wpOrgSearch, isValidPluginSlug, sanitizePluginPath, isZipBuffer, wpErrorFa, wpZipErrorFa } from './wpPlugins.mjs';
 import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.801';
+const LEGACY_VERSION = '10.802';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';

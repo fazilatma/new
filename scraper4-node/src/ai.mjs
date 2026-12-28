@@ -2163,10 +2163,10 @@ export async function bslAiCatPendingLoad(store, vendorId = null, onlyPending = 
 export async function bslAiCatPendingMutate(store, fn) {
   return store.withLock(BSL_AI_CAT_QUEUE_FILE, async () => {
     let cur = await store.readJsonRaw(BSL_AI_CAT_QUEUE_FILE).catch(() => null);
-    if (!isObj(cur)) cur = { version: '10.801.0', updated_at: nowSec(), items: {} };
+    if (!isObj(cur)) cur = { version: '10.802.0', updated_at: nowSec(), items: {} };
     if (!isObj(cur.items)) cur.items = {};
     const ret = await fn(cur);
-    cur.version = '10.801.0';
+    cur.version = '10.802.0';
     cur.updated_at = nowSec();
     const keys = Object.keys(cur.items);
     if (keys.length > 5000) {

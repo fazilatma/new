@@ -10,6 +10,7 @@
 // Direct fetching is always attempted, which matches the PHP default
 // when no fallback transport is configured.
 
+import https from 'node:https';
 import { md5hex } from './compat/productKey.mjs';
 import { normalizeText } from './compat/text.mjs';
 import { makeAbsoluteUrl } from './compat/urls.mjs';
@@ -1183,6 +1184,143 @@ const SNAPPSHOP_APIX_BASE = String(process.env.S4_SNAPPSHOP_APIX_BASE || 'https:
 let _snapGuestToken = '';
 let _snapGuestTokenAt = 0;
 
+// ------------------------------------------------------------ v10.802
+// Port of the PHP apix protections (snappshopApiHttpRequest on
+// branch arena/5492d2fa-new): Sotoon edge-PoP rotation with
+// per-edge cooldowns + instant failover, a global pacing gate
+// (PLP 200ms / PDP 450ms, boosted after 429s), PDP cooldown
+// silence (35/65/95s) so the CDN sliding window resets, and a 2h
+// guest-token reuse. Active only against the real apix host (or
+// S4_SNAPPSHOP_APIX_LIVE=1); fake local bases keep the plain path.
+export const SNAP_APIX_EDGE_POOL = [
+  '185.143.232.5', '185.143.233.5', '185.143.234.5',
+  '185.143.235.5', '185.143.233.104', '185.143.234.104', '',
+];
+export const SNAP_APIX_STATE = {
+  rr: 0,
+  popCooldown: new Map(),
+  lastGoodPop: '',
+  lastPlpAt: 0,
+  lastPdpAt: 0,
+  gapBoostUntil: 0,
+  pdpStreak: 0,
+  pdpCooldownUntil: 0,
+  total200: 0,
+  total429: 0,
+  gateChain: Promise.resolve(),
+};
+
+export function snapApixLiveMode() {
+  if (process.env.S4_SNAPPSHOP_APIX_LIVE === '1') return true;
+  try { return new URL(SNAPPSHOP_APIX_BASE).hostname === 'apix.snappshop.ir'; }
+  catch { return false; }
+}
+
+function snapApixUseHttps() {
+  try { return new URL(SNAPPSHOP_APIX_BASE).hostname === 'apix.snappshop.ir'; }
+  catch { return false; }
+}
+
+function snapPickEdges() {
+  const st = SNAP_APIX_STATE;
+  const now = Date.now();
+  const pool = SNAP_APIX_EDGE_POOL;
+  const n = pool.length;
+  const rr = st.rr;
+  st.rr = (rr + 1) % n;
+  for (const [k, until] of st.popCooldown) {
+    if (until <= now) st.popCooldown.delete(k);
+  }
+  const healthy = [];
+  const cooled = [];
+  for (let i = 0; i < n; i++) {
+    const ip = pool[(rr + i) % n];
+    const key = ip || 'default_dns';
+    ((st.popCooldown.get(key) ?? 0) <= now ? healthy : cooled).push(ip);
+  }
+  return [...healthy, ...cooled.slice(0, 1)];
+}
+
+function snapReserveSlot(isPdp) {
+  const st = SNAP_APIX_STATE;
+  const task = async () => {
+    const now0 = Date.now();
+    if (isPdp && st.pdpCooldownUntil > now0) {
+      await sleep(Math.min(95000, st.pdpCooldownUntil - now0));
+    }
+    const boosted = Date.now() < st.gapBoostUntil;
+    const gap = isPdp ? (boosted ? 1150 : 450) : (boosted ? 575 : 200);
+    const last = isPdp ? st.lastPdpAt : st.lastPlpAt;
+    const wait = Math.max(0, last + gap - Date.now());
+    if (wait > 0) await sleep(wait);
+    const t = Date.now();
+    if (isPdp) st.lastPdpAt = t; else st.lastPlpAt = t;
+  };
+  st.gateChain = st.gateChain.then(task, task);
+  return st.gateChain;
+}
+
+function snapBookkeepSuccess(isPdp, edgeIp) {
+  const st = SNAP_APIX_STATE;
+  st.popCooldown.delete(edgeIp || 'default_dns');
+  if (edgeIp) st.lastGoodPop = edgeIp;
+  st.total200++;
+  if (isPdp) { st.pdpStreak = 0; st.pdpCooldownUntil = 0; }
+}
+
+function snapBookkeepFailure(code, isPdp, edgeIp, isLastPop) {
+  const st = SNAP_APIX_STATE;
+  const key = edgeIp || 'default_dns';
+  const now = Date.now();
+  if (code === 429) {
+    st.popCooldown.set(key, now + 150000);
+    st.total429++;
+    st.gapBoostUntil = now + 300000;
+    if (isPdp && isLastPop) {
+      st.pdpStreak++;
+      const cd = st.pdpStreak === 1 ? 35 : st.pdpStreak === 2 ? 65 : 95;
+      st.pdpCooldownUntil = Math.max(st.pdpCooldownUntil, now + cd * 1000);
+    }
+  } else if (code === 403 || code === 0 || code >= 500) {
+    st.popCooldown.set(key, now + 60000);
+  }
+}
+
+function snapHttpsText({ method, path, headers, body, timeoutSec, edgeIp }) {
+  return new Promise((resolve) => {
+    const url = `https://apix.snappshop.ir${path}`;
+    const opts = {
+      hostname: 'apix.snappshop.ir',
+      path,
+      method,
+      headers,
+      servername: 'apix.snappshop.ir',
+      timeout: Math.max(1000, timeoutSec * 1000),
+    };
+    if (edgeIp) {
+      opts.lookup = (_h, _o, cb) => cb(null, edgeIp, 4);
+    }
+    const done = (v) => resolve(v);
+    const req = https.request(opts, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        done({
+          ok: res.statusCode >= 200 && res.statusCode < 300,
+          code: res.statusCode || 0,
+          url,
+          text: Buffer.concat(chunks).toString('utf8'),
+          error: '',
+        });
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error(`timeout after ${timeoutSec}s`)));
+    req.on('error', (err) => done({ ok: false, code: 0, url, text: '', error: String(err?.message || err) }));
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
 function snapIsObj(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
@@ -1216,7 +1354,44 @@ export function snappshopParseRoute(url) {
 
 async function snappshopGuestToken(timeoutSec = 20, force = false) {
   const now = Date.now();
-  if (!force && _snapGuestToken && now - _snapGuestTokenAt < 25 * 60 * 1000) return _snapGuestToken;
+  // v10.802: 2h reuse like PHP (was 25min) — fewer token storms.
+  if (!force && _snapGuestToken && now - _snapGuestTokenAt < 2 * 60 * 60 * 1000) return _snapGuestToken;
+  const parseTok = (text) => {
+    let j = null;
+    try { j = JSON.parse(text); } catch { j = null; }
+    return String(j?.data?.token ?? j?.token ?? '').trim();
+  };
+  if (snapApixLiveMode()) {
+    const useHttps = snapApixUseHttps();
+    const headers = {
+      Accept: 'application/json, text/plain, */*',
+      'Accept-Language': 'fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7',
+      Origin: 'https://snappshop.ir',
+      Referer: 'https://snappshop.ir/',
+      'X-Origin': 'https://snappshop.ir',
+      'x-origin': 'https://snappshop.ir',
+      's-device': 'DESKTOP',
+      's-device-source': 'shop',
+    };
+    const tSec = Math.min(10, timeoutSec);
+    let lastErr = '';
+    for (const edgeIp of snapPickEdges().slice(0, 3)) {
+      const r = useHttps
+        ? await snapHttpsText({ method: 'GET', path: '/guest/v2/token?lat=35.77331&lng=51.418591', headers, body: null, timeoutSec: tSec, edgeIp })
+        : await httpText(`${SNAPPSHOP_APIX_BASE}/guest/v2/token?lat=35.77331&lng=51.418591`, { timeoutSec: tSec, headers });
+      if (r.code >= 200 && r.code < 300) {
+        const tok = parseTok(r.text);
+        if (tok) {
+          _snapGuestToken = tok;
+          _snapGuestTokenAt = Date.now();
+          return tok;
+        }
+      }
+      if (r.code === 429) snapBookkeepFailure(429, false, edgeIp, false);
+      lastErr = r.error || `HTTP ${r.code}`;
+    }
+    throw new Error(lastErr || 'snappshop guest token failed');
+  }
   const r = await httpText(`${SNAPPSHOP_APIX_BASE}/guest/v2/token?lat=35.77331&lng=51.418591`, {
     timeoutSec,
     headers: {
@@ -1227,9 +1402,7 @@ async function snappshopGuestToken(timeoutSec = 20, force = false) {
     },
   });
   if (!r.ok) throw new Error(r.error || `HTTP ${r.code}`);
-  let j = null;
-  try { j = JSON.parse(r.text); } catch { j = null; }
-  const tok = String(j?.data?.token ?? j?.token ?? '').trim();
+  const tok = parseTok(r.text);
   if (!tok) throw new Error('snappshop guest token missing');
   _snapGuestToken = tok;
   _snapGuestTokenAt = now;
@@ -1237,31 +1410,73 @@ async function snappshopGuestToken(timeoutSec = 20, force = false) {
 }
 
 async function snappshopApiRequest(method, path, bodyObj, timeoutSec = 25) {
-  const doFetch = async (token) => httpText(`${SNAPPSHOP_APIX_BASE}${path}`, {
-    timeoutSec,
-    method,
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      Origin: 'https://snappshop.ir',
-      Referer: 'https://snappshop.ir/',
-      'x-origin': 'https://snappshop.ir',
-      's-device': 'DESKTOP',
-      's-device-source': 'shop',
-      's-area-ids': '29,197',
-    },
-    body: bodyObj ? JSON.stringify(bodyObj) : null,
+  const headersFor = (token) => ({
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+    Origin: 'https://snappshop.ir',
+    Referer: 'https://snappshop.ir/',
+    'x-origin': 'https://snappshop.ir',
+    's-device': 'DESKTOP',
+    's-device-source': 'shop',
+    's-area-ids': '29,197',
   });
-  let token = await snappshopGuestToken(timeoutSec);
-  let r = await doFetch(token);
-  // v10.801: 403/429 can also be token-bound on apix — one fresh
-  // guest token retry before surfacing the failure upstream.
-  if (r.code === 401 || r.code === 403 || r.code === 429) {
-    token = await snappshopGuestToken(timeoutSec, true);
-    r = await doFetch(token);
+  const body = bodyObj ? JSON.stringify(bodyObj) : null;
+  if (!snapApixLiveMode()) {
+    const doFetch = async (token) => httpText(`${SNAPPSHOP_APIX_BASE}${path}`, {
+      timeoutSec, method, headers: headersFor(token), body,
+    });
+    let token = await snappshopGuestToken(timeoutSec);
+    let r = await doFetch(token);
+    // v10.801: 403/429 can also be token-bound on apix — one fresh
+    // guest token retry before surfacing the failure upstream.
+    if (r.code === 401 || r.code === 403 || r.code === 429) {
+      token = await snappshopGuestToken(timeoutSec, true);
+      r = await doFetch(token);
+    }
+    return r;
   }
-  return r;
+  // v10.802 live mode: global pacing gate + edge-PoP failover.
+  const isPdp = /^\/products\/v2\//.test(path);
+  const sep = path.includes('?') ? '&' : '?';
+  const livePath = `${path}${sep}lat=35.77331&lng=51.418591`;
+  const useHttps = snapApixUseHttps();
+  let token = await snappshopGuestToken(timeoutSec);
+  await snapReserveSlot(isPdp);
+  const edges = snapPickEdges();
+  let refreshed = false;
+  let last = null;
+  for (let attempt = 0; attempt < edges.length; attempt++) {
+    const edgeIp = edges[attempt] ?? '';
+    const isLastPop = attempt >= edges.length - 1;
+    const r = useHttps
+      ? await snapHttpsText({ method, path: livePath, headers: headersFor(token), body, timeoutSec, edgeIp })
+      : await httpText(`${SNAPPSHOP_APIX_BASE}${livePath}`, { timeoutSec, method, headers: headersFor(token), body });
+    last = r;
+    if (r.code === 401 && !refreshed) {
+      refreshed = true;
+      try { token = await snappshopGuestToken(timeoutSec, true); } catch { /* keep old token */ }
+      attempt--; // retry on the same edge slot with a fresh token (PHP parity)
+      continue;
+    }
+    if (r.code >= 200 && r.code < 300) {
+      let j = null;
+      try { j = JSON.parse(r.text); } catch { j = null; }
+      if (j && typeof j === 'object' && 'status' in j && !j.status) {
+        return { ...r, ok: false, error: 'snappshop_api_status_false' };
+      }
+      snapBookkeepSuccess(isPdp, edgeIp);
+      return r;
+    }
+    snapBookkeepFailure(r.code, isPdp, edgeIp, isLastPop);
+    if (r.code === 404 || r.code === 400 || r.code === 422) return r;
+    // 429 (PLP+PDP) / 403 / 5xx / network: immediate failover to the
+    // next healthy edge — no sleep (PHP parity); the per-edge
+    // cooldown + PDP streak silence govern subsequent calls.
+    if (r.code === 429 || r.code === 403 || r.code === 0 || r.code >= 500) continue;
+    return r;
+  }
+  return last || { ok: false, code: 0, url: '', text: '', error: 'snappshop_api_no_attempt' };
 }
 
 function snappshopPlpSection(json) {

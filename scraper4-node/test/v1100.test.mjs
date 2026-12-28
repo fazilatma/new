@@ -237,5 +237,5 @@ test('v10.800 static guards: progress route, SSE watcher, no abort-on-close in s
   assert.equal(detailSeg.includes('sse.isClosed()) return'), false, 'detail stream must not abort on disconnect');
   const fmSeg = extractSrc.slice(extractSrc.indexOf('async handleFetchMissingStream'));
   assert.equal(fmSeg.slice(0, 6000).includes('sse.isClosed()) return'), false, 'fetch-missing stream must not abort on disconnect');
-  assert.match(html, /\{v:'10\.801'/);
+  assert.match(html, /\{v:'10\.802'/);
 });
