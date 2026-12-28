@@ -21,7 +21,7 @@ import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const LEGACY_VERSION = '10.780';
+export const LEGACY_VERSION = '10.781';
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const ORDERS_FILE = 'standalone_orders.json';
 const CHAT_FILE = 'standalone_chat.json';
@@ -141,7 +141,7 @@ export function standaloneConfig(cn) {
   const raw = isObj(cn?.standalone_storefront) ? cn.standalone_storefront : {};
   const cfg = { ...standaloneDefaults(), ...raw };
   const adapters = raw.payment_adapters ?? raw.adapters;
-  cfg.payment_adapters = isObj(adapters) ? adapters : {};
+  cfg.payment_adapters = (isObj(adapters) || Array.isArray(adapters)) ? adapters : {};
   cfg.enabled = truthy(cfg.enabled) && cfg.enabled !== 'false';
   return cfg;
 }
@@ -388,7 +388,14 @@ export const SUPPORTED_ADAPTERS = {
 
 export function standaloneAdapterConfig(cfg, id) {
   const meta = SUPPORTED_ADAPTERS[id] || { title: id, aliases: [] };
-  const raw = isObj(cfg.payment_adapters) ? cfg.payment_adapters : {};
+  // Tolerate a PHP-style LIST of adapters ([{id:'zarinpal',...}]).
+  let raw = isObj(cfg.payment_adapters) ? cfg.payment_adapters : {};
+  if (Array.isArray(cfg.payment_adapters)) {
+    raw = {};
+    for (const item of cfg.payment_adapters) {
+      if (isObj(item) && typeof item.id === 'string' && item.id !== '') raw[item.id] = item;
+    }
+  }
   let item = isObj(raw[id]) ? raw[id] : {};
   if (!Object.keys(item).length) {
     for (const alias of meta.aliases) if (isObj(raw[alias])) { item = raw[alias]; break; }

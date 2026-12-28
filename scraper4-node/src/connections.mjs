@@ -66,6 +66,7 @@ const substrChars = (text, max) => [...text].slice(0, max).join('');
 const strField = (raw, old, key, max, fallback = '') =>
   substrChars(trimStr(raw?.[key] ?? old?.[key] ?? fallback), max);
 const pick = (...values) => values.find((v) => v !== undefined && v !== null);
+const pickNonEmpty = (...values) => values.find((v) => v !== undefined && v !== null && String(v).trim() !== '');
 const inSet = (value, set, fallback) => (set.includes(phpStr(value)) ? phpStr(value) : fallback);
 const boolUnlessFalseString = (value) => notEmpty(value) && phpStr(value) !== 'false';
 const absentOrNotEmpty = (obj, key) => !(key in obj) || notEmpty(obj[key]);
@@ -160,11 +161,33 @@ const STORE_PALETTES = ['digikala-red', 'snapp-green', 'basalam-coral', 'torob-r
 const PAYMENT_ADAPTERS = ['zarinpal', 'zibal', 'torobpay', 'digipay'];
 
 function normalizeStandaloneStorefront(ss, oldSs) {
+  // Adapter maps may arrive as a PHP-style LIST ([{id:'zarinpal',...}]).
+  // Resolve both shapes by id so stored gateways are never wiped by a
+  // list-shaped file (same lesson as profiles.json normalization).
+  const adapterMapOf = (value) => {
+    if (Array.isArray(value)) {
+      const out = {};
+      for (const item of value) {
+        if (isPlainObject(item) && typeof item.id === 'string' && item.id !== '') out[item.id] = item;
+      }
+      return out;
+    }
+    return isPlainObject(value) ? value : {};
+  };
+  const ssAdapters = adapterMapOf(ss.payment_adapters);
+  const oldAdapters = adapterMapOf(oldSs.payment_adapters);
+  // Blank incoming strings mean "not provided" for storefront fields the
+  // panel always submits (possibly from a not-yet-hydrated form): keep the
+  // stored value instead of wiping secrets/settings. scraper_code is the
+  // one field where blank is an explicit, meaningful value (clearing it
+  // enables the public vitrine), so it keeps the plain strField semantics.
+  const ssStr = (key, max, fallback = '') =>
+    substrChars(trimStr(pickNonEmpty(ss[key], oldSs[key]) ?? fallback), max);
   const adapters = {};
   for (const adapterId of PAYMENT_ADAPTERS) {
-    const raw = isPlainObject(ss.payment_adapters?.[adapterId]) ? ss.payment_adapters[adapterId] : {};
-    const old = isPlainObject(oldSs.payment_adapters?.[adapterId]) ? oldSs.payment_adapters[adapterId] : {};
-    let bridge = trimStr(pick(raw.bridge_url, raw.endpoint, old.bridge_url, ''));
+    const raw = isPlainObject(ssAdapters[adapterId]) ? ssAdapters[adapterId] : {};
+    const old = isPlainObject(oldAdapters[adapterId]) ? oldAdapters[adapterId] : {};
+    let bridge = trimStr(pickNonEmpty(raw.bridge_url, raw.endpoint, old.bridge_url) || '');
     if (bridge !== '') {
       let valid = false;
       try {
@@ -176,48 +199,48 @@ function normalizeStandaloneStorefront(ss, oldSs) {
       if (!valid) bridge = '';
     }
     adapters[adapterId] = {
-      enabled: notEmpty(raw.enabled),
+      enabled: 'enabled' in raw ? notEmpty(raw.enabled) : notEmpty(old.enabled),
       bridge_url: substrChars(bridge, 1000),
-      secret: substrChars(trimStr(pick(raw.secret, old.secret, '')), 500),
-      title: substrChars(trimStr(pick(raw.title, old.title, '')), 120),
-      merchant_id: substrChars(trimStr(pick(raw.merchant_id, old.merchant_id, '')), 180),
-      api_key: substrChars(trimStr(pick(raw.api_key, old.api_key, '')), 500),
-      terminal_id: substrChars(trimStr(pick(raw.terminal_id, old.terminal_id, '')), 180),
-      mode: inSet(pick(raw.mode, old.mode, 'bridge'), ['bridge', 'direct'], 'bridge'),
+      secret: substrChars(trimStr(pickNonEmpty(raw.secret, old.secret) || ''), 500),
+      title: substrChars(trimStr(pickNonEmpty(raw.title, old.title) || ''), 120),
+      merchant_id: substrChars(trimStr(pickNonEmpty(raw.merchant_id, old.merchant_id) || ''), 180),
+      api_key: substrChars(trimStr(pickNonEmpty(raw.api_key, old.api_key) || ''), 500),
+      terminal_id: substrChars(trimStr(pickNonEmpty(raw.terminal_id, old.terminal_id) || ''), 180),
+      mode: inSet(pickNonEmpty(raw.mode, old.mode) || 'bridge', ['bridge', 'direct'], 'bridge'),
     };
   }
-  const accentRaw = trimStr(pick(ss.accent_color, oldSs.accent_color, '#ef394e'));
+  const accentRaw = trimStr(pickNonEmpty(ss.accent_color, oldSs.accent_color) || '#ef394e');
   const accent = /^#[0-9a-f]{6}$/i.test(accentRaw) ? accentRaw : '#ef394e';
   const boolAbsent = (key) => absentOrNotEmpty(ss, key);
   const numField = (key, fallback) => clampFloatMin(pick(ss[key], oldSs[key]), fallback, 0);
   return {
-    enabled: notEmpty(ss.enabled),
+    enabled: 'enabled' in ss ? notEmpty(ss.enabled) : notEmpty(oldSs.enabled),
     scraper_code: strField(ss, oldSs, 'scraper_code', 180),
-    payment_bridge_secret: strField(ss, oldSs, 'payment_bridge_secret', 500),
+    payment_bridge_secret: ssStr('payment_bridge_secret', 500),
     payment_adapters: adapters,
-    shop_title: strField(ss, oldSs, 'shop_title', 180, 'فروشگاه آنلاین'),
-    shop_subtitle: strField(ss, oldSs, 'shop_subtitle', 500),
+    shop_title: ssStr('shop_title', 180, 'فروشگاه آنلاین'),
+    shop_subtitle: ssStr('shop_subtitle', 500),
     accent_color: accent,
-    store_template: inSet(ss.store_template, STORE_TEMPLATES, 'digikala'),
-    store_palette: inSet(ss.store_palette, STORE_PALETTES, 'digikala-red'),
-    currency_symbol: strField(ss, oldSs, 'currency_symbol', 30, 'تومان'),
+    store_template: inSet(pickNonEmpty(ss.store_template, oldSs.store_template) || '', STORE_TEMPLATES, 'digikala'),
+    store_palette: inSet(pickNonEmpty(ss.store_palette, oldSs.store_palette) || '', STORE_PALETTES, 'digikala-red'),
+    currency_symbol: ssStr('currency_symbol', 30, 'تومان'),
     products_per_page: clampInt(pick(ss.products_per_page, oldSs.products_per_page), 20, 1, 200),
     show_top_bar: boolAbsent('show_top_bar'),
-    top_bar_notice: strField(ss, oldSs, 'top_bar_notice', 300),
-    contact_phone: strField(ss, oldSs, 'contact_phone', 80),
-    support_hours: strField(ss, oldSs, 'support_hours', 120),
+    top_bar_notice: ssStr('top_bar_notice', 300),
+    contact_phone: ssStr('contact_phone', 80),
+    support_hours: ssStr('support_hours', 120),
     show_features_banner: boolAbsent('show_features_banner'),
     show_animated_stats: boolAbsent('show_animated_stats'),
     show_special_badge: boolAbsent('show_special_badge'),
     sticky_header: boolAbsent('sticky_header'),
     enable_support_chat: boolAbsent('enable_support_chat'),
     enable_custom_checkout: boolAbsent('enable_custom_checkout'),
-    checkout_title: strField(ss, oldSs, 'checkout_title', 180, 'تسویه حساب امن'),
-    checkout_note: strField(ss, oldSs, 'checkout_note', 500),
+    checkout_title: ssStr('checkout_title', 180, 'تسویه حساب امن'),
+    checkout_note: ssStr('checkout_note', 500),
     checkout_show_gateways: boolAbsent('checkout_show_gateways'),
     checkout_show_shipping: boolAbsent('checkout_show_shipping'),
-    checkout_cod_label: strField(ss, oldSs, 'checkout_cod_label', 120, 'پرداخت در محل (COD)'),
-    checkout_success_msg: strField(ss, oldSs, 'checkout_success_msg', 500, 'سفارش شما با موفقیت ثبت شد. از خریدتان سپاسگزاریم!'),
+    checkout_cod_label: ssStr('checkout_cod_label', 120, 'پرداخت در محل (COD)'),
+    checkout_success_msg: ssStr('checkout_success_msg', 500, 'سفارش شما با موفقیت ثبت شد. از خریدتان سپاسگزاریم!'),
     free_shipping_threshold: numField('free_shipping_threshold', 400000),
     shipping_base_post: numField('shipping_base_post', 45000),
     shipping_base_chapar: numField('shipping_base_chapar', 65000),
@@ -226,14 +249,13 @@ function normalizeStandaloneStorefront(ss, oldSs) {
     post_shipping_enabled: boolAbsent('post_shipping_enabled'),
     chapar_shipping_enabled: boolAbsent('chapar_shipping_enabled'),
     tipax_shipping_enabled: boolAbsent('tipax_shipping_enabled'),
-    chat_window_title: strField(ss, oldSs, 'chat_window_title', 180, 'پشتیبانی آنلاین فروشگاه'),
-    chat_welcome_message: strField(ss, oldSs, 'chat_welcome_message', 1000),
-    chat_button_position: inSet(pick(ss.chat_button_position, oldSs.chat_button_position, 'left'), ['left', 'right'], 'left'),
-    chat_theme: strField(ss, oldSs, 'chat_theme', 60, 'royal-blue'),
-    chat_button_style: strField(ss, oldSs, 'chat_button_style', 60, 'pill-label'),
+    chat_window_title: ssStr('chat_window_title', 180, 'پشتیبانی آنلاین فروشگاه'),
+    chat_welcome_message: ssStr('chat_welcome_message', 1000),
+    chat_button_position: inSet(pickNonEmpty(ss.chat_button_position, oldSs.chat_button_position) || 'left', ['left', 'right'], 'left'),
+    chat_theme: ssStr('chat_theme', 60, 'royal-blue'),
+    chat_button_style: ssStr('chat_button_style', 60, 'pill-label'),
   };
 }
-
 function messengerInput(raw) {
   const ids = isPlainObject(raw.chat_ids) ? raw.chat_ids : {};
   const conversation = trimStr(pick(ids.conversations, ids.customer_chat, ids.vendor_chat, raw.conversation_chat_id, ''));

@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.780</span>
+        onclick="toggleSettingsPanel()">v10.781</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.780</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.781</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -13123,7 +13123,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.780';
+const S4_LOADED_VERSION='10.781';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13196,6 +13196,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.781', t:'🛡️ تنظیمات ویترین دیگر با ذخیره پاک نمی‌شوند', items:[
+    'رفع حذف‌شدن تنظیمات ویترین مستقل هنگام ذخیره: اگر فایل اتصال، درگاه‌ها را به‌صورت لیست نگه داشته باشد (شکل قدیمی/PHP)، ذخیرهٔ پنل آن‌ها را بر اساس شناسه می‌خواند و حفظ می‌کند؛ قبلاً چنین درگاه‌هایی خالی می‌شدند.',
+    'ذخیرهٔ ناقص (بدون کلید فعال‌سازی) یا فیلدهای خالیِ فرمِ هنوز بارگذاری‌نشده، مقادیر ذخیره‌شدهٔ عنوان فروشگاه، کلید bridge و درگاه‌ها را پاک نمی‌کنند؛ خالی‌کردن «کد اسکرپر» همچنان ممکن است تا مسیر عمومی ویترین باز شود.',
+    'قالب/پالت فروشگاه و رنگ اصلی هم هنگام ذخیره از مقدار قبلی حفظ می‌شوند (قبلاً با هر ذخیرهٔ پنل به پیش‌فرض برمی‌گشتند).'
+  ]},
   {v:'10.780', t:'🛍️ محصولات پروفایل‌ها در ویترین (رفع ناسازگاری شکل فایل پروفایل‌ها)', items:[
     'رفع باگ ناسازگاری با PHP: اگر فایل profiles.json به‌صورت آرایهٔ لیستی ذخیره شده باشد (مثل خروجی PHP با کلیدهای عددی یا بکاپ همگام‌شده از گیت‌هاب)، لودر Node آن را مثل PHP می‌خواند و به نگاشت کلیددار تبدیل می‌کند؛ قبلاً چنین فایلی «صفر پروفایل» خوانده می‌شد و ویترین/فید ترب خالی می‌ماندند، درحالی‌که محصولات استخراج‌شده در پروفایل‌ها موجود بودند.',
     'هیچ داده‌ای جابه‌جا نمی‌شود: تبدیل فقط هنگام خواندن است و اولین ذخیرهٔ بعدی فایل را به شکل نگاشت استاندارد بازنویسی می‌کند.'
@@ -24732,7 +24737,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.780';
+  const cur='10.781';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'
@@ -25252,7 +25257,7 @@ function messengerSameToggle(prefix){const same=!!$(prefix+'AllSame')?.checked;[
 function applyCn(){window._connHydrated=true;const w=cn.woocommerce||{},b=cn.basalam||{};
 /* v10.778: hydrate the optional independent storefront without making it
    part of WooCommerce settings or silently enabling it. */
-try{const ss=cn.standalone_storefront||{},put=(id,v)=>{const e=$(id);if(e)e.value=v==null?'':String(v);},check=(id,v)=>{const e=$(id);if(e)e.checked=!!v;};check('s4StandaloneEnabled',ss.enabled);put('s4StandaloneCode',ss.scraper_code||'');put('s4StandaloneBridgeSecret',ss.payment_bridge_secret||'');put('s4StandaloneTitle',ss.shop_title||'فروشگاه آنلاین');put('s4StandaloneSubtitle',ss.shop_subtitle||'');put('s4StandaloneAccent',ss.accent_color||'#ef394e');put('s4StandaloneCurrency',ss.currency_symbol||'تومان');put('s4StandalonePerPage',ss.products_per_page||20);const pa=ss.payment_adapters||{};[['Zarinpal','zarinpal'],['Zibal','zibal'],['Torobpay','torobpay'],['Digipay','digipay']].forEach(([pre,key])=>{const a=pa[key]||{};check('s4Standalone'+pre+'Enabled',a.enabled);put('s4Standalone'+pre+'Url',a.bridge_url||'');put('s4Standalone'+pre+'Secret',a.secret||'');put('s4Standalone'+pre+'Merchant',a.merchant_id||'');put('s4Standalone'+pre+'Api',a.api_key||'');put('s4Standalone'+pre+'Terminal',a.terminal_id||'');});if(typeof s4StandaloneApplyStatus==='function')s4StandaloneApplyStatus();}catch(e){}
+try{const ss=cn.standalone_storefront||{},put=(id,v)=>{const e=$(id);if(e)e.value=v==null?'':String(v);},check=(id,v)=>{const e=$(id);if(e)e.checked=!!v;};check('s4StandaloneEnabled',ss.enabled);put('s4StandaloneCode',ss.scraper_code||'');put('s4StandaloneBridgeSecret',ss.payment_bridge_secret||'');put('s4StandaloneTitle',ss.shop_title||'فروشگاه آنلاین');put('s4StandaloneSubtitle',ss.shop_subtitle||'');put('s4StandaloneAccent',ss.accent_color||'#ef394e');put('s4StandaloneCurrency',ss.currency_symbol||'تومان');put('s4StandalonePerPage',ss.products_per_page||20);const pa=ss.payment_adapters||{};const paOf=k=>Array.isArray(pa)?(pa.find(x=>x&&(x.id===k||x.adapter===k))||{}):(pa[k]||{});[['Zarinpal','zarinpal'],['Zibal','zibal'],['Torobpay','torobpay'],['Digipay','digipay']].forEach(([pre,key])=>{const a=paOf(key);check('s4Standalone'+pre+'Enabled',a.enabled);put('s4Standalone'+pre+'Url',a.bridge_url||'');put('s4Standalone'+pre+'Secret',a.secret||'');put('s4Standalone'+pre+'Merchant',a.merchant_id||'');put('s4Standalone'+pre+'Api',a.api_key||'');put('s4Standalone'+pre+'Terminal',a.terminal_id||'');});if(typeof s4StandaloneApplyStatus==='function')s4StandaloneApplyStatus();}catch(e){}
 try{if(typeof reconAutoApplyCfg==='function') reconAutoApplyCfg(cn.recon_auto||{});}catch(e){}
 try{if(typeof catfixAutoApplyCfg==='function') catfixAutoApplyCfg(cn.catfix_auto||{});}catch(e){}
 if(w.store_url&&$('wcUrl'))$('wcUrl').value=w.store_url;if(w.consumer_key&&$('wcCK'))$('wcCK').value=w.consumer_key;if(w.consumer_secret&&$('wcCS'))$('wcCS').value=w.consumer_secret;try{const sm=w.sync_mode||'api';if($('wcModeApi'))$('wcModeApi').checked=(sm!=='direct');if($('wcModeDirect'))$('wcModeDirect').checked=(sm==='direct');if($('wcSyncFallback'))$('wcSyncFallback').value=w.sync_fallback||'api_then_direct';}catch(e){}if(w.default_status&&$('wcSt'))$('wcSt').value=w.default_status;if(w.default_category&&$('wcCat'))$('wcCat').value=w.default_category;if($('wcMS'))$('wcMS').checked=!!w.manage_stock;if(w.stock_quantity&&$('wcSQ'))$('wcSQ').value=w.stock_quantity;if($('wcPMode'))$('wcPMode').value=w.price_mode||'none';if($('wcPVal'))$('wcPVal').value=(w.price_val!==undefined?w.price_val:0);if($('wcPRound'))$('wcPRound').value=String(w.price_round||0);try{syncWcPriceUi('main');}catch(e){}if($('bsPMode'))$('bsPMode').value=b.price_mode||'none';if($('bsPVal'))$('bsPVal').value=(b.price_val!==undefined?b.price_val:0);if($('bsPRound'))$('bsPRound').value=String(b.price_round||0);try{destPricePreview('wc');destPricePreview('bs');}catch(e){}if(b.token&&$('bsTk'))$('bsTk').value=b.token;if(b.vendor_id&&$('bsVid'))$('bsVid').value=b.vendor_id;if(b.preparation_days&&$('bsPD'))$('bsPD').value=b.preparation_days;if(b.weight&&$('bsW'))$('bsW').value=b.weight;if($('bsPW')&&b.package_weight)$('bsPW').value=b.package_weight;if(b.stock&&$('bsSt'))$('bsSt').value=b.stock;// v9.80: سوییچ «اتصال غیرمستقیم» باسلام

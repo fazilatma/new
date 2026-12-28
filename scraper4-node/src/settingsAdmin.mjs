@@ -28,7 +28,7 @@ import { getPhpRuntimeStatus } from './initialHandlers.mjs';
 import { saveConnections as saveConnectionsAction } from './connections.mjs';
 import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORTED_ADAPTERS, STANDALONE_ORDERS_FILE } from './storefront.mjs';
 
-const LEGACY_VERSION = '10.780';
+const LEGACY_VERSION = '10.781';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';

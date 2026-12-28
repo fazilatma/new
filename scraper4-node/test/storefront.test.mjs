@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { createServer } from '../server.mjs';
 import { hashPassword } from '../src/bcrypt.mjs';
 import { createStore } from '../src/store.mjs';
+import { saveConnections } from '../src/connections.mjs';
 
 let server;
 let base;
@@ -104,7 +105,7 @@ function bootOf(text) {
 test('inactive storefront: root is the scraper page and sf_auth is gate-blocked', async () => {
   const root = await req('/');
   assert.equal(root.status, 200);
-  assert.match(root.text, /S4_LOADED_VERSION='10\.780'/);
+  assert.match(root.text, /S4_LOADED_VERSION='10\.781'/);
 
   // Inactive: sf_auth is not routed at all; in bootstrap (access-disabled)
   // mode the unknown action falls through to the generic 501 dispatcher.
@@ -129,11 +130,11 @@ test('enabled storefront: root is the vitrine, /admin is the scraper page', asyn
 
   const admin = await req('/admin');
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.780'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.781'/);
 
   const legacy = await req('/index.html');
   assert.equal(legacy.status, 200);
-  assert.match(legacy.text, /S4_LOADED_VERSION='10\.780'/);
+  assert.match(legacy.text, /S4_LOADED_VERSION='10\.781'/);
 
   const detailId = boot.products[0].id;
   const detail = await req('/?product=' + encodeURIComponent(detailId));
@@ -323,7 +324,7 @@ test('staff login through the storefront form redirects to /admin', async () => 
 
   const admin = await req('/admin', { cookie: staffCookie });
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.780'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.781'/);
 
   const anonAdmin = await req('/admin');
   assert.equal(anonAdmin.status, 200);
@@ -441,4 +442,76 @@ test('array-shaped profiles.json (PHP numeric keys) loads and feeds the vitrine'
   assert.equal(root.status, 200);
   assert.match(root.text, /کالای آرایه‌ای یک/);
   assert.match(root.text, /کالای کلید صریح/);
+});
+
+test('blank panel save does not wipe stored storefront settings (list adapters)', async () => {
+  const blankAdapter = { enabled: false, bridge_url: '', secret: '', merchant_id: '', api_key: '', terminal_id: '' };
+  const conn0 = await store.loadConnections();
+  conn0.standalone_storefront = {
+    enabled: true,
+    shop_title: 'فروشگاه آنلاین صباشاپ',
+    shop_subtitle: 'زیرعنوان قبلی',
+    accent_color: '#0e7490',
+    currency_symbol: 'تومان',
+    products_per_page: 30,
+    scraper_code: 'secret-code',
+    payment_bridge_secret: 'old-bridge-secret',
+    store_template: 'bazaar',
+    store_palette: 'forest',
+    // PHP-style LIST of adapters, as synced/legacy files may carry.
+    payment_adapters: [
+      { id: 'zarinpal', enabled: 1, bridge_url: 'https://bridge.example.com/pay', secret: 'zs-old', title: 'زرین‌پال' },
+    ],
+  };
+  await store.saveConnections(conn0);
+
+  // Collect from a not-yet-hydrated form: everything blank except enabled.
+  const blanks = {
+    enabled: true, scraper_code: '', payment_bridge_secret: '',
+    shop_title: '', shop_subtitle: '', accent_color: '', currency_symbol: '',
+    products_per_page: 20,
+    payment_adapters: {
+      zarinpal: { ...blankAdapter }, zibal: { ...blankAdapter },
+      torobpay: { ...blankAdapter }, digipay: { ...blankAdapter },
+    },
+  };
+  const r = await saveConnections(store, { standalone_storefront: JSON.stringify(blanks) });
+  assert.equal(r.payload.ok, true);
+  const ss = (await store.loadConnections()).standalone_storefront;
+  assert.equal(ss.enabled, true);
+  assert.equal(ss.shop_title, 'فروشگاه آنلاین صباشاپ');
+  assert.equal(ss.shop_subtitle, 'زیرعنوان قبلی');
+  assert.equal(ss.accent_color, '#0e7490');
+  assert.equal(ss.payment_bridge_secret, 'old-bridge-secret');
+  assert.equal(ss.store_template, 'bazaar');
+  assert.equal(ss.store_palette, 'forest');
+  assert.equal(ss.scraper_code, ''); // explicit clear still works
+  assert.equal(ss.payment_adapters.zarinpal.bridge_url, 'https://bridge.example.com/pay');
+  assert.equal(ss.payment_adapters.zarinpal.secret, 'zs-old');
+
+  // Partial save without the enabled key must not disable the vitrine.
+  const r2 = await saveConnections(store, {
+    standalone_storefront: JSON.stringify({ shop_title: 'عنوان جدید صباشاپ' }),
+  });
+  assert.equal(r2.payload.ok, true);
+  const ss2 = (await store.loadConnections()).standalone_storefront;
+  assert.equal(ss2.enabled, true);
+  assert.equal(ss2.shop_title, 'عنوان جدید صباشاپ');
+  assert.equal(ss2.payment_bridge_secret, 'old-bridge-secret');
+});
+
+test('storefront gateway list reads list-shaped adapters from disk', async () => {
+  const conn = await store.loadConnections();
+  conn.standalone_storefront.enabled = true;
+  conn.standalone_storefront.scraper_code = '';
+  conn.standalone_storefront.payment_adapters = [
+    { id: 'zarinpal', enabled: 1, bridge_url: 'https://bridge.example.com/pay', title: 'زرین‌پال لیستی' },
+  ];
+  await store.saveConnections(conn);
+
+  const gw = await sfPost('/?s4_standalone=1', { action: 'scraper_get_payment_gateways' });
+  assert.equal(gw.status, 200);
+  const z = gw.json.data.gateways.find((g) => g.id === 'zarinpal');
+  assert.equal(z.available, true);
+  assert.equal(z.title, 'زرین‌پال لیستی');
 });
