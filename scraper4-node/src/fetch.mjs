@@ -1577,10 +1577,15 @@ export async function fetchHtmlSnappshopApi(url, timeoutSec = 25) {
     if (!section) return { ...base, code: r.code || 200, error: 'snappshop_no_plp_section' };
     const items = Array.isArray(section.items) ? section.items : [];
     const { html, count } = buildSnappshopListHtml(items);
-    const totalPages = parseInt(section.pagination?.total_pages ?? 0, 10) || 0;
+    const pag = snapIsObj(section.pagination) ? section.pagination : {};
+    const totalPages = parseInt(pag.total_pages ?? 0, 10) || 0;
+    const totalItems = parseInt(pag.total ?? pag.total_items ?? pag.count ?? pag.items_count ?? 0, 10) || 0;
     return {
       ...base, ok: true, code: r.code || 200, html,
       snappshop_total_pages: totalPages, snappshop_product_count: count,
+      snappshop_pagination_total: totalItems,
+      snappshop_items_count: items.length,
+      snappshop_current_page: parseInt(pag.current_page ?? 0, 10) || 0,
     };
   } catch (err) {
     return { ...base, error: String(err?.message || err) };

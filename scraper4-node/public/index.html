@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.796</span>
+        onclick="toggleSettingsPanel()">v10.797</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.796</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.797</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -13252,7 +13252,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.796';
+const S4_LOADED_VERSION='10.797';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13325,6 +13325,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.797', t:'🧭 اسنپ‌شاپ: استخراج همهٔ صفحاتِ واقعی دسته‌بندی (رفع سقفِ گزارش‌شدهٔ API)', items:[
+    '🧭 API اسنپ‌شاپ برای دسته‌بندی‌ها سقفِ صفحات را کمتر از واقع گزارش می‌کرد (مثلاً برای هر دو دستهٔ آشپزخانه و عطر و ادکلن دقیقاً ۸۴ صفحه)؛ برای همین استخراج عطر و ادکلن با حدود ۹۲۴ محصول تمام می‌شد، درحالی‌که سایت حدود ۵۰۰ صفحه نشان می‌دهد. از این نسخه اگر صفحهٔ آخرِ گزارش‌شده هنوز محصول تازه داشته باشد، استخراج متوقف نمی‌شود و صفحه‌های بعدی هم تا پایان واقعی دسته‌بندی خوانده می‌شوند؛ تعداد واقعی صفحات هم از «تعداد کل محصولات» API محاسبه و در گزارش اجرا (api_total_items) ثبت می‌شود.'
+  ]},
   {v:'10.796', t:'🧹 جلوگیری از چند ردیف هم‌زمان برای یک پروفایل در صف استخراج', items:[
     '🧹 از این نسخه برای هر پروفایل حداکثر یک ردیفِ فعال (در حال اجرا/در صف/متوقف‌شدهٔ قابل ادامه) در صف استخراج وجود دارد: موقع هر ذخیره‌سازی صف، ردیف‌های تکراریِ همان پروفایل خودکار با برچسب superseded_dedup بسته می‌شوند و فقط ردیف در حال اجرا یا جدیدترین می‌ماند. قبلاً اجرای دوباره روی یک ردیفِ pausedِ قدیمی، ردیف تازه می‌ساخت و صف پر از ردیف‌های هم‌زمان یک پروفایل می‌شد. همچنین جاب دومی با همان پروفایل و فاز در صف داخلی دوباره چیده نمی‌شود.',
     '🧹 پاک‌سازی اولیهٔ خودکار: در اولین تیک زمان‌بند بعد از آپدیت، ردیف‌های تکراریِ از قبل موجود هم یک‌بار بسته می‌شوند تا صف تمیز شود.'
@@ -24937,7 +24940,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.796';
+  const cur='10.797';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'

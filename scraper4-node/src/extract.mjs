@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.796';
+export const APP_VERSION = '10.797';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -235,11 +235,13 @@ export function extractListEvidenceSummary(pageEvidence, uniqueKeys, uniqueUrls,
   let ok = 0;
   let lastPage = 0;
   let apiTotal = 0;
+  let apiItemsTotal = 0;
   for (const row of pageEvidence) {
     if (!row) continue;
     if (row.ok) ok++;
     lastPage = Math.max(lastPage, parseInt(row.page ?? 0, 10) || 0);
     apiTotal = Math.max(apiTotal, parseInt(row.api_total_pages ?? 0, 10) || 0);
+    apiItemsTotal = Math.max(apiItemsTotal, parseInt(row.api_total_items ?? 0, 10) || 0);
   }
   let reason = String(stopReason ?? '').trim();
   if (reason === '') reason = naturalEnd ? 'natural_end' : 'unknown';
@@ -256,6 +258,7 @@ export function extractListEvidenceSummary(pageEvidence, uniqueKeys, uniqueUrls,
     page_mode: autoPageMode ? 'auto' : 'fixed',
     max_pages_reached: reason === 'max_pages_reached',
     api_total_pages: apiTotal,
+    api_total_items: apiItemsTotal,
     unique_product_count: uniqCount,
     unique_url_count: uniqueUrls instanceof Set ? uniqueUrls.size : Object.keys(uniqueUrls || {}).length,
     unique_id_count: uniqueIds instanceof Set ? uniqueIds.size : Object.keys(uniqueIds || {}).length,
@@ -1333,6 +1336,8 @@ export class ExtractService {
       let lastGoodListPage = 0;
       let hadListFetchErrors = false;
       let knownApiTotalPages = 0;
+      let maxSnapItemsPerPage = 0; // v10.797: largest apix page size seen (for total-items -> pages derivation)
+      let snapProbedBeyondTotal = false; // v10.797: continued past the API-reported total_pages
       let listReachedLastPage = false;
       let diag = null;
       const detailSuppliesPrice = Boolean(wantDetailAfterList && detailSelectors.price && !selectors.price);
@@ -1367,6 +1372,8 @@ export class ExtractService {
           parsed_count: Object.keys(rows || {}).length,
           new_count: Math.max(0, newCount),
           api_total_pages: Math.max(parseInt(rr.snappshop_total_pages ?? 0, 10) || 0, parseInt(rr.digikala_total_pages ?? 0, 10) || 0),
+          api_total_items: parseInt(rr.snappshop_pagination_total ?? 0, 10) || 0,
+          api_items_count: parseInt(rr.snappshop_items_count ?? 0, 10) || 0,
           api_raw_rows_count: Math.max(parseInt(rr.snappshop_raw_rows_count ?? 0, 10) || 0, parseInt(rr.digikala_raw_rows_count ?? 0, 10) || 0),
           api_exceeded_total_pages: Boolean(rr.snappshop_exceeded_total_pages || rr.digikala_exceeded_total_pages),
           api_end: Boolean(rr.snappshop_end_of_pages || rr.digikala_end_of_pages),
@@ -1580,6 +1587,30 @@ export class ExtractService {
             logs.push(`🏁 HTTP ${httpCode} در صفحهٔ ${page} — صفحهٔ قبلی آخرین صفحه بود؛ استخراج کامل است.`);
             await this.updateQueueRow(queueId, (e) => {
               e.pag_stop_reason = `پایان طبیعی صفحه‌بندی: HTTP ${httpCode} در صفحهٔ ${page}`;
+              e.pag_stop_url = pageUrl; e.resumable = false; e.resume_page = 0;
+              return e;
+            });
+            await this.writeProgress({
+              running: true, done: false, total: progressPageTarget, current: totalPages,
+              started_at: startedAt, last_progress_ts: this.now(), queue_id: queueId, recent_log: logs,
+              total_log_count: page + 1, extracted: Object.keys(allProducts).length,
+              page: totalPages, page_ok: true, resumable: false, resume_page: 0,
+              natural_end: true, profile_key: pkFinal,
+            });
+            break;
+          }
+          if (page > 1 && Object.keys(allProducts).length > 0 && snapProbedBeyondTotal
+            && knownApiTotalPages > 0 && page > knownApiTotalPages) {
+            // v10.797: probing past the reported apix total hit a
+            // dead page (empty/error) — the probed range is complete.
+            listStopReason = 'api_total_pages';
+            listNaturalEnd = true;
+            totalPages = Math.max(1, lastGoodListPage || page - 1);
+            recordEvidence(page, pageUrl, { ...res, ok: true }, {}, 0);
+            listReachedLastPage = true;
+            logs.push(`🏁 صفحهٔ ${page} فراتر از سقف گزارش‌شدهٔ API باز نشد (${cpSlice(String(res.error ?? `HTTP ${httpCode}`), 0, 60)}) — پایان طبیعی اسنپ‌شاپ در صفحهٔ ${totalPages} تلقی شد.`);
+            await this.updateQueueRow(queueId, (e) => {
+              e.pag_stop_reason = `پایان طبیعی صفحه‌بندی اسنپ‌شاپ در صفحهٔ ${totalPages} (فراتر از سقف گزارش‌شدهٔ API)`;
               e.pag_stop_url = pageUrl; e.resumable = false; e.resume_page = 0;
               return e;
             });
@@ -1816,10 +1847,42 @@ export class ExtractService {
           break;
         }
 
-        const apiTotNow = Math.max(parseInt(res.snappshop_total_pages ?? 0, 10) || 0, parseInt(res.digikala_total_pages ?? 0, 10) || 0);
+        const snapTotNow = parseInt(res.snappshop_total_pages ?? 0, 10) || 0;
+        const snapItemsNow = parseInt(res.snappshop_items_count ?? 0, 10) || 0;
+        if (snapItemsNow > maxSnapItemsPerPage) maxSnapItemsPerPage = snapItemsNow;
+        const snapTotalItems = parseInt(res.snappshop_pagination_total ?? 0, 10) || 0;
+        let apiTotNow = Math.max(snapTotNow, parseInt(res.digikala_total_pages ?? 0, 10) || 0);
+        // v10.797: apix may report a capped total_pages (e.g. 84 for
+        // categories the site paginates to ~500 pages). When the
+        // item total is present, derive the real page count from it.
+        if (snapTotalItems > 0 && maxSnapItemsPerPage > 0) {
+          apiTotNow = Math.max(apiTotNow, Math.ceil(snapTotalItems / maxSnapItemsPerPage));
+        }
         if (apiTotNow > knownApiTotalPages) knownApiTotalPages = apiTotNow;
         if (newCount > 0) lastGoodListPage = page;
         if (Object.keys(allProducts).length > 0 && apiTotNow > 0 && page >= apiTotNow && page <= maxPages) {
+          const snapSourceNow = snapTotNow > 0 || snapTotalItems > 0;
+          if (snapSourceNow && newCount > 0 && page < maxPages) {
+            // v10.797: the reported total_pages is capped, but this
+            // page still delivered fresh products — probe onward
+            // instead of stopping (natural end is reached when a
+            // probed page yields nothing fresh, or errors).
+            if (!snapProbedBeyondTotal) {
+              snapProbedBeyondTotal = true;
+              logs.push(`🔎 سقف گزارش‌شدهٔ API برای اسنپ‌شاپ ${apiTotNow} صفحه است اما صفحهٔ ${page} هنوز محصول تازه داشت — کاوش فراتر از سقف گزارش‌شده ادامه می‌یابد…`);
+            }
+            await this.writeProgress({
+              running: true, done: false, products_saved: false, max_pages: pageSetting,
+              page_mode: autoPageMode ? 'auto' : 'fixed', total: progressPageTarget,
+              current: page, page, started_at: startedAt, last_progress_ts: this.now(), queue_id: queueId,
+              recent_log: logs, total_log_count: logs.length,
+              extracted: Object.keys(allProducts).length,
+              list_evidence: evidenceSummary('', false), resumable: true,
+              resume_page: Math.max(1, page), profile_key: pkFinal,
+            });
+            if (pagePauseMs > 0) await sleep(pagePauseMs);
+            continue;
+          }
           listStopReason = 'api_total_pages';
           listNaturalEnd = true;
           totalPages = page;
@@ -1858,6 +1921,31 @@ export class ExtractService {
             });
             if (pagePauseMs > 0) await sleep(pagePauseMs);
             continue;
+          }
+          const beyondSnapTotal = snapProbedBeyondTotal
+            || (knownApiTotalPages > 0 && page > knownApiTotalPages && (snapTotNow > 0 || snapTotalItems > 0));
+          if (beyondSnapTotal && Object.keys(allProducts).length > 0) {
+            // v10.797: probed past the API-reported total and found
+            // nothing fresh — that is the real end of the category.
+            listStopReason = 'api_total_pages';
+            listNaturalEnd = true;
+            totalPages = Math.max(1, lastGoodListPage || page - 1);
+            listReachedLastPage = true;
+            logs.push(`🏁 صفحه‌های فراتر از سقف گزارش‌شدهٔ API محصول تازه‌ای نداشتند — پایان طبیعی اسنپ‌شاپ در صفحهٔ ${totalPages} (سقف گزارش‌شده: ${knownApiTotalPages} صفحه) کامل شد.`);
+            await this.writeProgress({
+              running: true, done: false, total: progressPageTarget, current: totalPages,
+              started_at: startedAt, last_progress_ts: this.now(), queue_id: queueId, recent_log: logs,
+              total_log_count: page + 1, extracted: Object.keys(allProducts).length,
+              page: totalPages, page_ok: true, resumable: false, resume_page: 0,
+              natural_end: true, profile_key: pkFinal,
+            });
+            await this.updateQueueRow(queueId, (e) => {
+              e.pag_stop_reason = `پایان طبیعی صفحه‌بندی اسنپ‌شاپ در صفحهٔ ${totalPages} (سقف گزارش‌شدهٔ API: ${knownApiTotalPages} صفحه)`;
+              e.pag_stop_url = pageUrl; e.resumable = false; e.resume_page = 0;
+              e.list_evidence = evidenceSummary('api_total_pages', true);
+              return e;
+            });
+            break;
           }
           listStopReason = 'empty_page_streak';
           listNaturalEnd = false;
