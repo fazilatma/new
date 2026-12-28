@@ -68,6 +68,8 @@ export class DataStore {
   constructor(dataDir) {
     this.dataDir = dataDir;
     this._queues = new Map();
+    this._lastWriteError = null;
+    this._lastWriteErrorLogAt = 0;
   }
 
   filePath(name) {
@@ -154,7 +156,6 @@ export class DataStore {
    * otherwise, falling back to compact above 256KB like the PHP code.
    */
   async writeJson(name, data) {
-    await mkdir(this.dataDir, { recursive: true });
     let json;
     if (COMPACT_FILES.has(name)) {
       json = JSON.stringify(data);
@@ -165,12 +166,24 @@ export class DataStore {
     const target = this.filePath(name);
     const tmp = `${target}.tmp.${process.pid}.${Date.now()}`;
     try {
+      await mkdir(this.dataDir, { recursive: true });
       await writeFile(tmp, json, 'utf8');
       await rename(tmp, target);
+      this._lastWriteError = null;
       return { ok: true };
     } catch (err) {
       try { await unlink(tmp); } catch { /* ignore */ }
-      return { ok: false, error: String(err?.message || err) };
+      const message = String(err?.message || err);
+      // v10.804: never fail silently — record + throttled log; the
+      // health endpoints surface this so a read-only data dir is
+      // visible instead of looking like "profiles keep getting wiped".
+      this._lastWriteError = { file: name, error: message, at: Math.floor(Date.now() / 1000) };
+      const nowMs = Date.now();
+      if (nowMs - (this._lastWriteErrorLogAt || 0) > 60000) {
+        this._lastWriteErrorLogAt = nowMs;
+        try { console.error(`[store] write failed (${name}): ${message}`); } catch { /* ignore */ }
+      }
+      return { ok: false, error: message };
     }
   }
 
@@ -327,6 +340,11 @@ export class DataStore {
    * without a manual backup upload. Runs once per data dir
    * (in-memory flag + .profiles-seeded.json marker), never merges
    * into a store with real profiles, never resurrects tombstones.
+   * v10.804: with a marker present, seed configs missing from the
+   * store (and not tombstoned) are re-added — healing deploy wipes
+   * that removed profiles.json entries while keeping the marker
+   * (live evidence: profiles_count dropped 11 -> 1). Boot copies
+   * profiles-seed.json into managed data dirs (resolveDataDir).
    */
   async seedProfilesOnce(currentMap) {
     if (this._seedDone) return null;
@@ -334,11 +352,14 @@ export class DataStore {
     const base = isPlainObject(currentMap) ? currentMap : {};
     let managedKey = '';
     try { managedKey = profileKey('https://basalam.com/s/products?sort=sales&s4_profile=best-sellers'); } catch { managedKey = ''; }
-    if (Object.keys(base).some((k) => k !== managedKey)) return null;
-    try {
-      const marker = await this.readJsonRaw('.profiles-seeded.json').catch(() => null);
-      if (isPlainObject(marker) && marker.seeded === true) return null;
-    } catch { /* ignore */ }
+    let marker = null;
+    try { marker = await this.readJsonRaw('.profiles-seeded.json').catch(() => null); } catch { marker = null; }
+    const hasMarker = isPlainObject(marker) && marker.seeded === true;
+    const onlyManaged = !Object.keys(base).some((k) => k !== managedKey);
+    // First-ever bootstrap (no marker) only seeds an empty or
+    // managed-only store. With a marker present, missing seed
+    // configs are re-added below (deploy-wipe healing).
+    if (!hasMarker && !onlyManaged) return null;
     let raw = null;
     try { raw = JSON.parse(await readFile(this.filePath('profiles-seed.json'), 'utf8')); } catch { return null; }
     const seedMap = this.normalizeProfilesMap(raw);
@@ -359,7 +380,9 @@ export class DataStore {
       added++;
     }
     if (!added) {
-      await this.writeJson('.profiles-seeded.json', { seeded: true, at: stamp, added: 0 }).catch(() => null);
+      if (!hasMarker) {
+        await this.writeJson('.profiles-seeded.json', { seeded: true, at: stamp, added: 0 }).catch(() => null);
+      }
       return null;
     }
     await this.writeJson('profiles.json', merged).catch(() => null);

@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.803).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.804).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -45,6 +45,8 @@ import { createHash } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { readFile, stat } from 'node:fs/promises';
+import { copyFileSync, existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -87,8 +89,97 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.803';
+export const LEGACY_VERSION = '10.804';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
+
+// ------------------------------------------------------------ v10.804
+// Data-dir resolution with a writability probe. State used to live
+// next to the code (HERE) unconditionally: on deployments where the
+// app tree is read-only or wiped by code deploys, every write failed
+// silently and profiles/queues/state vanished between restarts
+// (live evidence: profiles_count dropped 11 -> 1). Resolution
+// order: S4_DATA_DIR env -> app dir -> ~/.scraper4-data ->
+// /var/tmp/scraper4-data -> tmpdir. First writable candidate wins;
+// when falling back past the app dir, existing state files are
+// copied over once (best effort) so nothing is stranded.
+export const DATA_DIR_STATE = {
+  dir: '', source: '', writable: false, migrated: 0, resolved: false,
+};
+
+function probeWritableDir(dir) {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const probe = join(dir, '.scraper4-write-probe.json');
+    writeFileSync(probe, '{}', 'utf8');
+    try { unlinkSync(probe); } catch { /* ignore */ }
+    return true;
+  } catch { return false; }
+}
+
+const DATA_STATE_FILES = [
+  'profiles.json', 'profiles.json.bak', 'connections.json', 'extract_queue.json',
+  'extract_progress.json', 'profiles_deleted.json', '.basalam-bestsellers.json',
+  'sync_state.json', '.profiles-seeded.json', 'worker_queue.json',
+];
+
+export function resolveDataDir(overrides = {}) {
+  const hasOverrides = Boolean(overrides && Object.keys(overrides).length);
+  if (!hasOverrides && DATA_DIR_STATE.resolved) return DATA_DIR_STATE;
+  const envDir = overrides.envDir !== undefined ? overrides.envDir : (process.env.S4_DATA_DIR || '');
+  const hereDir = overrides.hereDir || HERE;
+  const homeDir = overrides.homeDir || (() => { try { return join(homedir(), '.scraper4-data'); } catch { return ''; } })();
+  const varTmpDir = overrides.varTmpDir || '/var/tmp/scraper4-data';
+  const tmpDir = overrides.tmpDir || (() => { try { return join(tmpdir(), 'scraper4-data'); } catch { return ''; } })();
+  const candidates = [];
+  const push = (dir, source) => {
+    const d = String(dir || '').trim();
+    if (d && !candidates.some((c) => c.dir === d)) candidates.push({ dir: d, source });
+  };
+  push(envDir, 'env');
+  push(hereDir, 'app');
+  push(homeDir, 'home');
+  push(varTmpDir, 'vartmp');
+  push(tmpDir, 'tmp');
+  let chosen = null;
+  for (const c of candidates) {
+    if (probeWritableDir(c.dir)) { chosen = { dir: c.dir, source: c.source, writable: true }; break; }
+  }
+  if (!chosen) {
+    const appCand = candidates.find((c) => c.source === 'app') || candidates[0] || { dir: hereDir, source: 'app' };
+    chosen = { dir: appCand.dir, source: appCand.source, writable: false };
+  }
+  let migrated = 0;
+  if (chosen.writable && resolve(chosen.dir) !== resolve(hereDir)) {
+    for (const name of DATA_STATE_FILES) {
+      const src = join(hereDir, name);
+      const dst = join(chosen.dir, name);
+      try {
+        if (existsSync(src) && !existsSync(dst)) { copyFileSync(src, dst); migrated++; }
+      } catch { /* best effort */ }
+    }
+    // v10.804: ship the seed file into managed data dirs so the
+    // seeder (which reads from the data dir) works there too.
+    try {
+      const seedSrc = join(hereDir, 'profiles-seed.json');
+      const seedDst = join(chosen.dir, 'profiles-seed.json');
+      if (existsSync(seedSrc) && !existsSync(seedDst)) copyFileSync(seedSrc, seedDst);
+    } catch { /* best effort */ }
+  }
+  const out = { dir: chosen.dir, source: chosen.source, writable: chosen.writable, migrated };
+  if (!hasOverrides) {
+    DATA_DIR_STATE.dir = out.dir;
+    DATA_DIR_STATE.source = out.source;
+    DATA_DIR_STATE.writable = out.writable;
+    DATA_DIR_STATE.migrated = out.migrated;
+    DATA_DIR_STATE.resolved = true;
+    if (out.source !== 'app') {
+      try { console.error(`[server] data dir: ${out.dir} (source=${out.source}, migrated=${out.migrated} files)`); } catch { /* ignore */ }
+    }
+    return DATA_DIR_STATE;
+  }
+  return out;
+}
+
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
 const STARTED_AT = Date.now();
@@ -317,7 +408,13 @@ async function handleStage2Get(store, q, res, extract) {
     return true;
   }
   if (q.has('runtime_health')) {
-    sendJson(res, 200, getRuntimeHealth(LEGACY_VERSION));
+    sendJson(res, 200, {
+      ...getRuntimeHealth(LEGACY_VERSION),
+      data_dir: store._dataDirInfo?.dir || store.dataDir || DATA_DIR_STATE.dir,
+      data_source: store._dataDirInfo?.source || DATA_DIR_STATE.source,
+      data_writable: Boolean(store._dataDirInfo?.writable),
+      last_write_error: store._lastWriteError || null,
+    });
     return true;
   }
   if (q.has('code_update_status')) {
@@ -346,7 +443,12 @@ async function handleStage2Get(store, q, res, extract) {
   }
   if (q.has('ops_feedback')) {
     const repair = q.has('repair') && q.get('repair') !== '0' && q.get('repair') !== '';
-    sendJson(res, 200, await getOpsFeedback(store, LEGACY_VERSION, { repair }));
+    const fb = await getOpsFeedback(store, LEGACY_VERSION, { repair });
+    fb.data_dir = store._dataDirInfo?.dir || store.dataDir || DATA_DIR_STATE.dir;
+    fb.data_source = store._dataDirInfo?.source || DATA_DIR_STATE.source;
+    fb.data_writable = Boolean(store._dataDirInfo?.writable);
+    fb.last_write_error = store._lastWriteError || null;
+    sendJson(res, 200, fb);
     return true;
   }
   if (q.has('internal_cron_feedback')) {
@@ -519,8 +621,11 @@ function proxyRaw(req, res, origin, body) {
 }
 
 export function createServer(options = {}) {
-  const dataDir = options.dataDir || process.env.S4_DATA_DIR || HERE;
+  const dataDir = options.dataDir || resolveDataDir().dir;
   const store = createStore(dataDir);
+  store._dataDirInfo = options.dataDir
+    ? { dir: dataDir, source: 'option', writable: probeWritableDir(dataDir) }
+    : { dir: DATA_DIR_STATE.dir || dataDir, source: DATA_DIR_STATE.source || 'app', writable: DATA_DIR_STATE.writable };
   const extract = createExtractService(store);
   const notifier = createNotifier(store);
   const sync = createSendService(store, extract, { notifier });
@@ -831,7 +936,7 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
 if (isMain) {
   const port = Number(process.env.PORT || 8000);
   const host = process.env.HOST || '0.0.0.0';
-  const dataDir = process.env.S4_DATA_DIR || HERE;
+  const dataDir = resolveDataDir().dir;
   const server = createServer({ dataDir });
   // One-time v10.792 migration: legacy default pages=10 -> unlimited (0).
   await server.store.migrateLegacyDefaultPagesOnce().catch((err) => {
@@ -864,7 +969,7 @@ if (isMain) {
   }
   server.listen(port, host, () => {
     console.log(`scraper4-node v${LEGACY_VERSION} listening on http://${host}:${port}/ (node ${process.version})`);
-    console.log(`data dir: ${dataDir}`);
+    console.log(`data dir: ${dataDir} (source=${DATA_DIR_STATE.source}, writable=${DATA_DIR_STATE.writable}, migrated=${DATA_DIR_STATE.migrated})`);
     if (process.env.S4_PHP_ORIGIN) {
       console.log(`legacy proxy: ${process.env.S4_PHP_ORIGIN}`);
     }

@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.803';
+export const APP_VERSION = '10.804';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -1269,7 +1269,19 @@ export class ExtractService {
           await bbs.bbsEnsureManagedProfile(store);
           bbsResult = await bbs.bbsExtract(store, cn, profile, {
             maxPages: pageSetting,
-            log: (m) => { bbsLogs.push(String(m)); },
+            log: (m) => {
+              bbsLogs.push(String(m));
+              // v10.804: heartbeat — page retries can take ~70s; without
+              // progress writes the stall watchdog pauses the row
+              // mid-retry ("stalled before products", live evidence).
+              void this.writeProgress({
+                running: true, done: false, error: '',
+                total: 0, current: 0, started_at: startedAt,
+                last_progress_ts: this.now(), queue_id: queueId, profile_key: profileKey,
+                recent_log: [...bbsLogs].slice(-30), total_log_count: bbsLogs.length,
+                extracted: 0, products_saved: false,
+              }).catch(() => {});
+            },
           });
           if (bbsResult && bbsResult.ok) {
             const mapped = Object.values(bbsResult.products || {});
