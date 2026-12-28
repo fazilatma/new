@@ -315,6 +315,16 @@ export function normalizeSaveConnections(oldConnInput, post) {
     };
   }
 
+  if (has('wordpress')) {
+    const wp = jsonObjectField(post, 'wordpress') || {};
+    conn.wordpress = {
+      site_url: trimStr(wp.site_url ?? ''),
+      username: trimStr(wp.username ?? ''),
+      app_password: trimStr(wp.app_password ?? ''),
+      password: trimStr(wp.password ?? ''),
+    };
+  }
+
   if (has('basalam')) {
     const b = jsonObjectField(post, 'basalam') || {};
     const prevBsl = isPlainObject(old.basalam) ? old.basalam : {};

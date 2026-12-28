@@ -226,7 +226,7 @@ test('backup_sections + backup_export', async () => {
 
 test('chunked upload -> inspect -> restore (sections)', async () => {
   const bundle = {
-    app: 'scraper', version: '10.788', created_at: 1, created_at_h: 'x',
+    app: 'scraper', version: '10.789', created_at: 1, created_at_h: 'x',
     files: {
       'connections.json': {
         size: 2,
@@ -826,4 +826,235 @@ test('suggest_selectors against local fixture page', async () => {
   } finally {
     await new Promise((r) => fixture.close(r));
   }
+});
+
+// ------------------------------------------------------------ v10.789 wp site plugins
+let mockWp = null;
+
+function mockWpPlugin(plugin, name, version, status) {
+  return {
+    plugin, name, version, status,
+    author: '<a href="https://example.com">Vendor</a>',
+    description: { rendered: '<p>Fixture plugin</p>' },
+    plugin_uri: 'https://example.com/plugins/' + plugin.split('/')[0],
+    network_only: false,
+  };
+}
+
+async function startMockWp() {
+  if (mockWp) return mockWp;
+  const plugins = new Map();
+  plugins.set('akismet/akismet', mockWpPlugin('akismet/akismet', 'Akismet Anti-spam', '5.0', 'active'));
+  const readBodyBuf = (req) => new Promise((resolve) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+  });
+  const authOk = (req) => {
+    const h = String(req.headers.authorization || '');
+    if (!h.startsWith('Basic ')) return false;
+    const dec = Buffer.from(h.slice(6), 'base64').toString('utf8');
+    return dec === 'admin:app-pass-1234' || dec === 'ck_admin:cs_admin';
+  };
+  const json = (res, code, obj) => {
+    res.writeHead(code, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(obj));
+  };
+  const server = httpCreateServer(async (req, res) => {
+    const u = new URL(req.url, 'http://mock.local');
+    const path = u.pathname;
+    const segs = path.split('/').filter(Boolean);
+    if (req.method === 'POST' && path === '/wp-login.php') {
+      const buf = await readBodyBuf(req);
+      const params = new URLSearchParams(buf.toString('utf8'));
+      if (params.get('log') === 'admin' && params.get('pwd') === 'secret123') {
+        res.writeHead(302, {
+          Location: '/wp-admin/plugin-install.php?tab=upload',
+          'Set-Cookie': ['wordpress_logged_in_mock=tok123; Path=/; HttpOnly', 'wordpress_test_cookie=WP%20Cookie%20check; Path=/'],
+        });
+        res.end('');
+      } else {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body><div id="login_error">ERROR</div></body></html>');
+      }
+      return;
+    }
+    if (req.method === 'GET' && path === '/wp-admin/plugin-install.php') {
+      if (!String(req.headers.cookie || '').includes('wordpress_logged_in_mock')) {
+        res.writeHead(302, { Location: '/wp-login.php' });
+        res.end('');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<html><body><form><input type="hidden" name="_wpnonce" value="NONCE123"></form></body></html>');
+      return;
+    }
+    if (req.method === 'POST' && path === '/wp-admin/update.php') {
+      const buf = await readBodyBuf(req);
+      const text = buf.toString('latin1');
+      if (text.includes('NONCE123') && text.includes('pluginzip')) {
+        plugins.set('testplug/testplug', mockWpPlugin('testplug/testplug', 'Test Plug', '1.2', 'inactive'));
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body><p>Plugin installed successfully.</p><a href="plugins.php?action=activate&amp;plugin=testplug%2Ftestplug.php&amp;_wpnonce=x">Activate Plugin</a></body></html>');
+      } else {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body><div class="error"><p>Upload failed.</p></div></body></html>');
+      }
+      return;
+    }
+    if (segs[0] === 'wp-json' && segs[1] === 'wp' && segs[2] === 'v2' && segs[3] === 'plugins') {
+      if (!authOk(req)) { json(res, 401, { code: 'rest_not_logged_in', message: 'Not logged in.' }); return; }
+      const pluginId = segs.length >= 6 ? segs[4] + '/' + segs[5] : '';
+      if (req.method === 'GET' && !pluginId) { json(res, 200, [...plugins.values()]); return; }
+      if (req.method === 'POST' && !pluginId) {
+        const buf = await readBodyBuf(req);
+        let data = {};
+        try { data = JSON.parse(buf.toString('utf8')); } catch { /* ignore */ }
+        if (String(data.slug || '') === 'woocommerce') {
+          const p = mockWpPlugin('woocommerce/woocommerce', 'WooCommerce', '8.5', data.status === 'active' ? 'active' : 'inactive');
+          plugins.set(p.plugin, p);
+          json(res, 201, p);
+        } else {
+          json(res, 404, { code: 'plugin_not_found', message: 'Plugin not found.' });
+        }
+        return;
+      }
+      const existing = plugins.get(pluginId);
+      if (!existing) { json(res, 404, { code: 'plugin_not_found', message: 'Plugin not found.' }); return; }
+      if (req.method === 'POST') {
+        const buf = await readBodyBuf(req);
+        let data = {};
+        try { data = JSON.parse(buf.toString('utf8')); } catch { /* ignore */ }
+        if (data.status === 'active' || data.status === 'inactive') existing.status = data.status;
+        json(res, 200, existing);
+        return;
+      }
+      if (req.method === 'DELETE') {
+        if (existing.status === 'active') { json(res, 400, { code: 'rest_cannot_delete_active_plugin', message: 'Cannot delete active plugin.' }); return; }
+        plugins.delete(pluginId);
+        json(res, 200, { deleted: true, previous: pluginId });
+        return;
+      }
+    }
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('not found');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  mockWp = { server, plugins, base: 'http://127.0.0.1:' + server.address().port };
+  return mockWp;
+}
+
+after(async () => {
+  if (mockWp) await new Promise((r) => mockWp.server.close(r));
+});
+
+test('v10.789: wp_site_save stores wordpress config and never leaks secrets', async () => {
+  const mock = await startMockWp();
+  const save = await postForm('/?wp_site_save=1', {
+    action: 'wp_site_save',
+    wp_site_url: mock.base,
+    wp_username: 'admin',
+    wp_app_password: 'app-pass-1234',
+    wp_password: 'secret123',
+  });
+  assert.equal(save.json.ok, true);
+  assert.equal(save.json.wordpress.has_app_password, true);
+  assert.equal(save.json.wordpress.has_password, true);
+  assert.ok(!JSON.stringify(save.json).includes('app-pass-1234'));
+  assert.ok(!JSON.stringify(save.json).includes('secret123'));
+  const cn = await readJsonFile('connections.json', {});
+  assert.equal(cn.wordpress.site_url, mock.base);
+  assert.equal(cn.wordpress.username, 'admin');
+  assert.equal(cn.wordpress.app_password, 'app-pass-1234');
+
+  const masked = await postForm('/?wp_site_save=1', {
+    action: 'wp_site_save', wp_site_url: mock.base, wp_username: 'admin',
+    wp_app_password: '••••1234', wp_password: '••••0123',
+  });
+  assert.equal(masked.json.ok, true);
+  const cn2 = await readJsonFile('connections.json', {});
+  assert.equal(cn2.wordpress.app_password, 'app-pass-1234');
+  assert.equal(cn2.wordpress.password, 'secret123');
+
+  const st = await getJson('/?wp_plugins=1');
+  assert.equal(st.json.wordpress.has_app_password, true);
+  assert.ok(!st.text.includes('app-pass-1234'));
+});
+
+test('v10.789: site plugin list/install/toggle/delete over mock WP REST', async () => {
+  const list1 = await getJson('/?wp_site_plugins=1');
+  assert.equal(list1.json.ok, true);
+  assert.ok(list1.json.plugins.some((p) => p.plugin === 'akismet/akismet' && p.status === 'active'));
+
+  const badSlug = await postForm('/?wp_site_plugin_install=1', { action: 'wp_site_plugin_install', slug: '../evil' });
+  assert.equal(badSlug.status, 422);
+  assert.equal(badSlug.json.ok, false);
+
+  const missing = await postForm('/?wp_site_plugin_install=1', { action: 'wp_site_plugin_install', slug: 'nope-not-real' });
+  assert.equal(missing.json.ok, false);
+
+  const inst = await postForm('/?wp_site_plugin_install=1', { action: 'wp_site_plugin_install', slug: 'woocommerce', activate: '1' });
+  assert.equal(inst.json.ok, true);
+  assert.equal(inst.json.plugin.plugin, 'woocommerce/woocommerce');
+  assert.equal(inst.json.plugin.status, 'active');
+
+  const toggleOff = await postForm('/?wp_site_plugin_toggle=1', { action: 'wp_site_plugin_toggle', plugin: 'woocommerce/woocommerce', status: 'inactive' });
+  assert.equal(toggleOff.json.ok, true);
+  assert.equal(toggleOff.json.plugin.status, 'inactive');
+
+  const badPath = await postForm('/?wp_site_plugin_toggle=1', { action: 'wp_site_plugin_toggle', plugin: '../evil', status: 'active' });
+  assert.equal(badPath.status, 422);
+
+  const delActive = await postForm('/?wp_site_plugin_delete=1', { action: 'wp_site_plugin_delete', plugin: 'akismet/akismet' });
+  assert.equal(delActive.json.ok, false);
+
+  const off = await postForm('/?wp_site_plugin_toggle=1', { action: 'wp_site_plugin_toggle', plugin: 'akismet/akismet.php', status: 'inactive' });
+  assert.equal(off.json.ok, true);
+  const del = await postForm('/?wp_site_plugin_delete=1', { action: 'wp_site_plugin_delete', plugin: 'akismet/akismet' });
+  assert.equal(del.json.ok, true);
+
+  const list2 = await getJson('/?wp_site_plugins=1');
+  assert.ok(list2.json.plugins.some((p) => p.plugin === 'woocommerce/woocommerce'));
+  assert.ok(!list2.json.plugins.some((p) => p.plugin === 'akismet/akismet'));
+});
+
+test('v10.789: zip upload installs via wp-admin flow and activates via REST', async () => {
+  const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(128, 7)]);
+  const fd = new FormData();
+  fd.append('action', 'wp_site_plugin_upload');
+  fd.append('activate', '1');
+  fd.append('pluginzip', new Blob([zip], { type: 'application/zip' }), 'testplug.zip');
+  const res = await fetch(base + '/?wp_site_plugin_upload=1', { method: 'POST', body: fd });
+  const json = await res.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.plugin, 'testplug/testplug');
+  assert.equal(json.activated, true);
+
+  const list = await getJson('/?wp_site_plugins=1');
+  assert.ok(list.json.plugins.some((p) => p.plugin === 'testplug/testplug' && p.status === 'active'));
+});
+
+test('v10.789: zip upload without wp password fails with guidance; non-zip rejected', async () => {
+  const mock = await startMockWp();
+  const cleared = await postForm('/?wp_site_save=1', { action: 'wp_site_save', wp_site_url: mock.base, wp_username: 'admin', wp_password: '__CLEAR__' });
+  assert.equal(cleared.json.ok, true);
+
+  const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(32, 1)]);
+  const fd = new FormData();
+  fd.append('action', 'wp_site_plugin_upload');
+  fd.append('pluginzip', new Blob([zip], { type: 'application/zip' }), 'testplug.zip');
+  const res = await fetch(base + '/?wp_site_plugin_upload=1', { method: 'POST', body: fd });
+  const json = await res.json();
+  assert.equal(json.ok, false);
+  assert.ok(String(json.error).includes('گذرواژهٔ ورود'));
+
+  const fd2 = new FormData();
+  fd2.append('action', 'wp_site_plugin_upload');
+  fd2.append('pluginzip', new Blob(['not a zip'], { type: 'text/plain' }), 'fake.txt');
+  const res2 = await fetch(base + '/?wp_site_plugin_upload=1', { method: 'POST', body: fd2 });
+  const json2 = await res2.json();
+  assert.equal(json2.ok, false);
+  assert.ok(String(json2.error).includes('ZIP'));
+
+  await postForm('/?wp_site_save=1', { action: 'wp_site_save', wp_site_url: mock.base, wp_username: 'admin', wp_password: 'secret123' });
 });

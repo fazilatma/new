@@ -27,9 +27,10 @@ import { catLearnLoad, CATLEARN_FILE, catFirstWord, catLearnWordCount, catLearnL
 import { getPhpRuntimeStatus } from './initialHandlers.mjs';
 import { saveConnections as saveConnectionsAction } from './connections.mjs';
 import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORTED_ADAPTERS, STANDALONE_ORDERS_FILE } from './storefront.mjs';
+import { wpSiteConfig, wpSiteStatus, wpRestAuthOptions, wpListPlugins, wpInstallFromOrg, wpSetPluginStatus, wpDeletePlugin, wpInstallPluginZip, wpOrgSearch, isValidPluginSlug, sanitizePluginPath, isZipBuffer, wpErrorFa, wpZipErrorFa } from './wpPlugins.mjs';
 import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.788';
+const LEGACY_VERSION = '10.789';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
@@ -3272,6 +3273,7 @@ export async function handleAdminGet(store, q, res, req, ctxRef = null) {
     if (q.has('gallery_test') && String(param(q, null, 'gallery_test') || '') !== '') return await handleGalleryTest(store, q, res);
     if (q.has('gallery_suggest') && String(param(q, null, 'gallery_suggest') || '') !== '') return await handleGallerySuggest(store, q, res);
     if (q.has('wp_plugins')) return sendJson(res, await wpPluginStatus(store));
+    if (q.has('wp_site_plugins')) return await handleWpSitePlugins(store, res);
     if (q.has('bsl_cats')) return await handleBslCats(store, q, res);
     if (q.has('suggest_selectors') && String(param(q, null, 'suggest_selectors') || '') !== '') return await handleSuggestSelectors(store, q, res);
     if (q.has('visual_proxy')) return await handleVisualProxy(store, q, res);
@@ -3368,6 +3370,12 @@ export async function handleAdminPost(store, q, fields, files, res, req, ctx) {
     if (q.has('internal_browser_keep')) return sendJson(res, { ok: true, skipped: 'node_no_browser_worker' });
     if (q.has('procurement_eligibility_api') || fields?.procurement_eligibility_api !== undefined) return await handleProcurementEligibility(store, q, fields || {}, res);
     if (q.has('wp_plugin_save') || String(fields?.action || '') === 'wp_plugin_save') return await handleWpPluginSave(store, q, fields || {}, res);
+    if (q.has('wp_site_save') || String(fields?.action || '') === 'wp_site_save') return await handleWpSiteSave(store, q, fields || {}, res);
+    if (q.has('wp_site_plugin_install') || String(fields?.action || '') === 'wp_site_plugin_install') return await handleWpSitePluginInstall(store, q, fields || {}, res);
+    if (q.has('wp_site_plugin_toggle') || String(fields?.action || '') === 'wp_site_plugin_toggle') return await handleWpSitePluginToggle(store, q, fields || {}, res);
+    if (q.has('wp_site_plugin_delete') || String(fields?.action || '') === 'wp_site_plugin_delete') return await handleWpSitePluginDelete(store, q, fields || {}, res);
+    if (q.has('wp_site_plugin_upload') || String(fields?.action || '') === 'wp_site_plugin_upload') return await handleWpSitePluginUpload(store, q, fields || {}, files || {}, res);
+    if (q.has('wp_site_plugin_search') || String(fields?.action || '') === 'wp_site_plugin_search') return await handleWpSitePluginSearch(store, q, fields || {}, res);
   } catch (e) {
     try { return sendJson(res, { ok: false, error: String(e?.message || e) }); } catch { return true; }
   }
@@ -5078,6 +5086,7 @@ async function wpPluginStatus(store) {
       orders_paid: paid,
       last_order_at: lastOrderAt,
     },
+    wordpress: wpSiteStatus(cn),
     adapters: Object.entries(SUPPORTED_ADAPTERS).map(([id, meta]) => {
       const ac = standaloneAdapterConfig(ssCfg, id);
       return {
@@ -5131,4 +5140,107 @@ async function handleWpPluginSave(store, q, fields, res) {
     return sendJson(res, { ok: true, plugins: await wpPluginStatus(store) });
   }
   return sendJson(res, { ok: false, error: 'افزونهٔ نامعتبر' }, 422);
+}
+// --------------------------------------------------------------------------
+// wp_site_* — connected WordPress site plugin manager (v10.789)
+// --------------------------------------------------------------------------
+
+async function handleWpSiteSave(store, q, fields, res) {
+  const cn = await store.loadConnections().catch(() => ({}));
+  const cur = isObj(cn.wordpress) ? { ...cn.wordpress } : {};
+  const siteUrl = param(q, fields, 'wp_site_url').trim();
+  if (siteUrl !== '' && !isHttpUrlSafe(siteUrl)) {
+    return sendJson(res, { ok: false, error: 'آدرس سایت وردپرس نامعتبر است (باید با http:// یا https:// شروع شود)' }, 422);
+  }
+  cur.site_url = siteUrl.replace(/\/+$/, '');
+  const username = param(q, fields, 'wp_username').trim();
+  if (username !== '') cur.username = username;
+  // Secrets: blank/masked inputs never overwrite; '__CLEAR__' clears.
+  const applySecret = (key, incoming) => {
+    const v = String(incoming ?? '').trim();
+    if (v === '__CLEAR__') { cur[key] = ''; return; }
+    if (v !== '' && !wpMaskedInput(v)) cur[key] = v;
+  };
+  applySecret('app_password', param(q, fields, 'wp_app_password'));
+  applySecret('password', param(q, fields, 'wp_password'));
+  const r = await saveConnectionsAction(store, { wordpress: JSON.stringify(cur) });
+  if (!r?.payload?.ok) return sendJson(res, { ok: false, error: String(r?.payload?.error || 'save failed') }, r?.status || 500);
+  const fresh = await store.loadConnections().catch(() => ({}));
+  return sendJson(res, { ok: true, wordpress: wpSiteStatus(fresh) });
+}
+
+async function wpRestCfgOrError(store, res) {
+  const cn = await store.loadConnections().catch(() => ({}));
+  const cfg = wpSiteConfig(cn);
+  if (!cfg.site_url) {
+    sendJson(res, { ok: false, error: 'آدرس سایت وردپرس ثبت نشده است؛ ابتدا اتصال وردپرس را تنظیم کنید.' });
+    return null;
+  }
+  if (!wpRestAuthOptions(cfg).length) {
+    sendJson(res, { ok: false, error: 'برای مدیریت افزونه‌ها از طریق REST، Application Password مدیر وردپرس (یا کلیدهای ووکامرس) را در بخش اتصال وردپرس ثبت کنید.' });
+    return null;
+  }
+  return cfg;
+}
+
+async function handleWpSitePlugins(store, res) {
+  const cfg = await wpRestCfgOrError(store, res);
+  if (!cfg) return true;
+  const r = await wpListPlugins(cfg);
+  if (!r.ok) return sendJson(res, { ok: false, error: wpErrorFa(r, 'خواندن فهرست افزونه‌ها ناموفق بود'), wp_code: r.wp_code || '', code: r.code || 0 });
+  return sendJson(res, { ok: true, site_url: cfg.site_url, auth_mode: r.auth_mode || '', plugins: r.plugins });
+}
+
+async function handleWpSitePluginInstall(store, q, fields, res) {
+  const slug = param(q, fields, 'slug').trim().toLowerCase();
+  if (!isValidPluginSlug(slug)) return sendJson(res, { ok: false, error: 'شناسهٔ (slug) افزونه نامعتبر است؛ فقط حروف کوچک، عدد و خط تیره مجاز است.' }, 422);
+  const cfg = await wpRestCfgOrError(store, res);
+  if (!cfg) return true;
+  const activate = truthy(param(q, fields, 'activate'));
+  const r = await wpInstallFromOrg(cfg, slug, activate);
+  if (!r.ok) return sendJson(res, { ok: false, error: wpErrorFa(r, 'نصب افزونه ناموفق بود'), wp_code: r.wp_code || '', code: r.code || 0 });
+  return sendJson(res, { ok: true, plugin: r.plugin });
+}
+
+async function handleWpSitePluginToggle(store, q, fields, res) {
+  const plugin = sanitizePluginPath(param(q, fields, 'plugin'));
+  const status = param(q, fields, 'status').trim().toLowerCase();
+  if (!plugin) return sendJson(res, { ok: false, error: 'شناسهٔ افزونه نامعتبر است.' }, 422);
+  if (status !== 'active' && status !== 'inactive') return sendJson(res, { ok: false, error: 'وضعیت نامعتبر است (active|inactive).' }, 422);
+  const cfg = await wpRestCfgOrError(store, res);
+  if (!cfg) return true;
+  const r = await wpSetPluginStatus(cfg, plugin, status);
+  if (!r.ok) return sendJson(res, { ok: false, error: wpErrorFa(r, 'تغییر وضعیت افزونه ناموفق بود'), wp_code: r.wp_code || '', code: r.code || 0 });
+  return sendJson(res, { ok: true, plugin: r.plugin });
+}
+
+async function handleWpSitePluginDelete(store, q, fields, res) {
+  const plugin = sanitizePluginPath(param(q, fields, 'plugin'));
+  if (!plugin) return sendJson(res, { ok: false, error: 'شناسهٔ افزونه نامعتبر است.' }, 422);
+  const cfg = await wpRestCfgOrError(store, res);
+  if (!cfg) return true;
+  const r = await wpDeletePlugin(cfg, plugin);
+  if (!r.ok) return sendJson(res, { ok: false, error: wpErrorFa(r, 'حذف افزونه ناموفق بود؛ افزونه باید ابتدا غیرفعال شده باشد'), wp_code: r.wp_code || '', code: r.code || 0 });
+  return sendJson(res, { ok: true, plugin });
+}
+
+async function handleWpSitePluginUpload(store, q, fields, files, res) {
+  const file = files?.pluginzip;
+  if (!file || !file.data) return sendJson(res, { ok: false, error: 'فایل زیپ افزونه دریافت نشد.' }, 422);
+  if (!isZipBuffer(file.data)) return sendJson(res, { ok: false, error: 'فایل ارسالی یک فایل ZIP معتبر نیست.' }, 422);
+  const cn = await store.loadConnections().catch(() => ({}));
+  const cfg = wpSiteConfig(cn);
+  if (!cfg.site_url) return sendJson(res, { ok: false, error: 'آدرس سایت وردپرس ثبت نشده است؛ ابتدا اتصال وردپرس را تنظیم کنید.' });
+  const activate = truthy(param(q, fields, 'activate'));
+  const r = await wpInstallPluginZip(cfg, { filename: file.filename || 'plugin.zip', data: file.data }, activate);
+  if (!r.ok) return sendJson(res, { ok: false, error: wpZipErrorFa(r.step, r.error) });
+  const out = { ok: true, plugin: r.plugin, activated: Boolean(r.activated) };
+  if (r.activate_error) { out.activated = false; out.warning = r.activate_error; }
+  return sendJson(res, out);
+}
+
+async function handleWpSitePluginSearch(store, q, fields, res) {
+  const r = await wpOrgSearch(param(q, fields, 'q'));
+  if (!r.ok) return sendJson(res, { ok: false, error: r.error === 'timeout' ? 'جستجو در مخزن وردپرس طول کشید (تایم‌اوت).' : String(r.error), results: [] });
+  return sendJson(res, { ok: true, results: r.results });
 }

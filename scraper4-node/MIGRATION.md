@@ -641,6 +641,32 @@ prompt، selftest).
   load تازه داخل قفل انجام می‌شوند (الگوی موجود aiSaveSelected).
   مسیر بازیابی بک‌آپ همچنان جایگزینی صریح و آگاهانه است.
 
+### مدیریت افزونه‌های سایت وردپرس 10.789
+
+- بخش جدید «مدیریت افزونه‌های سایت وردپرس» در زیرمنوی افزونه‌ها:
+  اتصال سایت در `cn.wordpress` (`site_url`/`username`/
+  `app_password`/`password`؛ site_url پیش‌فرض از
+  `woocommerce.store_url`) با ذخیرهٔ ماسک‌شونده (blank/masked =
+  بدون تغییر، `__CLEAR__` = پاک‌کردن)؛ رازها هرگز در پاسخ برنمی‌گردند.
+- عملیات REST روی `/wp-json/wp/v2/plugins` (با fallback خودکار به
+  `?rest_route=` برای پرمالینک ساده): فهرست (صفحه‌بندی ۱۰۰تایی)،
+  نصب از wordpress.org با slug (+ فعال‌سازی اختیاری)،
+  فعال/غیرفعال، حذف. احراز هویت: اول Application Password مدیر،
+  در صورت 401/403 کلیدهای ووکامرس (ck/cs) به‌عنوان جایگزین.
+- نصب فایل ZIP: REST وردپرس آپلود زیپ ندارد؛ جریان کوکی wp-admin
+  (ورود → nonce فرم plugin-install → `update.php?action=upload-plugin`)
+  با گذرواژهٔ حساب مدیر؛ بعد از نصب، در صورت درخواست فعال‌سازی
+  خودکار از طریق REST انجام می‌شود. سقف بدنهٔ این مسیر ۶۴MB است
+  (بقیهٔ مسیرها ۲۵MB).
+- endpointها (همه پشت گیت ادمین): GET `?wp_site_plugins=1`؛ POSTهای
+  `wp_site_save` / `wp_site_plugin_install` / `wp_site_plugin_toggle` /
+  `wp_site_plugin_delete` / `wp_site_plugin_upload` (multipart) /
+  `wp_site_plugin_search` (جستجوی wp.org برای UI).
+- اعتبارسنجی: slug با الگوی `^[a-z0-9][a-z0-9-]*$`، مسیر افزونه
+  `folder/file` بدون `..` و بدون پسوند `.php` در فرم REST، فایل زیپ
+  با امضای PK و سقف حجم؛ پیام‌های خطای WP به فارسی ترجمه می‌شوند و
+  کد خام WP (`wp_code`) برای دیباگ در پاسخ می‌ماند.
+
 ## معیار پذیرش هر مرحله
 
 - تست‌های golden برای آن اندپوینت‌ها سبز باشند.

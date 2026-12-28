@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.788</span>
+        onclick="toggleSettingsPanel()">v10.789</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.788</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.789</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -2156,6 +2156,43 @@ endpoint فقط با POST و deploy_token (یا مدیر وردپرس + nonce) �
 </div>
 </div>
 
+<div style="border:1px solid #334155;border-radius:10px;padding:10px 12px;margin-bottom:10px;background:rgba(15,23,42,.55)">
+<b style="color:#e2e8f0">🔌 مدیریت افزونه‌های سایت وردپرس</b>
+<div id="wpSiteStatus" class="tpe-note" style="margin:6px 0">در انتظار بارگذاری…</div>
+<div style="font-size:11px;color:#94a3b8;line-height:1.9;margin-bottom:8px">با <b>Application Password</b> (از پروفایل مدیر وردپرس، بخش Application Passwords — نیازمند HTTPS) می‌توانید افزونه را از مخزن وردپرس نصب، فعال/غیرفعال و حذف کنید. نصب <b>فایل زیپ</b> با ورود خودکار به wp-admin انجام می‌شود و «گذرواژهٔ ورود» می‌خواهد. اگر Application Password ندارید، کلیدهای Consumer ووکامرسِ شخص مدیر هم به‌عنوان جایگزین امتحان می‌شوند.</div>
+<div class="tpe-grid">
+<label>آدرس سایت وردپرس<input id="wpSiteUrl" type="url" dir="ltr" placeholder="https://shop.example.com"></label>
+<label>نام کاربری مدیر<input id="wpSiteUser" dir="ltr" autocomplete="off" placeholder="admin"></label>
+<label>گذرواژهٔ برنامه (Application Password)<input id="wpSiteAppPass" type="password" dir="ltr" autocomplete="new-password" placeholder="خالی = بدون تغییر"></label>
+<label>گذرواژهٔ ورود به wp-admin (فقط نصب زیپ)<input id="wpSitePass" type="password" dir="ltr" autocomplete="new-password" placeholder="خالی = بدون تغییر"></label>
+</div>
+<div class="tpe-actions" style="margin-top:8px">
+<button type="button" class="btn btn-cyan" onclick="wpSiteSaveCfg()">💾 ذخیره اتصال وردپرس</button>
+<span id="wpSiteCfgMsg" class="tpe-note"></span>
+</div>
+<div style="border-top:1px solid #1e293b;margin-top:12px;padding-top:10px">
+<div style="display:flex;gap:7px;flex-wrap:wrap;align-items:end">
+<label style="flex:1;min-width:180px">جستجو در مخزن وردپرس<input id="wpSearchQ" dir="ltr" placeholder="woocommerce, zibal, …"></label>
+<button type="button" class="btn btn-gray" onclick="wpSiteSearch()">🔎 جستجو</button>
+</div>
+<div id="wpSearchOut" style="margin-top:6px"></div>
+<div style="display:flex;gap:7px;flex-wrap:wrap;align-items:end;margin-top:10px">
+<label style="flex:1;min-width:180px">نصب مستقیم با شناسه (slug)<input id="wpSlug" dir="ltr" placeholder="woocommerce"></label>
+<label style="display:flex;align-items:center;gap:7px">فعال‌سازی بعد از نصب<input id="wpSlugActivate" type="checkbox" style="width:auto"></label>
+<button type="button" class="btn btn-cyan" onclick="wpSiteInstallSlug()">⬇️ نصب از وردپرس.ارگ</button>
+</div>
+<div style="display:flex;gap:7px;flex-wrap:wrap;align-items:end;margin-top:10px">
+<label style="flex:1;min-width:200px">آپلود فایل ZIP افزونه<input id="wpZipFile" type="file" accept=".zip,application/zip"></label>
+<label style="display:flex;align-items:center;gap:7px">فعال‌سازی بعد از نصب<input id="wpZipActivate" type="checkbox" style="width:auto"></label>
+<button type="button" class="btn btn-gray" onclick="wpSiteUploadZip()">📦 آپلود و نصب</button>
+</div>
+<div id="wpOpMsg" class="tpe-note" style="margin-top:8px"></div>
+<div class="tpe-actions" style="margin-top:8px">
+<button type="button" class="btn btn-gray" onclick="wpSiteListLoad()">🔄 فهرست افزونه‌های نصب‌شده</button>
+</div>
+<div id="wpPluginList" style="margin-top:6px"></div>
+</div>
+</div>
 <div class="tpe-actions"><button type="button" class="btn btn-gray" onclick="wpLoad()">🔄 تازه‌سازی وضعیت</button><span id="wpMsg" class="tpe-note"></span></div>
 </div></div>
 <script>
@@ -2178,6 +2215,13 @@ async function wpLoad(){
     if(ss)ss.innerHTML=sf.root_active?'✅ ویترین همیشه روی <b dir="ltr">/</b> فعال است؛ مدیریت روی <b dir="ltr">/admin</b>.':'⛔ کد اسکرپر ست شده؛ مسیر عمومی ویترین بسته و ریشه پنل مدیریت را نشان می‌دهد.';
     const bs=document.getElementById('wpBridgeStatus');
     if(bs)bs.innerHTML='کلید پل: '+(br.secret_set?('تنظیم‌شده '+wpEsc(br.secret_masked||'')):'تنظیم نشده')+' · سفارش‌های ویترین: '+Number(br.orders_total||0)+' (در انتظار: '+Number(br.orders_pending||0)+' · پرداخت‌شده: '+Number(br.orders_paid||0)+')';
+    const wpst=r.wordpress||{};
+    const su=document.getElementById('wpSiteUrl');if(su&&document.activeElement!==su)su.value=wpst.site_url||'';
+    const wu=document.getElementById('wpSiteUser');if(wu&&document.activeElement!==wu)wu.value=wpst.username||'';
+    const wss=document.getElementById('wpSiteStatus');
+    if(wss)wss.innerHTML=wpst.configured?('✅ اتصال وردپرس تنظیم شده: <span dir="ltr">'+wpEsc(wpst.site_url)+'</span> · '+wpEsc(wpst.auth_mode||'')+(wpst.has_app_password?' · رمز برنامه ذخیره شده':'')+(wpst.has_password?' · رمز ورود wp-admin ذخیره شده':'')):'⚠️ اتصال وردپرس تنظیم نشده است (آدرس سایت + Application Password مدیر یا کلیدهای ووکامرس لازم است).';
+    const appP=document.getElementById('wpSiteAppPass');if(appP)appP.placeholder=wpst.has_app_password?('ذخیره شده ('+wpEsc(wpst.app_password_masked||'')+') — خالی = بدون تغییر'):'Application Password';
+    const wpP=document.getElementById('wpSitePass');if(wpP)wpP.placeholder=wpst.has_password?('ذخیره شده ('+wpEsc(wpst.password_masked||'')+') — خالی = بدون تغییر'):'گذرواژه ورود (فقط نصب زیپ)';
     const badge=document.getElementById('wpBadge');
     if(badge){const on=w.configured||sf.enabled;badge.textContent=on?'متصل':'غیرمتصل';badge.className='cst '+(on?'on':'off');}
   }catch(e){wpMsg('خطا در خواندن وضعیت افزونه‌ها','#fca5a5');}
@@ -2202,6 +2246,90 @@ async function wpSaveBridge(gen){
   wpMsg('در حال ذخیره…');
   await wpPostSave({plugin:'bridge',generate:gen?'1':'0',bridge_secret:gen?'':document.getElementById('wpBridgeSecret').value.trim()},gen?'کلید جدید bridge ساخته شد ✓':'کلید bridge ذخیره شد ✓');
   const s=document.getElementById('wpBridgeSecret');if(s)s.value='';
+}
+function wpSiteMsg(m,c){const e=document.getElementById('wpSiteCfgMsg');if(e)e.innerHTML='<span style="color:'+(c||'#a5b4fc')+'">'+wpEsc(m)+'</span>';}
+function wpOpMsg(m,c){const e=document.getElementById('wpOpMsg');if(e)e.innerHTML='<span style="color:'+(c||'#a5b4fc')+'">'+wpEsc(m)+'</span>';}
+async function wpSitePost(path,fields){
+  const fd=new FormData();Object.entries(fields||{}).forEach(([k,v])=>fd.append(k,v));
+  return fetch(path,{method:'POST',body:fd}).then(x=>x.json()).catch(()=>({ok:false,error:'خطای شبکه'}));
+}
+async function wpSiteSaveCfg(){
+  wpSiteMsg('در حال ذخیره…');
+  const r=await wpSitePost('?wp_site_save=1',{action:'wp_site_save',wp_site_url:document.getElementById('wpSiteUrl').value.trim(),wp_username:document.getElementById('wpSiteUser').value.trim(),wp_app_password:document.getElementById('wpSiteAppPass').value.trim(),wp_password:document.getElementById('wpSitePass').value.trim()});
+  if(r&&r.ok){wpSiteMsg('اتصال وردپرس ذخیره شد ✓','#4ade80');}else{wpSiteMsg('ذخیره ناموفق: '+((r&&r.error)||''),'#fca5a5');}
+  document.getElementById('wpSiteAppPass').value='';document.getElementById('wpSitePass').value='';
+  wpLoad();
+}
+function wpPluginRow(p){
+  const active=p.status==='active';
+  const st=active?'<span class="cst on">فعال</span>':'<span class="cst off">غیرفعال</span>';
+  return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #1e293b;padding:7px 2px">'
+    +'<div style="flex:1;min-width:180px"><b style="color:#e2e8f0">'+wpEsc(p.name||p.plugin)+'</b> <span dir="ltr" style="color:#94a3b8;font-size:11px">'+wpEsc(p.plugin)+' · v'+wpEsc(p.version||'-')+'</span>'+(p.description?'<div style="font-size:11px;color:#94a3b8">'+wpEsc(p.description.slice(0,140))+'</div>':'')+'</div>'
+    +st
+    +(active?'<button type="button" class="btn btn-gray" data-wpt="toggle" data-plugin="'+wpEsc(p.plugin)+'" data-status="inactive">⏸ غیرفعال‌سازی</button>':'<button type="button" class="btn btn-cyan" data-wpt="toggle" data-plugin="'+wpEsc(p.plugin)+'" data-status="active">▶ فعال‌سازی</button>')
+    +'<button type="button" class="btn btn-gray" data-wpt="delete" data-plugin="'+wpEsc(p.plugin)+'"'+(active?' disabled title="ابتدا غیرفعال کنید"':'')+'>🗑 حذف</button>'
+    +'</div>';
+}
+async function wpSiteListLoad(){
+  wpOpMsg('در حال خواندن فهرست افزونه‌های سایت…');
+  const r=await fetch('?wp_site_plugins=1').then(x=>x.json()).catch(()=>({ok:false,error:'خطای شبکه'}));
+  const box=document.getElementById('wpPluginList');
+  if(!r||!r.ok){if(box)box.innerHTML='';wpOpMsg('خطا: '+((r&&r.error)||''),'#fca5a5');return;}
+  wpOpMsg('فهرست افزونه‌ها بارگذاری شد ('+r.plugins.length+' افزونه) ✓','#4ade80');
+  if(!box)return;
+  box.innerHTML=r.plugins.length?r.plugins.map(wpPluginRow).join(''):'<div class="tpe-note">افزونه‌ای روی سایت یافت نشد.</div>';
+}
+document.addEventListener('click',async(e)=>{
+  const b=e.target&&e.target.closest?e.target.closest('button[data-wpt]'):null;
+  if(!b||b.disabled)return;
+  const plugin=b.dataset.plugin||'',kind=b.dataset.wpt;
+  if(kind==='toggle'){
+    wpOpMsg('در حال تغییر وضعیت '+plugin+' …');
+    const r=await wpSitePost('?wp_site_plugin_toggle=1',{action:'wp_site_plugin_toggle',plugin:plugin,status:b.dataset.status||'active'});
+    if(r&&r.ok){wpOpMsg('وضعیت افزونه تغییر کرد ✓','#4ade80');wpSiteListLoad();}
+    else wpOpMsg('خطا: '+((r&&r.error)||''),'#fca5a5');
+  }else if(kind==='delete'){
+    if(!confirm('افزونهٔ '+plugin+' کاملاً از سایت وردپرس حذف شود؟ این عمل برگشت‌پذیر نیست.'))return;
+    wpOpMsg('در حال حذف '+plugin+' …');
+    const r=await wpSitePost('?wp_site_plugin_delete=1',{action:'wp_site_plugin_delete',plugin:plugin});
+    if(r&&r.ok){wpOpMsg('افزونه حذف شد ✓','#4ade80');wpSiteListLoad();}
+    else wpOpMsg('خطا: '+((r&&r.error)||''),'#fca5a5');
+  }else if(kind==='install'){
+    wpOpMsg('در حال نصب '+plugin+' از مخزن وردپرس… (ممکن است کمی طول بکشد)');
+    const act=document.getElementById('wpSlugActivate');
+    const r=await wpSitePost('?wp_site_plugin_install=1',{action:'wp_site_plugin_install',slug:plugin,activate:act&&act.checked?'1':'0'});
+    if(r&&r.ok){wpOpMsg('افزونه نصب شد ✓ — '+((r.plugin&&r.plugin.name)||plugin),'#4ade80');wpSiteListLoad();}
+    else wpOpMsg('خطا: '+((r&&r.error)||''),'#fca5a5');
+  }
+});
+async function wpSiteSearch(){
+  const q=document.getElementById('wpSearchQ').value.trim();
+  const out=document.getElementById('wpSearchOut');
+  if(q.length<2){wpOpMsg('حداقل ۲ حرف برای جستجو وارد کنید','#fca5a5');return;}
+  wpOpMsg('در حال جستجو در مخزن وردپرس…');
+  const r=await wpSitePost('?wp_site_plugin_search=1',{action:'wp_site_plugin_search',q:q});
+  if(!r||!r.ok){if(out)out.innerHTML='';wpOpMsg('خطای جستجو: '+((r&&r.error)||''),'#fca5a5');return;}
+  wpOpMsg(r.results.length+' نتیجه یافت شد ✓','#4ade80');
+  if(!out)return;
+  out.innerHTML=r.results.length?r.results.map(p=>'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #1e293b;padding:6px 2px"><div style="flex:1;min-width:170px"><b style="color:#e2e8f0">'+wpEsc(p.name)+'</b> <span dir="ltr" style="color:#94a3b8;font-size:11px">'+wpEsc(p.slug)+' · v'+wpEsc(p.version||'-')+' · ★'+(p.rating||0)+'</span><div style="font-size:11px;color:#94a3b8">'+wpEsc(p.short_description||'')+'</div></div><button type="button" class="btn btn-cyan" data-wpt="install" data-plugin="'+wpEsc(p.slug)+'">⬇️ نصب</button></div>').join(''):'<div class="tpe-note">نتیجه‌ای پیدا نشد.</div>';
+}
+async function wpSiteInstallSlug(){
+  const slug=document.getElementById('wpSlug').value.trim().toLowerCase();
+  if(!slug){wpOpMsg('شناسهٔ افزونه (slug) را وارد کنید','#fca5a5');return;}
+  wpOpMsg('در حال نصب '+slug+' از مخزن وردپرس… (ممکن است کمی طول بکشد)');
+  const r=await wpSitePost('?wp_site_plugin_install=1',{action:'wp_site_plugin_install',slug:slug,activate:document.getElementById('wpSlugActivate').checked?'1':'0'});
+  if(r&&r.ok){wpOpMsg('افزونه نصب شد ✓ — '+((r.plugin&&r.plugin.name)||slug),'#4ade80');wpSiteListLoad();}
+  else wpOpMsg('خطا: '+((r&&r.error)||'نصب ناموفق بود'),'#fca5a5');
+}
+async function wpSiteUploadZip(){
+  const inp=document.getElementById('wpZipFile');
+  const f=inp&&inp.files&&inp.files[0];
+  if(!f){wpOpMsg('ابتدا فایل زیپ افزونه را انتخاب کنید','#fca5a5');return;}
+  wpOpMsg('در حال آپلود و نصب '+f.name+' روی سایت وردپرس… (ممکن است کمی طول بکشد)');
+  const fd=new FormData();fd.append('action','wp_site_plugin_upload');fd.append('pluginzip',f);fd.append('activate',document.getElementById('wpZipActivate').checked?'1':'0');
+  const r=await fetch('?wp_site_plugin_upload=1',{method:'POST',body:fd}).then(x=>x.json()).catch(()=>({ok:false,error:'خطای شبکه'}));
+  if(r&&r.ok){wpOpMsg('نصب زیپ انجام شد ✓'+(r.plugin?' ('+r.plugin+')':'')+(r.activated?' — فعال هم شد':'')+(r.warning?' · ⚠️ '+r.warning:''),'#4ade80');wpSiteListLoad();}
+  else wpOpMsg('خطا: '+((r&&r.error)||'ناموفق'),'#fca5a5');
 }
 function wpOpenSmenuByBadge(id){
   const b=document.getElementById(id);if(!b)return;
@@ -13123,7 +13251,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.788';
+const S4_LOADED_VERSION='10.789';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13196,6 +13324,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.789', t:'🔌 نصب و مدیریت افزونه‌های سایت وردپرس از پنل', items:[
+    'بخش «مدیریت افزونه‌های سایت وردپرس» به زیرمنوی 🧩 افزونه‌های وردپرس اضافه شد: آدرس سایت، نام کاربری مدیر و Application Password (یا گذرواژهٔ ورود برای زیپ) ذخیره می‌شود و رازها فقط ماسک‌شده نمایش داده می‌شوند — هرگز در پاسخ سرور برنمی‌گردند.',
+    'نصب افزونه از مخزن وردپرس با جستجو یا slug مستقیم (با گزینهٔ «فعال‌سازی بعد از نصب»)، فهرست افزونه‌های نصب‌شدهٔ سایت با وضعیت فعال/غیرفعال، دکمه‌های فعال‌سازی/غیرفعال‌سازی و حذف — همه از طریق REST API رسمی وردپرس (/wp/v2/plugins) انجام می‌شود؛ اگر Application Password ست نشده باشد کلیدهای ووکامرس به‌عنوان جایگزین امتحان می‌شوند.',
+    'نصب فایل ZIP افزونه هم اضافه شد: فایل روی سرور اسکرپر آپلود (تا ۶۴ مگ) و با ورود خودکار به wp-admin روی سایت نصب می‌شود؛ بعد از نصب در صورت تیک «فعال‌سازی»، افزونه خودکار فعال هم می‌شود. (برای زیپ «گذرواژهٔ ورود به wp-admin» لازم است؛ Application Password برای آپلود زیپ کافی نیست.)'
+  ]},
   {v:'10.788', t:'🛡️ قفل تک‌اینستنس و پشتیبان تازهٔ پروفایل‌ها (.bak)', items:[
     'لایه‌های باقی‌ماندهٔ پاک‌شدن اطلاعات بسته شد: سرور حالا قفل تک‌اینستنس دارد — اگر نمونهٔ Node دیگری با PID زنده روی همان پوشهٔ داده در حال اجرا باشد، نمونهٔ دوم بعد از چند ثانیه صبر با پیام واضح FATAL متوقف می‌شود تا دو پردازه هم‌زمان فایل‌ها را بازنویسی نکنند.',
     'فایل profiles.json.bak در هر ذخیرهٔ امن به‌روز می‌شود؛ اگر فایل اصلی پروفایل‌ها به هر دلیلی نباشد/خراب شود، بازیابی حداکثر یک ذخیره عقب‌تر انجام می‌شود نه نسخهٔ باستانی.',
@@ -24769,7 +24902,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.788';
+  const cur='10.789';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'

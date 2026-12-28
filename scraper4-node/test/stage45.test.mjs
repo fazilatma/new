@@ -785,9 +785,9 @@ test('v10.787: tasks_extract_concurrency drives parallel backend extracts (and s
   }
 });
 
-// ------------------------------------------------------------ v10.788
+// ------------------------------------------------------------ v10.789
 
-test('v10.788: profiles.json.bak rotates on guarded save and recovery uses it', async () => {
+test('v10.789: profiles.json.bak rotates on guarded save and recovery uses it', async () => {
   const dir = await mkdtemp(join(tmpdir(), 's4-bak-'));
   try {
     const st = createStore(dir);
@@ -805,7 +805,7 @@ test('v10.788: profiles.json.bak rotates on guarded save and recovery uses it', 
   }
 });
 
-test('v10.788: instance lock refuses a second live holder and takes over stale locks', async () => {
+test('v10.789: instance lock refuses a second live holder and takes over stale locks', async () => {
   const dir = await mkdtemp(join(tmpdir(), 's4-instlock-'));
   try {
     const st = createStore(dir);
