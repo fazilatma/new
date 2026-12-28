@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.799';
+export const APP_VERSION = '10.800';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -367,6 +367,9 @@ export function makeSseWriter(res) {
     'X-Accel-Buffering': 'no',
   });
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
+  // v10.800: long-lived streams — never let a socket idle timeout
+  // sever an SSE connection mid-operation.
+  try { if (typeof res.setTimeout === 'function') res.setTimeout(0); } catch { /* ignore */ }
   let closed = false;
   res.on('close', () => { closed = true; });
   return {
@@ -3574,11 +3577,59 @@ export class ExtractService {
   /** v10.799: explicit stop for a detached ?stream=1 run (stop button). */
   async handleStreamStop(query) {
     const url = normalizeInputUrl(String(query.get('url') ?? ''));
-    if (url) {
-      if (!this._streamStopKeys) this._streamStopKeys = new Set();
-      this._streamStopKeys.add(url);
+    const sid = String(query.get('stream_id') ?? '').trim();
+    if (!this._streamStopKeys) this._streamStopKeys = new Set();
+    if (url) this._streamStopKeys.add(url);
+    if (sid) this._streamStopKeys.add(`id:${sid}`);
+    return { ok: true, url, stream_id: sid };
+  }
+
+  /**
+   * v10.800: long-lived SSE tail of worker extraction progress.
+   * Pure observer — disconnecting/reconnecting the client never
+   * affects the underlying queue job. Ends when the tracked job
+   * reaches a terminal state (or everything is idle after a run).
+   */
+  async handleExtractProgressStream(res, query) {
+    const sse = makeSseWriter(res);
+    try {
+      const queueIdIn = String(query.get('queue_id') ?? '');
+      let lastHash = '';
+      let seenRunning = false;
+      while (!sse.isClosed()) {
+        const progress = await this.readProgress().catch(() => ({}));
+        const queue = await this.readQueue().catch(() => ({ entries: [] }));
+        const entries = Array.isArray(queue.entries) ? queue.entries : [];
+        const activeId = String(progress?.queue_id ?? '') || queueIdIn;
+        let row = activeId ? entries.find((e) => e && e.id === activeId) : null;
+        if (!row) {
+          row = entries.find((e) => e && ['running', 'waiting', 'paused'].includes(String(e.status ?? ''))) || null;
+        }
+        const payload = {
+          progress: progress || {},
+          row: row || null,
+          running: this.runningMap.size > 0 || Boolean(progress?.running),
+        };
+        if (payload.running) seenRunning = true;
+        const hash = md5hexOf(JSON.stringify(payload));
+        if (hash !== lastHash) {
+          lastHash = hash;
+          sse.send('progress', payload);
+        }
+        const st = String(row?.status ?? '');
+        const anyActive = entries.some((e) => e && ['running', 'waiting', 'paused'].includes(String(e.status ?? '')));
+        const terminal = row && ['done', 'failed', 'cancelled'].includes(st) && !anyActive;
+        const idleDone = seenRunning && !payload.running && !anyActive;
+        if (terminal || idleDone) {
+          sse.send('done', payload);
+          break;
+        }
+        sse.ping();
+        await sleep(700);
+      }
+    } finally {
+      sse.end();
     }
-    return { ok: true, url };
   }
 
   async handleListStream(res, query) {
@@ -3903,8 +3954,20 @@ export class ExtractService {
 
       let processed = 0;
       const total = keys.length;
+      // v10.800: detached like the list stream — a dropped browser
+      // connection no longer aborts the detail fetch. When the
+      // client is gone at completion, collected fields are merged
+      // into the profile server-side. Explicit stream_stop (by
+      // stream_id) still aborts the run.
+      const detailStreamId = String(query.get('stream_id') ?? fields.stream_id ?? '');
+      const detailStopKey = detailStreamId ? `id:${detailStreamId}` : '';
+      const detailProfileKey = String(query.get('profile_key') ?? fields.profile_key ?? '').trim();
+      const extractedByKey = {};
       for (const key of keys) {
-        if (sse.isClosed()) return;
+        if (detailStopKey && this._streamStopKeys && this._streamStopKeys.has(detailStopKey)) {
+          this._streamStopKeys.delete(detailStopKey);
+          return;
+        }
         const productUrl = urlMap[key];
         if (!productUrl) continue;
         processed++;
@@ -3943,9 +4006,37 @@ export class ExtractService {
           }
           break;
         }
+        extractedByKey[key] = extracted;
         sse.send('detail_extracted', extracted);
         if (processed % 5 === 0) sse.ping();
         await sleep(150);
+      }
+      if (sse.isClosed() && detailProfileKey && Object.keys(extractedByKey).length) {
+        try {
+          const profilesNow = this.store.stripDeletedProfiles(await this.store.loadProfiles());
+          const existing = isPlainObject(profilesNow[detailProfileKey]) ? profilesNow[detailProfileKey] : null;
+          if (existing && Array.isArray(existing.products)) {
+            const stamp = nowSec();
+            const pairs = existing.products.map((e) => {
+              const isPair = Array.isArray(e) && e.length >= 2 && typeof e[0] === 'string';
+              const k = isPair ? e[0] : String((e && e.key) ?? '');
+              const src = extractedByKey[k];
+              if (!src) return e;
+              const target = isPair ? e[1] : e;
+              for (const [fk, fv] of Object.entries(src)) {
+                if (fk === 'key') continue;
+                if (fv === undefined || fv === null || fv === '' || (Array.isArray(fv) && !fv.length)) continue;
+                target[fk] = fv;
+              }
+              return isPair ? [k, target] : target;
+            });
+            profilesNow[detailProfileKey] = {
+              ...existing, products: pairs,
+              updatedAt: stamp, settingsUpdatedAt: stamp,
+            };
+            await this.store.saveProfilesGuarded(profilesNow, { allowDelete: true });
+          }
+        } catch { /* ignore */ }
       }
       sse.send('detail_complete', { total: processed });
       sse.send('done', []);
@@ -3968,13 +4059,23 @@ export class ExtractService {
         return;
       }
       const total = items.length;
+      // v10.800: detached like the other streams — disconnects do
+      // not abort the fetch; results persist server-side when the
+      // client is gone. Explicit stream_stop (stream_id) aborts.
+      const fmStreamId = String(fields.stream_id ?? '');
+      const fmStopKey = fmStreamId ? `id:${fmStreamId}` : '';
+      const fmProfileKey = String(fields.profile_key ?? fields.profileKey ?? '').trim();
+      const updatesByKey = {};
       sse.send('fetch_info', { msg: `شروع دریافت تصاویر/قیمت: ${total} محصول...` });
       let done = 0;
       let found = 0;
       let failed = 0;
       let idx = 0;
       for (const item of items) {
-        if (sse.isClosed()) return;
+        if (fmStopKey && this._streamStopKeys && this._streamStopKeys.has(fmStopKey)) {
+          this._streamStopKeys.delete(fmStopKey);
+          return;
+        }
         idx++;
         const key = String(item.key ?? '');
         const link = String(item.link ?? '');
@@ -4016,9 +4117,34 @@ export class ExtractService {
         }
         if (!fetchedOk) failed++;
         done++;
+        if (updates.image || updates.price) updatesByKey[key] = updates;
         sse.send('missing_done', updates);
         if (done % 10 === 0) sse.ping();
         await sleep(80);
+      }
+      if (sse.isClosed() && fmProfileKey && Object.keys(updatesByKey).length) {
+        try {
+          const profilesNow = this.store.stripDeletedProfiles(await this.store.loadProfiles());
+          const existing = isPlainObject(profilesNow[fmProfileKey]) ? profilesNow[fmProfileKey] : null;
+          if (existing && Array.isArray(existing.products)) {
+            const stamp = nowSec();
+            const pairs = existing.products.map((e) => {
+              const isPair = Array.isArray(e) && e.length >= 2 && typeof e[0] === 'string';
+              const k = isPair ? e[0] : String((e && e.key) ?? '');
+              const upd = updatesByKey[k];
+              if (!upd) return e;
+              const target = isPair ? e[1] : e;
+              if (upd.image) target.image = upd.image;
+              if (upd.price && !target.price) target.price = upd.price;
+              return isPair ? [k, target] : target;
+            });
+            profilesNow[fmProfileKey] = {
+              ...existing, products: pairs,
+              updatedAt: stamp, settingsUpdatedAt: stamp,
+            };
+            await this.store.saveProfilesGuarded(profilesNow, { allowDelete: true });
+          }
+        } catch { /* ignore */ }
       }
       sse.send('fetch_info', { msg: `✓ تکمیل: ${found} موفق از ${total} (${failed} ناموفق)` });
       sse.send('fetch_complete', { done, found, failed, total });

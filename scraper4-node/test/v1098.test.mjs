@@ -150,5 +150,5 @@ test('v10.798 admin form offers snappshop_api in both engine selects', async () 
   const count = (html.match(/<option value="snappshop_api">/g) || []).length;
   assert.ok(count >= 2, `snappshop_api options=${count}`);
   assert.match(html, /profile_form_not_ready'&&typeof isDirty/);
-  assert.match(html, /\{v:'10\.799'/);
+  assert.match(html, /\{v:'10\.800'/);
 });

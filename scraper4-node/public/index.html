@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.799</span>
+        onclick="toggleSettingsPanel()">v10.800</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.799</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.800</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -11930,9 +11930,22 @@ function openExtractPanel(title){
 }
 
 /** شروع (یا ازسرگیری) رصد پیشرفت — از چند بار اجرا شدن جلوگیری می‌کند */
+let extractProgressEs=null;
+function startProgressPollFallback(){
+    if(extractPollTimer)return;
+    extractPollTimer=setInterval(pollExtractProgress,1500);
+}
 function watchExtractProgress(){
     if(extractPollTimer)clearInterval(extractPollTimer);
-    extractPollTimer=setInterval(pollExtractProgress,1500);
+    extractPollTimer=null;
+    try{if(extractProgressEs){extractProgressEs.close();extractProgressEs=null;}}catch(e){}
+    try{
+        const es=new EventSource('?extract_progress_stream=1');
+        extractProgressEs=es;
+        es.addEventListener('progress',e=>{try{const p=JSON.parse(e.data);applyExtractProgress(p&&p.progress?p.progress:p);}catch(_){}});
+        es.addEventListener('done',e=>{try{es.close();}catch(_){}if(extractProgressEs===es)extractProgressEs=null;pollExtractProgress();});
+        es.onerror=()=>{try{es.close();}catch(_){}if(extractProgressEs===es)extractProgressEs=null;startProgressPollFallback();};
+    }catch(e){startProgressPollFallback();}
 }
 function stopBackendExtract(){
     // v8.91: پاسخ را بخوان و صف را بلافاصله تازه کن، تا اگر ردیف مرده
@@ -11941,6 +11954,7 @@ function stopBackendExtract(){
         refreshExtractQueue();
     }).catch(()=>{});
     if(extractPollTimer)clearInterval(extractPollTimer);
+    try{if(extractProgressEs){extractProgressEs.close();extractProgressEs=null;}}catch(e){}
     $('extractStatusText').textContent='⏹ متوقف شد';
     $('extractProgress').classList.add('hidden');
     setTimeout(refreshExtractQueue,1000);
@@ -12639,13 +12653,7 @@ function rememberStageOneExtractSync(d){
     return true;
 }
 
-function pollExtractProgress(){
-    // v8.20: keep the queue list live while a run is in progress, the same
-    // way the Basalam queue refreshes itself during a send.
-    window._extractPollCount=(window._extractPollCount||0)+1;
-    if(window._extractPollCount%3===0)refreshExtractQueue();
-
-    fetch('?poll_extract=1').then(r=>r.json()).then(d=>{
+function applyExtractProgress(d){
         if(!d)return;
         renderLiveCounters(d);   // v8.22
         const running=!!(d.running||d.worker_continuing||d.auto_resuming);
@@ -12730,6 +12738,7 @@ function pollExtractProgress(){
         // so a terminal progress file can otherwise replay this toast repeatedly.
         if(done){
             if(extractPollTimer)clearInterval(extractPollTimer);
+            if(typeof extractProgressEs!=='undefined'&&extractProgressEs){try{extractProgressEs.close();}catch(e){}extractProgressEs=null;}
             $('extractProgress').classList.add('hidden');
             if(firstDonePoll){
                 refreshExtractQueue();
@@ -12756,7 +12765,11 @@ function pollExtractProgress(){
                 }
             }
         }
-    }).catch(()=>{});
+}
+function pollExtractProgress(){
+    window._extractPollCount=(window._extractPollCount||0)+1;
+    if(window._extractPollCount%3===0)refreshExtractQueue();
+    fetch('?poll_extract=1').then(r=>r.json()).then(d=>applyExtractProgress(d)).catch(()=>{});
 }
 function loadBackendExtractResults(key, opts){
     opts = opts || {};
@@ -13015,10 +13028,13 @@ function startDetailExtraction(){
 
     log(`🔍 شروع استخراج تفصیلی ${keys.length} محصول`, 'detail');
 
+    detailStreamId='ds_'+Date.now()+'_'+Math.floor(Math.random()*1e6);
     const params = new URLSearchParams({
         detail_stream: '1',
         keys: keys.join(','),
-        detailSelectors: JSON.stringify(detailSel)
+        detailSelectors: JSON.stringify(detailSel),
+        profile_key: currentProfileKey||'',
+        stream_id: detailStreamId
     });
 
     const fd = new FormData();
@@ -13135,7 +13151,9 @@ function parseSSEEvent(ev) {
     } catch(e) {}
 }
 
+let detailStreamId='';
 function stopDetailExtraction(){
+    try{if(detailStreamId)fetch('?stream_stop=1&stream_id='+encodeURIComponent(detailStreamId),{keepalive:true}).catch(()=>{});}catch(e){}
     if (detailEs) { detailEs.close(); detailEs = null; }
     detailRunning = false;
     log('⏹ استخراج تفصیلی متوقف شد', 'err');
@@ -13258,7 +13276,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.799';
+const S4_LOADED_VERSION='10.800';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13331,6 +13349,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.800', t:'🔌 همهٔ عملیات‌های طولانی روی SSE ماندگار و جدا از اتصال مرورگر', items:[
+    '🔌 یکدست‌سازی کامل: استخراج جزئیات (detail_stream) و دریافت تصاویر/قیمت‌های مفقود (fetch_missing) هم مثل استریم لیست با قطع اتصال نمی‌میرند — روی سرور ادامه می‌یابند و نتیجه در پروفایل ذخیره می‌شود؛ توقف فقط با دکمهٔ توقف (stream_stop با stream_id). پیشرفت استخراج‌های صف کارگر دیگر با پولینگ ۱٫۵ ثانیه‌ای نیست: یک استریم SSE زندهٔ extract_progress_stream وضعیت صف و پیشرفت را لحظه‌ای می‌فرستد (و اگر قطع شود، پولینگ به‌عنوان پشتیبان برمی‌گردد). برای هیچ SSEای تایم‌اوت سوکت اعمال نمی‌شود. خلاصه: هیچ عملیات بلندی با بسته‌شدن تب نمی‌میرد.'
+  ]},
   {v:'10.799', t:'🔌 استخراج استریم دیگر با قطع اتصال مرورگر نمی‌میرد (ادامه روی سرور + ذخیرهٔ خودکار نتیجه)', items:[
     '🔌 بله، اتصال SSE در نود.js می‌تواند نامحدود باز بماند؛ توقف سریع استخراج‌ها از خود SSE نبود، از کد ما بود: مسیر استریم مرورگر (دکمهٔ ▶) استخراج را داخل همان درخواست HTTP اجرا می‌کرد و به‌محض بسته‌شدن سوکت، اجرا را رها می‌کرد. از این نسخه استریم فقط «پنجرهٔ مشاهده» است: اگر اتصال وسط کار قطع شود استخراج روی سرور ادامه می‌یابد و نتیجه (با گارد جلوگیری از کوچک‌شدن کاذب) در پروفایل ذخیره می‌شود. دکمهٔ توقف حالا سیگنال صریح stream_stop می‌فرستد تا اجرا واقعاً متوقف شود. اصلاح سقف صفحات اسنپ‌شاپ (v10.797) هم به مسیر استریم رسید.'
   ]},
@@ -24952,7 +24973,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.799';
+  const cur='10.800';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'
@@ -32965,7 +32986,7 @@ function finishQueueEntry(){
 /* v7.24: JS status bar removed — errors only shown in _dbg panel */
 
 // ========== Fetch Missing Images (Retry) ==========
-let fetchMissingRunning=false, fetchMissingAborted=false;
+let fetchMissingRunning=false, fetchMissingAborted=false, fmStreamId='';
 function fetchMissingImages(){
     if(fetchMissingRunning)return;
     // v7.81: Find ALL products that need image processing:
@@ -32995,8 +33016,11 @@ function fetchMissingImages(){
     $('detailProgressBar').style.width='0%';
     $('detailStatus').textContent='دریافت تصاویر '+toFa(items.length)+' محصول...';
     log('🖼️ شروع دریافت تصاویر/قیمت '+items.length+' محصول','info');
+    fmStreamId='fm_'+Date.now()+'_'+Math.floor(Math.random()*1e6);
     const fd=new FormData();
     fd.append('items',JSON.stringify(items));
+    fd.append('profile_key',currentProfileKey||'');
+    fd.append('stream_id',fmStreamId);
     fetch('?fetch_missing_stream=1',{method:'POST',body:fd}).then(rp=>{
         const rd=rp.body.getReader(),dc=new TextDecoder();let bf='';
         let done=0,found=0,failed=0;
@@ -33042,7 +33066,7 @@ function fetchMissingImages(){
         }).catch(()=>finFM(done,found,failed,items.length));}rd2();
     }).catch(()=>finFM(0,0,0,items.length));
 }
-function stopFetchMissing(){fetchMissingAborted=true;fetchMissingRunning=false;$('btnFetchMissing').classList.remove('hidden');$('btnStopFetchMissing').classList.add('hidden');$('detailStatus').textContent='⏹ متوقف شد';log('⏹ دریافت تصاویر متوقف شد','err');}
+function stopFetchMissing(){try{if(fmStreamId)fetch('?stream_stop=1&stream_id='+encodeURIComponent(fmStreamId),{keepalive:true}).catch(()=>{});}catch(e){}fetchMissingAborted=true;fetchMissingRunning=false;$('btnFetchMissing').classList.remove('hidden');$('btnStopFetchMissing').classList.add('hidden');$('detailStatus').textContent='⏹ متوقف شد';log('⏹ دریافت تصاویر متوقف شد','err');}
 function finFM(done,found,failed,total){
     fetchMissingRunning=false;
     $('btnFetchMissing').classList.remove('hidden');
