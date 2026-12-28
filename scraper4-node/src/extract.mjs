@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.795';
+export const APP_VERSION = '10.796';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -395,6 +395,7 @@ export class ExtractService {
     this.runningMap = new Map(); // queueId -> slot: parallel extract slots (v10.792)
     this._lastCn = null; // last connections snapshot (taskConcurrency cache)
     this._pumping = false;
+    this._queueDedupDone = false; // v10.796 boot dedupe guard
     this._lastPulseAt = 0;
     this._runProgressSaved = new Map();
   }
@@ -411,6 +412,22 @@ export class ExtractService {
     const out = isPlainObject(q) ? q : { entries: [] };
     if (!Array.isArray(out.entries)) out.entries = [];
     return out;
+  }
+
+  /**
+   * v10.796: one-time cleanup of pre-existing duplicate active rows
+   * (accumulated before this guard existed). Called from the server
+   * scheduler tick after boot; self-guarded to run once per process.
+   * Steady-state protection is dedupe-on-write in writeQueue /
+   * updateQueueRow.
+   */
+  async dedupeQueueNow() {
+    if (this._queueDedupDone) return { changed: false };
+    this._queueDedupDone = true;
+    const q = await this.readQueue();
+    const { entries, changed } = dedupeQueueEntries(q.entries, this.now());
+    if (changed) await this.writeQueue({ ...q, entries });
+    return { changed };
   }
 
   async writeQueue(queue) {
@@ -435,6 +452,10 @@ export class ExtractService {
         }
         queue = { ...queue, entries: merged };
       }
+      // v10.796: persistence-layer invariant — at most one active
+      // row per profile in the queue file, whatever path wrote it.
+      const dedupedW = dedupeQueueEntries(queue.entries || [], this.now());
+      queue = { ...queue, entries: dedupedW.entries };
       return this.store.writeJson(QUEUE_FILE, queue);
     });
   }
@@ -449,6 +470,8 @@ export class ExtractService {
         const next = patchFn({ ...e });
         return next || e;
       });
+      const dedupedQ = dedupeQueueEntries(q.entries, this.now());
+      q.entries = dedupedQ.entries;
       await this.store.writeJson(QUEUE_FILE, q);
       return found ? q.entries.find((e) => e && e.id === queueId) : null;
     });
@@ -850,6 +873,13 @@ export class ExtractService {
   // -- enqueue / pump ----------------------------------------------------------
 
   enqueue(job) {
+    // v10.796: never stack the same profile+phase twice in the
+    // in-memory pending list (double-clicks / retry storms).
+    const existingJob = this.jobs.find((j) => j && j.profileKey === job.profileKey
+      && String(j.phase ?? 'all') === String(job.phase ?? 'all'));
+    if (existingJob) {
+      return { ok: true, queued: true, job_id: existingJob.jobId || '', queue_id: existingJob.queueId || '', deduped: true };
+    }
     const jobId = job.jobId || `wj_${this.now()}_${randomBytes(3).toString('hex')}`;
     const record = { ...job, jobId };
     this.jobs.push(record);
@@ -3836,6 +3866,69 @@ function queueRowIdleBase(e) {
     if (m) ts = parseInt(m[1], 10) || 0;
   }
   return ts;
+}
+
+// ------------------------------------------------------------ queue dedupe (v10.796)
+
+/** Statuses that occupy a profile's single active queue slot. */
+const QUEUE_ACTIVE_STATUSES = new Set(['running', 'waiting', 'paused']);
+
+/** A queue row is "active" when it can still run/resume for its profile. */
+export function queueRowIsActive(e) {
+  if (!e || typeof e !== 'object') return false;
+  const st = String(e.status ?? '');
+  if (QUEUE_ACTIVE_STATUSES.has(st)) return true;
+  if (st === 'failed' && (e.resumable === true || e.resume_needed)) return true;
+  return false;
+}
+
+/**
+ * Enforce one active row per profile: within each profile's active
+ * rows keep a single winner (a running row first, then the newest
+ * by updated_at/started_at) and close the rest as superseded.
+ * Clone-based — caller objects are never mutated.
+ */
+export function dedupeQueueEntries(entries, nowTs) {
+  const list = Array.isArray(entries) ? entries.slice() : [];
+  const now = parseInt(nowTs ?? 0, 10) || Math.floor(Date.now() / 1000);
+  const byProfile = new Map();
+  list.forEach((e, idx) => {
+    if (!queueRowIsActive(e)) return;
+    const pk = String(e.profile_key ?? '');
+    if (!pk) return;
+    if (!byProfile.has(pk)) byProfile.set(pk, []);
+    byProfile.get(pk).push(idx);
+  });
+  let changed = false;
+  const scoreOf = (e) => {
+    const runningBonus = String(e.status ?? '') === 'running' ? 1e15 : 0;
+    const t = Math.max(
+      parseInt(e.updated_at ?? 0, 10) || 0,
+      parseInt(e.last_product_progress_at ?? 0, 10) || 0,
+      parseInt(e.segment_started_at ?? 0, 10) || 0,
+      parseInt(e.started_at ?? 0, 10) || 0,
+    );
+    return runningBonus + t;
+  };
+  for (const idxs of byProfile.values()) {
+    if (idxs.length < 2) continue;
+    let winner = idxs[0];
+    for (const i of idxs) if (scoreOf(list[i]) > scoreOf(list[winner])) winner = i;
+    for (const i of idxs) {
+      if (i === winner) continue;
+      list[i] = {
+        ...list[i],
+        status: 'failed',
+        error: 'superseded_dedup: duplicate active queue row for this profile (v10.796)',
+        done_at: now,
+        updated_at: now,
+        resumable: false,
+        resume_needed: 0,
+      };
+      changed = true;
+    }
+  }
+  return { entries: list, changed };
 }
 
 function queueRowStale(e, cn, now) {

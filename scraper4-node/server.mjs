@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.795).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.796).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -87,7 +87,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.795';
+export const LEGACY_VERSION = '10.796';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
@@ -802,6 +802,10 @@ export function createServer(options = {}) {
     import('./src/basalam.mjs')
       .then((m) => m.bbsTick(store, {}, 'cron'))
       .catch(() => {});
+    // v10.796: one-time cleanup of pre-existing duplicate active
+    // queue rows per profile (self-guarded; steady state is handled
+    // by dedupe-on-write inside the queue writers).
+    extract.dedupeQueueNow().catch(() => {});
     // v10.795: periodic branch sync — full backup bundle per
     // backupCfg.auto/auto_every_h + profiles-seed.json refresh on
     // the code branch (self-throttled; no-op without a GitHub token).
