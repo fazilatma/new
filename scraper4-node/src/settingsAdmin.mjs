@@ -30,7 +30,7 @@ import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORT
 import { wpSiteConfig, wpSiteStatus, wpRestAuthOptions, wpListPlugins, wpInstallFromOrg, wpSetPluginStatus, wpDeletePlugin, wpInstallPluginZip, wpOrgSearch, isValidPluginSlug, sanitizePluginPath, isZipBuffer, wpErrorFa, wpZipErrorFa } from './wpPlugins.mjs';
 import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.789';
+const LEGACY_VERSION = '10.790';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
@@ -5142,7 +5142,7 @@ async function handleWpPluginSave(store, q, fields, res) {
   return sendJson(res, { ok: false, error: 'افزونهٔ نامعتبر' }, 422);
 }
 // --------------------------------------------------------------------------
-// wp_site_* — connected WordPress site plugin manager (v10.789)
+// wp_site_* — connected WordPress site plugin manager (v10.790)
 // --------------------------------------------------------------------------
 
 async function handleWpSiteSave(store, q, fields, res) {

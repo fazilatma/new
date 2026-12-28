@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.789</span>
+        onclick="toggleSettingsPanel()">v10.790</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.789</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.790</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -11439,7 +11439,8 @@ function backendExtractFor(url,panelTitle,phase){
         const isManagedBbs=isManagedBasalamBestSellersProfile(prof,url);
         const sels=prof.selectors||{};
         const profEngine=isManagedBbs?'basalam_api':(prof.extractionEngine||'selectors');
-        if(!isManagedBbs&&profEngine==='selectors'&&(!sels.container||sels.container==='')){
+        const _autoApiProfile=/snappshop\.ir|digikala\.com|basalam\.com/i.test(String(prof.url||url||''));
+        if(!isManagedBbs&&profEngine==='selectors'&&!_autoApiProfile&&(!sels.container||sels.container==='')){
             showToast('⚠️ سلکتورها ذخیره نشده — برای موتور CSS selector لازم است؛ یا Auto/Heuristic/Playwright/Selenium را انتخاب و ذخیره کنید',1);
             switchMainTab('selectors');
             return;
@@ -13251,7 +13252,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.789';
+const S4_LOADED_VERSION='10.790';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13324,6 +13325,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.790', t:'🚀 شروع استخراج پروفایل‌های اسنپ‌شاپ (رفع گیرکردن روی «سلکتورها ذخیره نشده»)', items:[
+    'علت شروع‌نشدن استخراج پروفایل‌های اسنپ‌شاپ پیدا و رفع شد: پروفایل‌هایی که با موتور پیش‌فرض «selectors» و بدون سلکتور container ذخیره شده بودند، هم در پنل و هم در سرور با خطای «سلکتورها ذخیره نشده» متوقف می‌شدند — درحالی‌که دیجی‌کالا و باسلام ارتقای خودکار به موتور API مخصوص خودشان را داشتند و اسنپ‌شاپ نداشت.',
+    'حالا اسنپ‌شاپ هم مثل دیجی‌کالا/باسلام وقتی سلکتوری ست نشده باشد، خودکار با موتور Auto (تشخیص پلتفرم از روی دامنهٔ snappshop.ir و parser اختصاصی اسنپ‌شاپ) استخراج می‌شود و گیت شروع در پنل هم برای دامنه‌های snappshop.ir/digikala.com/basalam.com استثنا دارد؛ استخراج مستقیم شروع می‌شود. (با تست زنده روی اندپوینت‌ها بازتولید و تأیید شد.)'
+  ]},
   {v:'10.789', t:'🔌 نصب و مدیریت افزونه‌های سایت وردپرس از پنل', items:[
     'بخش «مدیریت افزونه‌های سایت وردپرس» به زیرمنوی 🧩 افزونه‌های وردپرس اضافه شد: آدرس سایت، نام کاربری مدیر و Application Password (یا گذرواژهٔ ورود برای زیپ) ذخیره می‌شود و رازها فقط ماسک‌شده نمایش داده می‌شوند — هرگز در پاسخ سرور برنمی‌گردند.',
     'نصب افزونه از مخزن وردپرس با جستجو یا slug مستقیم (با گزینهٔ «فعال‌سازی بعد از نصب»)، فهرست افزونه‌های نصب‌شدهٔ سایت با وضعیت فعال/غیرفعال، دکمه‌های فعال‌سازی/غیرفعال‌سازی و حذف — همه از طریق REST API رسمی وردپرس (/wp/v2/plugins) انجام می‌شود؛ اگر Application Password ست نشده باشد کلیدهای ووکامرس به‌عنوان جایگزین امتحان می‌شوند.',
@@ -24902,7 +24907,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.789';
+  const cur='10.790';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'

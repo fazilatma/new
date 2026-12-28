@@ -785,9 +785,9 @@ test('v10.787: tasks_extract_concurrency drives parallel backend extracts (and s
   }
 });
 
-// ------------------------------------------------------------ v10.789
+// ------------------------------------------------------------ v10.790
 
-test('v10.789: profiles.json.bak rotates on guarded save and recovery uses it', async () => {
+test('v10.790: profiles.json.bak rotates on guarded save and recovery uses it', async () => {
   const dir = await mkdtemp(join(tmpdir(), 's4-bak-'));
   try {
     const st = createStore(dir);
@@ -805,7 +805,7 @@ test('v10.789: profiles.json.bak rotates on guarded save and recovery uses it', 
   }
 });
 
-test('v10.789: instance lock refuses a second live holder and takes over stale locks', async () => {
+test('v10.790: instance lock refuses a second live holder and takes over stale locks', async () => {
   const dir = await mkdtemp(join(tmpdir(), 's4-instlock-'));
   try {
     const st = createStore(dir);
@@ -826,4 +826,58 @@ test('v10.789: instance lock refuses a second live holder and takes over stale l
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// ------------------------------------------------------------ v10.790
+
+test('v10.790: snappshop profile with default selectors engine actually starts extracting', async () => {
+  await waitExtractIdle(server.extractService);
+  const st = createStore(dataDir);
+  const profs = await st.loadProfiles();
+  profs['snappshop.ir_category_digital'] = {
+    url: 'https://snappshop.ir/category/digital',
+    name: 'اسنپ‌شاپ تست',
+    extractionEngine: 'selectors',
+    selectors: {},
+    pages: 0,
+    products: [],
+  };
+  await st.saveProfilesGuarded(profs);
+  const pk = 'snappshop.ir_category_digital';
+  try {
+    const start = await getJson(`/?action=backend_extract&phase=list&profile_key=${encodeURIComponent(pk)}&pages=0`);
+    assert.equal(start.body.ok, true);
+    let sawRunning = false;
+    let sawSelectorsError = false;
+    let doneError = '';
+    let seenOwn = false;
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      const poll = await getJson('/?poll_extract=1');
+      const d = poll.body || {};
+      // Skip stale progress left by earlier tests (different profile_key).
+      if (d.profile_key && d.profile_key !== pk) {
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+      if (d.profile_key === pk) seenOwn = true;
+      if (d.running || d.worker_continuing) sawRunning = true;
+      if (String(d.error || '').includes('سلکتورها ذخیره نشده')) sawSelectorsError = true;
+      if (d.done && !d.worker_continuing && (seenOwn || String(d.error || '') !== '')) { doneError = String(d.error || ''); break; }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    assert.equal(sawSelectorsError, false, 'snappshop extract must not die at the selectors gate');
+    assert.ok(sawRunning || doneError.length > 0, 'extraction should have started (running, or finished with a fetch outcome)');
+  } finally {
+    await getJson('/?extract_stop=1').catch(() => null);
+    await waitExtractIdle(server.extractService, 20000);
+  }
+});
+
+test('v10.790: admin UI gate exempts platform-auto URLs (snappshop/digikala/basalam)', async () => {
+  const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  const gateAt = html.indexOf("prof.extractionEngine||'selectors'");
+  assert.ok(gateAt > 0, 'backendExtractFor gate found');
+  const region = html.slice(gateAt, gateAt + 400);
+  assert.ok(region.includes('_autoApiProfile'), 'UI gate must exempt platform-auto URLs');
 });
