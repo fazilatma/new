@@ -7,14 +7,20 @@
 // either implementation is readable by the other, and so the WebConsole
 // `preserve_configs` protection keeps working unchanged.
 
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { normalizeInputUrl, profileKey } from './compat/urls.mjs';
 
 export const COMPACT_FILES = new Set([
   '.s4-user-access.json',
+  '.profile_summary_cache.json',
   'profiles.json',
+  'profiles_deleted.json',
+  'extract_queue.json',
+  'extract_progress.json',
+  'worker_queue.json',
+  'sync_state.json',
   'sync_matrix.json',
   'sync_matrix_checkpoint.json',
   'remote_map.json',
@@ -148,8 +154,37 @@ export class DataStore {
     return isPlainObject(data) ? data : {};
   }
 
+  /**
+   * Flat tombstone map {key: ts} — tolerates the legacy nested shapes
+   * ({deleted:{...}}, {deleted_profiles:[...]}) if they ever appear.
+   */
+  deletedProfileKeySet(deleted) {
+    const out = {};
+    const src = isPlainObject(deleted) ? deleted : {};
+    for (const [k, v] of Object.entries(src)) {
+      if (k === 'deleted' && isPlainObject(v)) {
+        for (const [kk, vv] of Object.entries(v)) out[kk] = vv;
+      } else if (k === 'deleted_profiles' && Array.isArray(v)) {
+        for (const kk of v) out[String(kk)] = 0;
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  /** Port of s4StripDeletedProfiles(). */
+  stripDeletedProfiles(profiles, deletedMap = null) {
+    if (!isPlainObject(profiles)) return {};
+    const del = deletedMap || this.deletedProfileKeySet(this._deletedCache || {});
+    const out = { ...profiles };
+    for (const key of Object.keys(del)) delete out[key];
+    return out;
+  }
+
   async loadProfiles() {
-    const deleted = await this.loadDeletedProfiles();
+    const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles());
+    this._deletedCache = deleted;
     const strip = (profiles) => {
       if (!isPlainObject(profiles)) return {};
       const out = { ...profiles };
@@ -166,6 +201,129 @@ export class DataStore {
 
   async saveProfiles(profiles) {
     return this.writeJson('profiles.json', profiles);
+  }
+
+  /** Port of s4IsProfileDeletedTombstone(). */
+  async isProfileDeleted(key) {
+    if (!key) return false;
+    const map = this.deletedProfileKeySet(await this.loadDeletedProfiles());
+    return Object.prototype.hasOwnProperty.call(map, key);
+  }
+
+  /** Port of s4MarkProfileDeletedTombstone() (cap 500, oldest dropped). */
+  async markProfileDeleted(key, url = '') {
+    const k = String(key ?? '').trim();
+    if (k === '') return;
+    const map = this.deletedProfileKeySet(await this.loadDeletedProfiles());
+    const now = Math.floor(Date.now() / 1000);
+    map[k] = now;
+    if (url) {
+      const normKey = profileKey(normalizeInputUrl(url));
+      if (normKey !== '') map[normKey] = now;
+    }
+    const entries = Object.entries(map).sort((a, b) => Number(a[1] || 0) - Number(b[1] || 0));
+    const trimmed = Object.fromEntries(entries.slice(-500));
+    this._deletedCache = trimmed;
+    await this.writeJson('profiles_deleted.json', trimmed);
+  }
+
+  /** Port of s4ClearProfileDeletedTombstone(). */
+  async clearProfileDeleted(key, url = '') {
+    const map = this.deletedProfileKeySet(await this.loadDeletedProfiles());
+    if (!Object.keys(map).length) return;
+    let changed = false;
+    const k = String(key ?? '').trim();
+    if (k !== '' && Object.prototype.hasOwnProperty.call(map, k)) { delete map[k]; changed = true; }
+    if (url) {
+      const normKey = profileKey(normalizeInputUrl(url));
+      if (normKey !== '' && Object.prototype.hasOwnProperty.call(map, normKey)) { delete map[normKey]; changed = true; }
+    }
+    if (changed) {
+      this._deletedCache = map;
+      await this.writeJson('profiles_deleted.json', map);
+    }
+  }
+
+  /**
+   * Port of saveProfiles() guards: strip tombstones (unless allowDelete),
+   * refuse to overwrite a non-empty file with an empty map, and merge back
+   * any on-disk profiles missing from the incoming map (salvage).
+   * Returns {ok} — ok:false mirrors the PHP `false` return.
+   */
+  async saveProfilesGuarded(profiles, { allowDelete = false } = {}) {
+    let next = isPlainObject(profiles) ? { ...profiles } : {};
+    if (!allowDelete) {
+      const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles());
+      this._deletedCache = deleted;
+      next = this.stripDeletedProfiles(next, deleted);
+    }
+    if (!allowDelete) {
+      const onDiskRaw = await this.readJsonRaw('profiles.json');
+      if (isPlainObject(onDiskRaw)) {
+        const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles());
+        const onDisk = this.stripDeletedProfiles(onDiskRaw, deleted);
+        if (!Object.keys(next).length && Object.keys(onDisk).length) {
+          return { ok: false, error: 'empty_overwrite_refused' };
+        }
+        if (Object.keys(onDisk).length > Object.keys(next).length && Object.keys(next).length > 0) {
+          for (const [key, value] of Object.entries(onDisk)) {
+            if (!Object.prototype.hasOwnProperty.call(next, key)) next[key] = value;
+          }
+        }
+      }
+    }
+    const res = await this.writeJson('profiles.json', next);
+    if (res.ok) {
+      try { await this.refreshProfileSummaryCache(next); } catch { /* best effort */ }
+    }
+    return res;
+  }
+
+  /** Port of saveOneProfileAtomic(). */
+  async saveOneProfile(key, profile) {
+    if (!key) return { ok: false, error: 'empty_key' };
+    if (await this.isProfileDeleted(key)) return { ok: false, error: 'tombstoned' };
+    return this.withLock('profiles.json', async () => {
+      if (await this.isProfileDeleted(key)) return { ok: false, error: 'tombstoned' };
+      const all = await this.loadProfiles();
+      all[key] = profile;
+      return this.saveProfilesGuarded(all);
+    });
+  }
+
+  /** Summary sidecar `.profile_summary_cache.json` (schema 1), refreshed on save. */
+  async refreshProfileSummaryCache(profiles) {
+    let src = {};
+    try {
+      const st = await stat(this.filePath('profiles.json'));
+      src = { size: st.size, mtime: Math.floor(st.mtimeMs / 1000), inode: Number(st.ino) || 0 };
+    } catch { /* keep zeros */ }
+    const rows = {};
+    for (const [key, profile] of Object.entries(profiles || {})) {
+      if (!key || !isPlainObject(profile)) continue;
+      rows[key] = this.profileSummaryEntry(key, profile);
+    }
+    await this.writeJson('.profile_summary_cache.json', {
+      schema: 1,
+      source: src,
+      profiles: rows,
+    });
+  }
+
+  /** One lightweight summary row (shape shared with the duplicate response). */
+  profileSummaryEntry(key, profile) {
+    return {
+      key,
+      name: profile.name ?? key,
+      url: profile.url ?? '',
+      pages: profile.pages ?? 10,
+      engine: profile.extractionEngine ?? 'selectors',
+      has_selectors: Boolean(profile.selectors && profile.selectors.container),
+      has_detail_selectors: Boolean(profile.detailSelectors && Object.keys(profile.detailSelectors).length),
+      updatedAt: profile.updatedAt ?? 0,
+      settingsUpdatedAt: this.profileSettingsTimestamp(profile),
+      productCount: Array.isArray(profile.products) ? profile.products.length : 0,
+    };
   }
 
   /** Port of s4ProfileSummaryRows(): the lightweight first-screen list. */

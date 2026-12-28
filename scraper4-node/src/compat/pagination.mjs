@@ -28,7 +28,10 @@ function phpParts(url) {
     if (authority.startsWith('[') && authority.includes(']')) {
       host = authority.slice(0, authority.indexOf(']') + 1) || null;
     } else if (authority.includes(':') && /^\d+$/.test(authority.slice(authority.lastIndexOf(':') + 1))) {
-      host = authority.slice(0, authority.lastIndexOf(':')) || null;
+      // PHP's parse_url drops the port here, which breaks origins on
+      // non-standard ports; keeping host:port is identical for every
+      // default-port URL and strictly more correct otherwise.
+      host = authority || null;
     } else {
       host = authority || null;
     }

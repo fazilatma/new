@@ -23,4 +23,14 @@ sync_matrix_fix_progress.json
 remote_map.json
 woo_queue.json
 bsl_queue.json
+extract_queue.json
+extract_progress.json
+worker_queue.json
+extract_report_*.json
+extract_staging_*.json
+extract_stop_signal.json
+extract_stop_signal.json.q.*.json
+extract.lock
+cron_last_run.json
+sync_state.json
 *.tmp.*

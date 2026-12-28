@@ -169,7 +169,62 @@ assert دارد؛ قالب‌های `echo '<!DOCTYPE html>'` دیگری مثل �
   محافظت می‌کند) و رفتار Node هم همان است.
 - تست‌ها: ۱۹ تست تازه در `test/access.test.mjs` (مجموع ۵۷ تست).
 
-## باقی‌مانده — نقشه‌ی کل تبدیل (۸ گام؛ ۳ گام انجام شده، ۵ گام مانده)
+## انجام‌شده در گام‌های ۴ و ۵: CRUD پروفایل، موتور استخراج، صف/کرون/SSE
+
+- **موتور DOM** (`src/dom.mjs`): پارس‌کننده‌ی HTML سهل‌گیرِ دست‌نویس (بدون
+  وابستگی) + موتور سلکتور CSS سازگار با Cheerio/PHP DOM (`queryAllCss` با
+  حالت strict/loose، ترکیب‌ها، `queryInside`)؛ درخت ویرایش‌پذیر
+  (`cloneNode`/`removeNode`/`outerHtml`/`innerHtml`).
+- **پارس‌ها و موتورها** (`src/parsers.mjs`، `src/engines.mjs`):
+  `parseListByEngine` با همه‌ی شاخه‌ها (selectors، heuristic/host parsers
+  برای اسنپ‌شاپ/ایمالز/دیجی‌کالا، JSON-LD، Jina reader، synthetic HTMLهای
+  API دیجی‌کالا/باسلام)، نرمال‌سازی موتور/گالری/ویرایش تصویر و ریاضیات
+  ادغام/محافظ کاهش (`extractMergeDetail`، `extractShouldBlockShrinkage`،
+  `extractCountValidProducts`) عین PHP.
+- **لایه‌ی fetch** (`src/fetch.mjs`): `fetchHtmlDirect`، اسمار트
+  (تشخیص JS-shell → Jina/render)، `fetchHtmlForEngine` (APIهای دیجی‌کالا و
+  باسلام، کلاینت سرویس رندر `127.0.0.1:3100` با retry)، و خواندن payloadهای
+  API با تبدیل ریال→تومان و cursor باسلام.
+- **استخراج جزئیات** (`src/detail.mjs`): فیلدها (قیمت/مشخصات/وزن با
+  برچسب‌های فارسی، توضیحات، SKU/برند/دسته)، گالری (حالت‌های
+  off/auto/manual/number تا ۳۰ تصویر)، تنوع‌ها (+ قیمت/عکس/ترکیب‌ها).
+- **CRUD پروفایل** (`src/profiles.mjs`): `save_profile` (ادغام با دیسک،
+  گارد blank-form و shrinkage برای autosave، اصلاح partial-save برای
+  همه‌ی فیلدهای lifecycle)، `duplicate_profile`، `delete_profile` با
+  tombstoneهای `profiles_deleted.json` (سقف ۵۰۰، حفظ sibling هم‌URL)،
+  `?test_selector=` و کش خلاصه‌ی پروفایل‌ها؛ در `src/store.mjs` هم
+  `saveProfilesGuarded` (رد overwrite خالی، نجات پروفایل‌های فقط-روی-دیسک)،
+  `saveOneProfile` و `stripDeletedProfiles`.
+- **اجرای استخراج** (`src/extract.mjs`): پورت `runBackendExtract` به‌صورت
+  تک‌پردازه‌ای روی همان فایل‌های JSON مشترک (`extract_queue.json`،
+  `extract_progress.json`، `extract_staging_<md5>.json`، سیگنال‌های توقف
+  سراسری/به‌ازای صف (با انقضای ۹۰۰ ثانیه‌ای)، `extract.lock`، گزارش‌های
+  `extract_report_<id>.json`):
+  حلقه‌ی لیست با evidence هر صفحه و پایان طبیعی (404/410، api-total،
+  api-end، cursor باسلام)، checkpoint مرحله‌ای و staging برای resume،
+  محافظ‌های empty-result/list-incomplete/shrinkage (paused خودکار)،
+  فاز دوم جزئیات (inline و two_stage) با budget زمانی، تلاش مجدد،
+  تشخیص موجودی از قیمت و OOS، و مقایسه‌ی زنده‌ی new/changed/removed.
+  رسیدن به سقف صفحات ثابت (pages>0) عین PHP «نقطه‌ی توقف» است نه پایان
+  قطعی؛ پایان کامل با auto یا سیگنال‌های طبیعی حاصل می‌شود.
+- **صف، کرون و SSE** (همان `extract.mjs`): سیگنال توقف (انقضای ۹۰۰ ثانیه‌ای
+  سراسری، override با resume)، صف FIFO درون‌پردازه‌ای به‌جای worker
+  صفحه‌ای PHP (پاسخ `backend_extract` به‌صورت started/queued)،
+  `poll_extract` با watchdog توقف و auto-resume، `extract_queue_status`
+  با sweep ردیف‌های بی‌حرکت و supersede، `extract_stop`/`extract_resume`،
+  `extract_report`، حذف/پاک‌سازی صف، `worker_status`، کرون واقعی
+  `?cron_run`/`action=cron_run` (auto-resume + استخراج پروفایل‌های
+  due بر اساس `syncConfig.interval`) و استریم‌های `?stream=1` و
+  `?detail_stream=1` و `?fetch_missing_stream` (با keepalive و گارد
+  shrinkage پیش از complete). بخش push به وو/باسلام و موتور اختصاصی
+  پرفروش‌های باسلام با برچسب صریح deferred مانده‌اند (گام‌های ۶ و ۷).
+- اصلاح کوچک compat صفحه‌بندی: حفظ پورت مبدأ در `buildPageUrlCustom`
+  (PHP پورت را حذف می‌کرد؛ برای URLهای پورت‌پیش‌فرض بی‌اثر است).
+- تست‌ها: ۱۳ تست تازه در `test/stage45.test.mjs` (واحدهای engines/parsers/
+  helpers/store + اجرای سرتاسری روی فروشگاه محلی جعلی: ذخیره، استخراج
+  مستقیم لیست+جزئیات، pollerها، هر سه SSE، کرون و resume)؛ مجموع ۷۰ تست.
+
+## باقی‌مانده — نقشه‌ی کل تبدیل (۸ گام؛ ۵ گام انجام شده، ۳ گام مانده)
 
 بک‌اند PHP حدود ۴۰۶ نقطه‌ی dispatch و ~۱٬۸۷۰ تابع دارد؛ UI حدود ۲۰۵
 اندپوینت fetch را صدا می‌زند. گام ۲ سطح «لود اولیه‌ی صفحه» را پوشش داد؛
@@ -179,13 +234,10 @@ assert دارد؛ قالب‌های `echo '<!DOCTYPE html>'` دیگری مثل �
 2. ~~گام ۲: لایه‌ی داده‌ی JSON + APIهای لود اولیه~~ ✅ انجام شده.
 3. ~~**احراز هویت و نشست** (`s4_access_*`، فضای اعضا، حضور روزانه)~~
    ✅ انجام شده (بالا را ببین).
-4. **CRUD پروفایل + موتور استخراج** (`save_profile` و دوستان،
-   `parse_products`، فال‌بک‌های باسلام/دیجی‌کالا/اسنپ‌شاپ/ترب/ایمالز،
-   `fetch_html_smart`، صفحه‌بندی و dedupe) + کلاینت سرویس رندر مرورگر
-   (`browser/` با Playwright در پروژه‌ی مبدأ از قبل Node است).
-5. **کران، صف‌ها و workerها** (`cron_run` واقعی، صف استخراج و پیام‌رسان،
-   checkpoint و resume/heartbeat) و **استریم‌های SSE** (`sync_stream` و
-   مانند آن)؛ beatهای گام ۲ در این گام به موتور واقعی وصل می‌شوند.
+4. ~~**CRUD پروفایل + موتور استخراج**~~ ✅ انجام شده (بالا را ببین؛
+   کلاینت سرویس رندر هم پورت شده و در پروژه‌ی مبدأ از قبل Node است).
+5. ~~**کران، صف‌ها و workerها** + **استریم‌های SSE**~~ ✅ انجام شده
+   (بالا را ببین؛ صف پیام‌رسان و `sync_stream` ماتریس در گام‌های ۶ و ۷).
 6. **همگام‌سازی ووکامرس** (ساخت/ویرایش محصول و تنوع‌ها) و **موتورهای
    ماتریس سینک** (build/fix/reprice بر اساس fingerprint گام ۲).
 7. **باسلام و اعلان‌ها**: سفارش‌ها، گفتگوها، عملیات کاتالوگ، پیام‌رسان‌ها
@@ -195,7 +247,7 @@ assert دارد؛ قالب‌های `echo '<!DOCTYPE html>'` دیگری مثل �
    باسلام، Third-Party Shop Explorer، واجد شرایط سفارش، فروشگاه مستقل —
    و در پایان پورت `?selftest=1` به ماژول تست Node و حذف پروکسی گذار.
 
-> برآورد مرحله: با این قدم‌بندی، **۵ گام** تا برابری کامل مانده است.
+> برآورد مرحله: با این قدم‌بندی، **۳ گام** تا برابری کامل مانده است.
 > اگر ترتیب اولویت عوض شود (مثلاً اول باسلام/پیام‌رسان‌ها و بعد استخراج)
 > تعداد گام‌ها فرق می‌کند، ولی حجم کل کار — حدود صدها اندپوینت — ثابت
 > می‌ماند؛ معیار هر گام همان تست‌های برابری و پاسخ صریح 501 برای

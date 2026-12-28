@@ -217,11 +217,6 @@ export async function getInternalExtractFeedback(store) {
   return { ok: true, deferred: true, reason: 'extract_engine_not_migrated_yet' };
 }
 
-export async function getCronRunDeferred(store, version) {
-  await store.recordBeat('cron_run');
-  return { ok: true, deferred: true, reason: 'cron_engine_not_migrated_yet', version };
-}
-
 export async function getOpsFeedback(store, version, { repair = false } = {}) {
   await store.recordBeat('ops');
   const profiles = await store.loadProfiles();

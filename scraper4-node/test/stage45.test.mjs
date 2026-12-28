@@ -1,0 +1,395 @@
+// Stage 4/5 tests: extraction engine units (engines/parsers/extract
+// helpers), profile CRUD + tombstones (store/profiles), and end-to-end
+// runs against a tiny local fake shop (backend_extract direct run,
+// pollers, queue status, SSE streams, cron tick, resume).
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer as createShopServer } from 'node:http';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { createServer } from '../server.mjs';
+import { productKey } from '../src/compat/productKey.mjs';
+import { extractPriceNum } from '../src/compat/text.mjs';
+import {
+  extractCountValidProducts,
+  extractMergeDetail,
+  extractNormalizeDetailSelectors,
+  extractShouldBlockShrinkage,
+  galleryNormalizeCfg,
+  normalizeDetailExtractMode,
+  normalizeExtractionEngine,
+} from '../src/engines.mjs';
+import { parseListByEngine } from '../src/parsers.mjs';
+import {
+  detailStockFromPrice,
+  extractListEvidenceIdentity,
+  extractListEvidenceSummary,
+  extractLiveCompare,
+  extractPrevMap,
+  extractResumePhase,
+} from '../src/extract.mjs';
+import { createStore } from '../src/store.mjs';
+
+// ------------------------------------------------------------ fake shop
+
+const LIST_PAGE_1 = `<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div class="card"><a href="/item/1"><img src="/img1.jpg"></a><h3 class="name">محصول یک</h3><span class="price">10,000</span></div>
+<div class="card"><a href="/item/2"><img src="/img2.jpg"></a><h3 class="name">محصول دو</h3><span class="price">20,000</span></div>
+</body></html>`;
+
+const LIST_PAGE_2 = `<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div class="card"><a href="/item/3"><img src="/img3.jpg"></a><h3 class="name">محصول سه</h3><span class="price">30,000</span></div>
+</body></html>`;
+
+function itemHtml(n, price) {
+  return `<!doctype html><html><head><meta charset="utf-8">
+<title>item ${n}</title></head><body>
+<img class="wp-post-image" src="/img${n}.jpg">
+<span class="price">${price}</span>
+<div class="short-description">توضیح کوتاه ${n}</div>
+<table class="shop_attributes">
+<tr><th>وزن</th><td>250 گرم</td></tr>
+<tr><th>رنگ</th><td>قرمز</td></tr>
+</table>
+</body></html>`;
+}
+
+const ITEM_PRICES = { 1: '11,500', 2: '21,000', 3: '31,000' };
+
+function startShop() {
+  const shop = createShopServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://localhost');
+    if (u.pathname === '/shop') {
+      const page = Math.max(1, parseInt(u.searchParams.get('page') || '1', 10) || 1);
+      if (page === 1) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(LIST_PAGE_1); }
+      if (page === 2) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(LIST_PAGE_2); }
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      return res.end('not found');
+    }
+    const m = /^\/item\/(\d)$/.exec(u.pathname);
+    if (m && ITEM_PRICES[m[1]]) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(itemHtml(m[1], ITEM_PRICES[m[1]]));
+    }
+    if (/^\/img\d\.jpg$/.test(u.pathname)) {
+      res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+      return res.end(Buffer.from([0xff, 0xd8, 0xff]));
+    }
+    res.writeHead(404);
+    res.end('nf');
+  });
+  return new Promise((resolve) => {
+    shop.listen(0, '127.0.0.1', () => resolve({ shop, base: `http://127.0.0.1:${shop.address().port}` }));
+  });
+}
+
+// ------------------------------------------------------------ unit tests
+
+test('engines: normalizeExtractionEngine aliases', () => {
+  assert.equal(normalizeExtractionEngine('browser'), 'playwright');
+  assert.equal(normalizeExtractionEngine('reader'), 'jina');
+  assert.equal(normalizeExtractionEngine('digikala'), 'digikala_api');
+  assert.equal(normalizeExtractionEngine('basalam'), 'basalam_api');
+  assert.equal(normalizeExtractionEngine('weird'), 'selectors');
+  assert.equal(normalizeDetailExtractMode('inline'), 'inline');
+  assert.equal(normalizeDetailExtractMode('bogus'), 'two_stage');
+});
+
+test('engines: gallery cfg clamp + detail selector normalization', () => {
+  const g = galleryNormalizeCfg({ mode: 'auto', max: 999 });
+  assert.equal(g.enabled, true);
+  assert.equal(g.max, 30);
+  assert.equal(galleryNormalizeCfg({ mode: 'off' }).enabled, false);
+  const ds = extractNormalizeDetailSelectors({
+    price: { enabled: true, selector: '.p' },
+    sku: { enabled: false, selector: '.s' },
+    brand: '.b',
+    weight: '  ',
+  });
+  assert.deepEqual(ds, { price: '.p', brand: '.b' });
+});
+
+test('engines: merge detail carries fields, count valid, shrinkage guard', () => {
+  const merged = extractMergeDetail(
+    { title: 'T', price: '100', shortDesc: '' },
+    { title: 'T', price: '90', shortDesc: 'desc', sku: 'S1', weight: '100 گرم' },
+  );
+  assert.equal(merged.price, '100');
+  assert.equal(merged.shortDesc, 'desc');
+  assert.equal(merged.sku, 'S1');
+  assert.equal(extractCountValidProducts([['a', { title: 'x', price: '5' }], ['b', { title: '', price: '5' }]]), 1);
+  assert.equal(extractShouldBlockShrinkage(100, 0, {}).blocked, true);
+  assert.equal(extractShouldBlockShrinkage(100, 100, {}).blocked, false);
+  assert.equal(extractShouldBlockShrinkage(10, 9, {}).blocked, false);
+  assert.equal(extractShouldBlockShrinkage(100, 50, { incomplete: true }).blocked, true);
+});
+
+test('parsers: parseListByEngine with selectors', () => {
+  const sel = { container: '.card', title: '.name', price: '.price', link: 'a', image: 'img' };
+  const { rows, usedEngine } = parseListByEngine(LIST_PAGE_1, 'http://shop.test/shop', sel, 'selectors');
+  assert.equal(usedEngine, 'selectors');
+  const list = Object.values(rows);
+  assert.equal(list.length, 2);
+  const first = list.find((p) => String(p.title).includes('یک'));
+  assert.ok(first);
+  assert.equal(first.link, 'http://shop.test/item/1');
+  assert.equal(extractPriceNum(first.price), 10000);
+});
+
+test('extract helpers: prevMap, live compare, stock, resume phase, identity', () => {
+  const pairs = extractPrevMap({ products: [['a', { title: 'A', price: '100' }], ['b', { title: 'B', price: '200' }]] });
+  assert.equal(pairs.b.price, '200');
+  const flat = extractPrevMap({ products: { a: { title: 'A', price: '1' } } });
+  assert.equal(flat.a.title, 'A');
+
+  const cmp = extractLiveCompare(
+    { a: { title: 'A', price: '100' }, c: { title: 'C', price: '50' } },
+    { a: { title: 'A', price: '100' }, b: { title: 'B', price: '200' } },
+  );
+  assert.equal(cmp.new, 1);
+  assert.equal(cmp.unchanged, 1);
+  assert.equal(cmp.price_changed, 0);
+  assert.equal(cmp.removed, 1);
+  assert.equal(cmp.gone_from_site, 1);
+
+  assert.equal(detailStockFromPrice({ price: '100' }, true), true);
+  assert.equal(detailStockFromPrice({ price: '' }, true), false);
+  assert.equal(detailStockFromPrice({ price: '100' }, false), null);
+
+  assert.equal(extractResumePhase({ _extract_stage: 'list' }), 'list');
+  assert.equal(extractResumePhase({ _extract_stage: 'detail' }), 'detail');
+  assert.equal(extractResumePhase({}), 'all');
+  assert.equal(extractResumePhase({ _extract_stage: 'stopped', _extract_resume_phase: 'detail' }), 'detail');
+
+  assert.equal(extractListEvidenceIdentity({ link: 'https://x.ir/p/dkp-123?c=1' }).id, 'dkp-123');
+  assert.equal(extractListEvidenceIdentity({ link: 'https://x.ir/a/', sku: 'S9' }).id, 'S9');
+  const prod = { link: 'https://x.ir/a/1', title: 'T', price: '5' };
+  assert.equal(extractListEvidenceIdentity(prod).id, productKey(prod));
+
+  const summary = extractListEvidenceSummary(
+    [{ page: 1, ok: true }, { page: 2, ok: true }],
+    new Set(['a']), new Set(['u']), new Set(['i']),
+    'natural_end', true, 0, true,
+  );
+  assert.equal(summary.complete, true);
+  assert.equal(summary.pages_ok, 2);
+});
+
+test('store: tombstones strip deleted profiles and refuse empty overwrite', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-stage45-store-'));
+  try {
+    const st = createStore(dir);
+    const r1 = await st.saveProfilesGuarded({ k1: { url: 'https://a.ir/1', name: 'A' }, k2: { url: 'https://b.ir/2', name: 'B' } });
+    assert.equal(r1.ok, true);
+    const entry = st.profileSummaryEntry('k1', { url: 'https://a.ir/1', name: 'A', products: [1, 2] });
+    assert.equal(entry.key, 'k1');
+    assert.equal(entry.productCount, 2);
+
+    await st.markProfileDeleted('k1', 'https://a.ir/1');
+    assert.equal(await st.isProfileDeleted('k1'), true);
+    const stripped = st.stripDeletedProfiles({ k1: {}, k2: {} }, { k1: 123 });
+    assert.deepEqual(Object.keys(stripped), ['k2']);
+    const loaded = await st.loadProfiles();
+    assert.deepEqual(Object.keys(loaded), ['k2']);
+
+    const refused = await st.saveProfilesGuarded({});
+    assert.equal(refused.ok, false);
+
+    await st.clearProfileDeleted('k1', 'https://a.ir/1');
+    assert.equal(await st.isProfileDeleted('k1'), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ------------------------------------------------------------ integration
+
+let server;
+let base;
+let dataDir;
+let shop;
+let shopBase;
+let profileKeySaved = null;
+const savedProxyOrigin = process.env.S4_PHP_ORIGIN;
+delete process.env.S4_PHP_ORIGIN;
+
+before(async () => {
+  ({ shop, base: shopBase } = await startShop());
+  dataDir = await mkdtemp(join(tmpdir(), 's4-stage45-'));
+  server = createServer({ dataDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+  await new Promise((resolve) => shop.close(resolve));
+  if (savedProxyOrigin !== undefined) process.env.S4_PHP_ORIGIN = savedProxyOrigin;
+  await rm(dataDir, { recursive: true, force: true });
+});
+
+async function postForm(fields, path = '/') {
+  const fd = new FormData();
+  for (const [key, value] of Object.entries(fields)) {
+    fd.append(key, typeof value === 'string' ? value : JSON.stringify(value));
+  }
+  const res = await fetch(base + path, { method: 'POST', body: fd });
+  return { status: res.status, body: await res.json() };
+}
+
+async function getJson(path) {
+  const res = await fetch(base + path);
+  return { status: res.status, body: await res.json() };
+}
+
+async function getText(path) {
+  const res = await fetch(base + path);
+  return { status: res.status, text: await res.text() };
+}
+
+const SELECTORS = { container: '.card', title: '.name', price: '.price', link: 'a', image: 'img' };
+const DETAIL_SELECTORS = { price: '.price', shortDesc: '.short-description', specs: 'table.shop_attributes' };
+
+test('save_profile creates a profile and rejects invalid URLs', async () => {
+  const bad = await postForm({ action: 'save_profile', url: 'not-a-url' });
+  assert.equal(bad.body.ok, false);
+
+  const saved = await postForm({
+    action: 'save_profile',
+    url: `${shopBase}/shop`,
+    name: 'فروشگاه تست',
+    selectors: SELECTORS,
+    detailSelectors: DETAIL_SELECTORS,
+    detailExtractMode: 'two_stage',
+    extractionEngine: 'selectors',
+    pages: '0',
+    pagType: 'query_page',
+    pagVal: 'page',
+    syncConfig: { enabled: true, interval: 0 },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.ok, true);
+  assert.ok(saved.body.key);
+  profileKeySaved = saved.body.key;
+});
+
+test('backend_extract direct run extracts list + detail into the profile', async () => {
+  const run = await postForm({
+    action: 'backend_extract',
+    profile_key: profileKeySaved,
+    phase: 'all',
+    direct: '1',
+    pages: '0',
+  });
+  assert.equal(run.body.ok, true);
+  assert.equal(run.body.extracted, 3);
+  assert.equal(run.body.products_saved, true);
+
+  const poll = await getJson('/?poll_extract=1');
+  assert.equal(poll.body.done, true);
+  assert.equal(poll.body.extracted, 3);
+
+  const profiles = JSON.parse(await readFile(join(dataDir, 'profiles.json'), 'utf8'));
+  const prof = profiles[profileKeySaved];
+  assert.ok(prof);
+  assert.equal(prof.products.length, 3);
+  const first = prof.products.map((e) => e[1]).find((p) => String(p.title).includes('یک'));
+  assert.ok(first);
+  // Detail price (11,500) replaced the list price (10,000).
+  assert.equal(extractPriceNum(first.price), 11500);
+  assert.ok(first.specs && String(first.specs).length > 0);
+  assert.ok(first._detail_cycle);
+
+  // Queue status + report.
+  const qs = await getJson('/?extract_queue_status=1');
+  assert.equal(qs.body.ok, true);
+  const doneRow = qs.body.entries.find((e) => e.profile_key === profileKeySaved && e.status === 'done');
+  assert.ok(doneRow);
+  const rep = await getJson(`/?extract_report=1&queue_id=${encodeURIComponent(doneRow.id)}`);
+  assert.equal(rep.body.ok, true);
+  assert.equal(rep.body.report.extracted, 3);
+
+  const ws = await getJson('/?worker_status=1');
+  assert.equal(ws.body.ok, true);
+  assert.ok('queue' in ws.body);
+});
+
+test('SSE: ?stream=1 emits product/page_done/complete', async () => {
+  const qs = new URLSearchParams({
+    stream: '1',
+    url: `${shopBase}/shop`,
+    pages: '10',
+    selectors: JSON.stringify(SELECTORS),
+    extractionEngine: 'selectors',
+    pagType: 'query_page',
+    pagVal: 'page',
+  });
+  const { status, text } = await getText(`/?${qs}`);
+  assert.equal(status, 200);
+  assert.ok(text.includes('event: product'));
+  assert.ok(text.includes('event: page_done'));
+  assert.ok(text.includes('event: complete'));
+  assert.ok(text.includes('محصول یک') || text.includes('item/1'));
+});
+
+test('SSE: ?detail_stream=1 and fetch_missing_stream enrich products', async () => {
+  const profiles = JSON.parse(await readFile(join(dataDir, 'profiles.json'), 'utf8'));
+  const firstKey = profiles[profileKeySaved].products[0][0];
+  const qs = new URLSearchParams({
+    detail_stream: '1',
+    keys: firstKey,
+    detailSelectors: JSON.stringify({ price: '.price', shortDesc: '.short-description' }),
+    urlMap: JSON.stringify({ [firstKey]: `${shopBase}/item/1` }),
+  });
+  const ds = await getText(`/?${qs}`);
+  assert.equal(ds.status, 200);
+  assert.ok(ds.text.includes('event: detail_extracted'));
+  assert.ok(ds.text.includes('event: detail_complete'));
+
+  // fetch_missing_stream is SSE: read the raw event stream.
+  const fd = new FormData();
+  fd.append('action', 'fetch_missing_stream');
+  fd.append('items', JSON.stringify([{ key: firstKey, link: `${shopBase}/item/1`, title: 'محصول یک' }]));
+  const res = await fetch(base + '/', { method: 'POST', body: fd });
+  const text = await res.text();
+  assert.ok(text.includes('event: missing_done'));
+  assert.ok(text.includes('event: fetch_complete'));
+});
+
+test('cron_run extracts due profiles (interval elapsed)', async () => {
+  const { status, body } = await getJson('/?cron_run=1');
+  assert.equal(status, 200);
+  assert.equal(body.ok, true);
+  const results = body.profile_extraction?.results ?? body.profiles ?? [];
+  assert.equal(results.length, 1);
+  assert.equal(results[0].status, 'extracted');
+});
+
+test('profile CRUD: duplicate, delete, test_selector', async () => {
+  const dup = await postForm({ action: 'duplicate_profile', source_key: profileKeySaved });
+  assert.equal(dup.body.ok, true);
+  assert.ok(dup.body.key);
+  assert.notEqual(dup.body.key, profileKeySaved);
+
+  const loadDup = await getJson(`/?load_profile=${encodeURIComponent(dup.body.key)}`);
+  assert.equal(loadDup.body.ok, true);
+
+  const del = await postForm({ action: 'delete_profile', key: dup.body.key });
+  assert.equal(del.body.ok, true);
+  const loadGone = await getJson(`/?load_profile=${encodeURIComponent(dup.body.key)}`);
+  assert.equal(loadGone.body.ok, false);
+
+  const ts = await getJson(`/?test_selector=${encodeURIComponent(`${shopBase}/shop`)}&type=text&selector=${encodeURIComponent('.name')}`);
+  assert.equal(ts.body.ok, true);
+  assert.ok(ts.body.count >= 1);
+});
+
+test('extract_resume prepares a resume run for a completed profile', async () => {
+  const { status, body } = await getJson(`/?extract_resume=1&profile_key=${encodeURIComponent(profileKeySaved)}`);
+  assert.equal(status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.started, true);
+});

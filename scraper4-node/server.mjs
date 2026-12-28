@@ -18,6 +18,15 @@
 //     users/sessions with bcrypt passwords, login page, role gate,
 //     member workspace, attendance/popular member APIs, app-shell
 //     service worker, mutation guard;
+//   * stage 4: profile CRUD (src/profiles.mjs: save/duplicate/delete/
+//     test_selector with tombstones + summary cache) and the
+//     extraction engine (src/extract.mjs over src/dom.mjs,
+//     src/engines.mjs, src/parsers.mjs, src/fetch.mjs, src/detail.mjs):
+//     backend_extract list+detail runs with staging/checkpoints,
+//     shrinkage guards and live compare reports;
+//   * stage 5: extract queue + stop signals, auto-resume, cron tick
+//     (?cron_run), worker_status, and the SSE streams (?stream=1,
+//     ?detail_stream=1, ?fetch_missing_stream);
 //   * exposes the ported compat helpers under /api/compat/*;
 //   * proxies to a legacy PHP origin when S4_PHP_ORIGIN is set, so the
 //     not-yet-migrated endpoints keep working through the Node front
@@ -47,10 +56,16 @@ import { applyThemeToHtml, themeFromCookieHeader } from './src/theme.mjs';
 import { createStore } from './src/store.mjs';
 import { saveConnections } from './src/connections.mjs';
 import { AccessManager, defaultAccessCookieName } from './src/access.mjs';
+import { createExtractService } from './src/extract.mjs';
+import {
+  handleDeleteProfile,
+  handleDuplicateProfile,
+  handleSaveProfile,
+  handleTestSelector,
+} from './src/profiles.mjs';
 import {
   getCodeAutoUpdate,
   getCodeUpdateStatus,
-  getCronRunDeferred,
   getCronVisualPulse,
   getInternalCronFeedback,
   getInternalExtractFeedback,
@@ -244,6 +259,11 @@ function handleHealth(res, dataDir) {
       'load_profile',
       'profile_summaries_embedded',
       'initial_status_pollers',
+      'profile_crud',
+      'extraction_engine',
+      'extract_queue',
+      'cron_tick',
+      'sse_streams',
     ],
     dataDir,
     proxyOrigin: process.env.S4_PHP_ORIGIN || '',
@@ -274,7 +294,7 @@ const COMPAT_ROUTES = {
 
 // Stage-2 GET endpoints the preserved UI polls while loading/idling.
 // Returns true when the request was handled.
-async function handleStage2Get(store, q, res) {
+async function handleStage2Get(store, q, res, extract) {
   const disk = await diskMeta();
   if (q.has('load_profile')) {
     sendJson(res, 200, await getLoadProfile(store, q.get('load_profile')));
@@ -314,7 +334,8 @@ async function handleStage2Get(store, q, res) {
     return true;
   }
   if (q.has('cron_run')) {
-    sendJson(res, 200, await getCronRunDeferred(store, LEGACY_VERSION));
+    await store.recordBeat('cron_run');
+    sendJson(res, 200, await extract.cronTick());
     return true;
   }
   if (q.has('php_runtime_status')) {
@@ -327,6 +348,64 @@ async function handleStage2Get(store, q, res) {
   }
   if (q.get('procurement_eligibility_api') === 'capabilities') {
     sendJson(res, 200, procurementCapabilities());
+    return true;
+  }
+  return false;
+}
+
+// Stage-4/5 GET endpoints: SSE streams, extract pollers, queue admin,
+// stop/resume and the test_selector probe.  Returns true when handled.
+async function handleExtractGet(extract, q, res) {
+  if (q.has('stream')) {
+    await extract.handleListStream(res, q);
+    return true;
+  }
+  if (q.has('detail_stream')) {
+    await extract.handleDetailStream(res, q, Object.fromEntries(q));
+    return true;
+  }
+  if (q.has('fetch_missing_stream')) {
+    await extract.handleFetchMissingStream(res, Object.fromEntries(q));
+    return true;
+  }
+  if (q.has('test_selector')) {
+    sendJson(res, 200, await handleTestSelector(q));
+    return true;
+  }
+  if (q.get('action') === 'backend_extract') {
+    sendJson(res, 200, await extract.backendExtract({}, q));
+    return true;
+  }
+  if (q.has('poll_extract')) {
+    sendJson(res, 200, await extract.pollExtract());
+    return true;
+  }
+  if (q.has('extract_queue_status')) {
+    sendJson(res, 200, await extract.queueStatus());
+    return true;
+  }
+  if (q.has('worker_status')) {
+    sendJson(res, 200, await extract.workerStatus());
+    return true;
+  }
+  if (q.has('extract_report')) {
+    sendJson(res, 200, await extract.extractReport(q.get('queue_id')));
+    return true;
+  }
+  if (q.has('extract_queue_delete')) {
+    sendJson(res, 200, await extract.queueDelete(q.get('queue_id')));
+    return true;
+  }
+  if (q.has('extract_queue_clear_done')) {
+    sendJson(res, 200, await extract.queueClearDone());
+    return true;
+  }
+  if (q.has('extract_stop')) {
+    sendJson(res, 200, await extract.requestStop(q.get('queue_id') || ''));
+    return true;
+  }
+  if (q.has('extract_resume')) {
+    sendJson(res, 200, await extract.extractResume({}, q));
     return true;
   }
   return false;
@@ -406,6 +485,7 @@ function proxyRaw(req, res, origin, body) {
 export function createServer(options = {}) {
   const dataDir = options.dataDir || process.env.S4_DATA_DIR || HERE;
   const store = createStore(dataDir);
+  const extract = createExtractService(store);
   const access = new AccessManager({
     dataDir,
     store,
@@ -447,7 +527,7 @@ export function createServer(options = {}) {
     return null;
   }
 
-  return createHttpServer(async (req, res) => {
+  const server = createHttpServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
       const pathname = url.pathname;
@@ -496,7 +576,12 @@ export function createServer(options = {}) {
 
       // Stage-2 GET pollers (page-path query endpoints).
       if (req.method === 'GET' && isPagePath) {
-        if (await handleStage2Get(store, q, res)) return;
+        if (await handleStage2Get(store, q, res, extract)) return;
+      }
+
+      // Stage-4/5 GET endpoints (SSE streams + extract pollers).
+      if (req.method === 'GET' && isPagePath) {
+        if (await handleExtractGet(extract, q, res)) return;
       }
 
       // Stage-2 POST endpoints on the page path.  The body is buffered
@@ -527,6 +612,45 @@ export function createServer(options = {}) {
         if (action === 'save_connections') {
           const result = await saveConnections(store, fields);
           return sendJson(res, result.status, result.payload);
+        }
+        // Stage 4: profile CRUD.
+        if (action === 'save_profile') {
+          const result = await handleSaveProfile(store, fields);
+          return sendJson(res, result.status, result.payload);
+        }
+        if (action === 'duplicate_profile') {
+          const result = await handleDuplicateProfile(store, fields);
+          return sendJson(res, result.status, result.payload);
+        }
+        if (action === 'delete_profile') {
+          const result = await handleDeleteProfile(store, fields);
+          return sendJson(res, result.status, result.payload);
+        }
+        // Stage 4/5: extraction engine + queue admin.
+        if (action === 'backend_extract') {
+          return sendJson(res, 200, await extract.backendExtract(fields, q));
+        }
+        if (action === 'extract_resume') {
+          return sendJson(res, 200, await extract.extractResume(fields, q));
+        }
+        if (action === 'extract_stop') {
+          return sendJson(res, 200, await extract.requestStop(String(fields.queue_id ?? q.get('queue_id') ?? '')));
+        }
+        if (action === 'extract_queue_delete') {
+          return sendJson(res, 200, await extract.queueDelete(fields.queue_id ?? q.get('queue_id')));
+        }
+        if (action === 'extract_queue_clear_done') {
+          return sendJson(res, 200, await extract.queueClearDone());
+        }
+        if (action === 'cron_run') {
+          await store.recordBeat('cron_run');
+          return sendJson(res, 200, await extract.cronTick());
+        }
+        if (q.has('detail_stream')) {
+          return extract.handleDetailStream(res, q, fields);
+        }
+        if (action === 'fetch_missing_stream' || 'fetch_missing_stream' in fields) {
+          return extract.handleFetchMissingStream(res, fields);
         }
         if (action === 'sync_matrix_status' || q.has('sm_live_status')) {
           return sendJson(res, 200, await getSyncMatrixStatus(store));
@@ -570,6 +694,9 @@ export function createServer(options = {}) {
       res.destroy(err);
     }
   });
+  server.extractService = extract;
+  server.store = store;
+  return server;
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
