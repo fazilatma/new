@@ -1,0 +1,257 @@
+{
+  "snapshot": "scraper4-node server settings (reloaded instance), captured read-only",
+  "captured_at_utc": "2026-12-28T10:44-10:47Z",
+  "captured_at_unix": 1798454668,
+  "source": "http://45.140.229.74:3000",
+  "app_version": "10.792",
+  "disk_sha": "9d7987f2379b",
+  "redaction": "Secret VALUES are intentionally NOT copied into this repository (git). Only presence flags (has_*) and non-secret settings are stored. Files on the server that contain secrets: connections.json (WooCommerce keys, Basalam shop tokens), ai_providers.json (AI API keys, 13 entries), .versioncheck.json (update config, 13 keys; token_configured=false at capture). For a full restorable copy, export a backup from the admin panel (backup_export with sections) and keep it private/offline.",
+  "health": {
+    "runtime_health": { "ok": true, "version": "10.792", "sapi": "node" },
+    "profiles_count": 11,
+    "profiles_corrupt": false,
+    "ops_feedback_healthy": false,
+    "ops_note": "ops/internal feedback endpoints are legacy stubs (persistent_worker_not_migrated_yet / node_cron_not_migrated_yet / extract_engine_not_migrated_yet). Authoritative live state is worker_status + queues_overview + poll_extract, which were healthy (extract lanes limit=2).",
+    "code_update_status": {
+      "version": "10.792", "disk_version": "10.792", "auto_update": true, "auto_interval_sec": 120,
+      "source": "fazilatma/new@arena/5c1ba61d-new", "branches": ["arena/5c1ba61d-new"],
+      "pinned_branch": "", "token_configured": false, "admin": false, "deploy_php_required": false
+    }
+  },
+  "connections_masked": {
+    "woocommerce": {
+      "configured": true, "enabled": true, "store_url": "https://sabashopping.ir",
+      "has_consumer_key": true, "has_consumer_secret": true, "sync_mode": "api"
+    },
+    "wordpress": {
+      "site_url": "https://sabashopping.ir", "username": "",
+      "has_app_password": false, "has_password": false,
+      "auth_mode": "woocommerce_keys", "configured": true,
+      "note": "No WP application password set; WP REST plugin management falls back to WooCommerce keys."
+    },
+    "storefront": {
+      "enabled": true, "always_on": true, "root_active": true,
+      "shop_title": "فروشگاه آنلاین", "products_per_page": 20, "currency_symbol": "تومان",
+      "scraper_code_set": false, "admin_paths": ["/admin", "/scraper", "/index.html"]
+    },
+    "bridge": { "secret_set": false, "orders_total": 0, "orders_pending": 0, "orders_paid": 0, "last_order_at": 0 },
+    "payment_adapters": [
+      { "id": "zarinpal", "enabled": false, "ready": false, "bridge_url": "" },
+      { "id": "zibal", "enabled": false, "ready": false, "bridge_url": "" },
+      { "id": "torobpay", "enabled": false, "ready": false, "bridge_url": "" },
+      { "id": "digipay", "enabled": false, "ready": false, "bridge_url": "" }
+    ],
+    "destinations_configured": {
+      "woo": true,
+      "basalam_shop_ids": [735703, 1211728, 710223, 1730309, 1732163]
+    }
+  },
+  "backup_sections_inventory": [
+    { "id": "profiles_cfg", "exists": true, "bytes": 1793499, "count": 11 },
+    { "id": "profiles_products", "exists": true, "bytes": 1404126, "count": 1086 },
+    { "id": "ai_providers", "exists": true, "bytes": 877546, "count": 13, "secret_values": "not copied" },
+    { "id": "ai_votes", "exists": true, "bytes": 133586, "count": 10 },
+    { "id": "ai_keystate", "exists": true, "bytes": 2416, "count": 14 },
+    { "id": "conn_main", "exists": true, "bytes": 17893, "count": 63, "secret_values": "not copied" },
+    { "id": "conn_remote_map", "exists": true, "bytes": 83, "count": 1 },
+    { "id": "conn_sync", "exists": true, "bytes": 4403, "count": 21 },
+    { "id": "cat_learning", "exists": false, "bytes": 0, "count": 0 },
+    { "id": "cat_attempts", "exists": false, "bytes": 0, "count": 0 },
+    { "id": "cat_names", "exists": false, "bytes": 0, "count": 0 },
+    { "id": "q_extract", "exists": true, "bytes": 3808, "count": 1 },
+    { "id": "q_bsl", "exists": false, "bytes": 0, "count": 0 },
+    { "id": "q_woo", "exists": false, "bytes": 0, "count": 0 },
+    { "id": "ar_rules", "exists": false, "bytes": 0, "count": 0 },
+    { "id": "ar_state", "exists": false, "bytes": 0, "count": 0 },
+    { "id": "ar_log", "exists": false, "bytes": 0, "count": 0 },
+    { "id": "sys_update", "exists": true, "bytes": 559, "count": 13, "secret_values": "not copied" },
+    { "id": "sys_backupcfg", "exists": false, "bytes": 0, "count": 0 },
+    { "id": "sys_backuplog", "exists": true, "bytes": 1422, "count": 5 },
+    { "id": "auto_jobs", "exists": true, "bytes": 2, "count": 0 },
+    { "id": "procurement", "exists": true, "bytes": 491, "count": 5 },
+    { "id": "auto_stamp", "exists": true, "bytes": 28762, "count": 65 }
+  ],
+  "profiles": [
+    {
+      "key": "avandprinter.com_product_category_D9_82_D8_B7_D8_B9_D8_A7_D8_AA_D9_85_D8_A7_D8_B4_DB_8C_D9_86_D9_87_D8_A7_DB_8C_D8_A7_D8_AF_D8_A7_D8_B1_DB_8C",
+      "name": "آوند پرینتر (قطعات ماشین های اداری)",
+      "url": "https://avandprinter.com/product-category/%D9%82%D8%B7%D8%B9%D8%A7%D8%AA-%D9%85%D8%A7%D8%B4%DB%8C%D9%86-%D9%87%D8%A7%DB%8C-%D8%A7%D8%AF%D8%A7%D8%B1%DB%8C/page/1/",
+      "pages": 60, "pagType": "path_pattern", "pagVal": "/page/{page}/",
+      "extractionEngine": "selectors",
+      "selectors": { "container": "div.product-item-container-shop", "title": "a", "price": "bdi", "link": "a", "image": "img.attachment-thumbnail.size-thumbnail.wp-post-image" },
+      "detailSelectors_enabled": { "shortDesc": "i.icon", "category": "div.accordion-body p", "variations": "ul.list-unstyled" },
+      "gallery": { "mode": "off", "enabled": false },
+      "titleSuffix": "(کد:۳)", "priceMode": "percent", "priceVal": 30, "roundPrice": "1000", "minPrice": 10000,
+      "syncConfig": { "enabled": true, "interval": 43200, "target": "bsl", "actionBasis": "matrix" },
+      "bslCategoryId": 231, "bslFallbackCatIds": [246, 229, 230, 228, 234], "wooCategoryId": 0,
+      "counts_at_capture": { "total": 1086, "priced": 922, "no_price": 164, "with_image": 1085, "no_image": 1, "gallery": 213, "variations": 213, "linked": 1086, "ready": 921, "stock_unknown": 1086 },
+      "extract_state_at_capture": { "stage": "detail", "list_saved_count": 1086, "list_complete": true, "list_stop": "http_terminal_404_page_56", "detail_done": 279, "detail_total": 1086 }
+    },
+    {
+      "key": "avandprinter.com_product_category_d9_85_d9_88_d8_a7_d8_af_d9_85_d8_b5_d8_b1_d9_81_db_8c",
+      "name": "آوند پرینتر (مواد مصرفی پرینتر)",
+      "url": "https://avandprinter.com/product-category/%d9%85%d9%88%d8%a7%d8%af-%d9%85%d8%b5%d8%b1%d9%81%db%8c/",
+      "pages": 60, "pagType": "next_selector", "pagVal": "a.next",
+      "extractionEngine": "selectors",
+      "selectors": { "container": "li.col-xl-3.col-lg-4.col-md-6", "title": "h3", "price": "bdi", "link": "img.attachment-thumbnail.size-thumbnail.wp-post-image", "image": "img.attachment-thumbnail.size-thumbnail.wp-post-image" },
+      "detailSelectors_enabled": { "shortDesc": "i.icon", "category": "div.accordion-body p", "variations": "ul.list-unstyled" },
+      "gallery": { "mode": "off", "enabled": false },
+      "titleSuffix": "(کد:۴)", "priceMode": "percent", "priceVal": 30, "roundPrice": "1000", "minPrice": 10000,
+      "syncConfig": { "enabled": true, "interval": 10800, "target": "bsl", "actionBasis": "matrix" },
+      "bslCategoryId": 231, "bslFallbackCatIds": [], "wooCategoryId": 0,
+      "counts_at_capture": { "total": 0 },
+      "extract_state_at_capture": { "historical_detail_total": 1182, "retire_pending": "present (ناموجود شد / بدون قیمت entries)" }
+    },
+    {
+      "key": "www.mantoopatris.com_product",
+      "name": "مانتو پاتریس",
+      "url": "https://www.mantoopatris.com/product?keyword=&price_from=&price_to=&order=new&stock=1",
+      "pages": 70, "pagType": "query_page", "pagVal": "",
+      "extractionEngine": "heuristic",
+      "selectors": { "container": "article.product-card.jina-product", "title": "", "price": "div.price.product-price.productPrice__new", "link": "h2.product-title.title", "image": "img.product-image" },
+      "detailSelectors_enabled": { "price": ".text-bold", "shortDesc": "div.accordion-body.product-des", "longDesc": "div.woocommerce-Tabs-panel--description", "sku": "span.sku", "category": "h1.title", "tags": "span.tagged_as a", "stock": "p.stock", "brand": ".product_meta .brand", "variations": "ul.list-unstyled" },
+      "gallery": { "mode": "off", "enabled": false },
+      "titleSuffix": "(کد:۱)", "priceMode": "percent", "priceVal": 30, "roundPrice": "1000", "minPrice": 10000,
+      "syncConfig": { "enabled": true, "interval": 43200, "target": "bsl", "actionBasis": "matrix" },
+      "bslCategoryId": 37, "bslFallbackCatIds": [3, 1118, 321, 318], "wooCategoryId": 0,
+      "counts_at_capture": { "total": 0 },
+      "extract_state_at_capture": { "historical_list_saved_count": 814, "historical_list_page_ok": 40, "historical_detail_total": 813, "historical_detail_done": 0, "last_guard": "stopped_before_api_total" }
+    },
+    {
+      "key": "snappshop.ir_category_8",
+      "name": "اسنپ شاپ- کیف زنانه (8)",
+      "url": "https://snappshop.ir/category/8",
+      "pages": 60, "pagType": "query_page", "pagVal": "",
+      "extractionEngine": "(default) selectors",
+      "selectors": { "container": "li.product-scroll", "title": "a.product__title", "price": "div.productPrice__new", "link": "li.product-scroll", "image": "div.product__image" },
+      "detailSelectors_enabled": { "shortDesc": "i.icon", "category": "div.accordion-body p", "variations": "ul.list-unstyled" },
+      "gallery": { "mode": "off", "enabled": false },
+      "titleSuffix": "(کد:8)", "priceMode": "percent", "priceVal": 36, "roundPrice": "1000", "minPrice": 10000,
+      "syncConfig": { "enabled": false, "interval": 7200, "target": "both" },
+      "bslCategoryId": 231, "bslFallbackCatIds": [246, 229, 230, 228, 234], "wooCategoryId": 0,
+      "counts_at_capture": { "total": 0 },
+      "extract_state_at_capture": "none (no _extract_* state; updated_at 2026-08-23)",
+      "note": "Legacy numeric-category profile. Because a container selector is saved, the v10.790 Snappshop->auto promotion (which requires NO container) does not apply; engine stays 'selectors' with legacy CSS."
+    },
+    {
+      "key": "snappshop.ir_category_7",
+      "name": "اسنپ شاپ- کفش مردانه(7)",
+      "url": "https://snappshop.ir/category/7",
+      "pages": 60, "pagType": "query_page", "pagVal": "",
+      "extractionEngine": "(default) selectors",
+      "selectors": { "container": "li.product-scroll", "title": "a.product__title", "price": "div.productPrice__new", "link": "li.product-scroll", "image": "div.product__image" },
+      "detailSelectors_enabled": { "shortDesc": "i.icon", "category": "div.accordion-body p", "variations": "ul.list-unstyled" },
+      "gallery": { "mode": "off", "enabled": false },
+      "titleSuffix": "(کد:7)", "priceMode": "percent", "priceVal": 36, "roundPrice": "1000", "minPrice": 10000,
+      "syncConfig": { "enabled": false, "interval": 7200, "target": "both" },
+      "bslCategoryId": 231, "bslFallbackCatIds": [246, 229, 230, 228, 234], "wooCategoryId": 0,
+      "counts_at_capture": { "total": 0 },
+      "extract_state_at_capture": "none (no _extract_* state; updated_at 2026-08-23)"
+    },
+    {
+      "key": "snappshop.ir_category_kitchen_appliances",
+      "name": "اسنپ شاپ-لوازم آشپزخانه (۱۰)",
+      "url": "https://snappshop.ir/category/women-shoes",
+      "url_name_mismatch": true,
+      "pages": 600, "pagType": "query_page", "pagVal": "",
+      "extractionEngine": "jina",
+      "selectors": { "container": "article.product-card.jina-product", "title": "", "price": "div.price.product-price.productPrice__new", "link": "h2.product-title.title", "image": "img.product-image" },
+      "detailSelectors_enabled": { "price": ".text-bold", "shortDesc": "i.icon", "longDesc": "div.woocommerce-Tabs-panel--description", "sku": "span.sku", "category": "div.accordion-body p", "tags": "span.tagged_as a", "stock": "p.stock", "brand": ".product_meta .brand", "variations": "ul.list-unstyled" },
+      "gallery": { "mode": "auto", "enabled": true, "box": "div.image-thumbnail" },
+      "titleSuffix": "(کد:۶)", "priceMode": "percent", "priceVal": 30, "roundPrice": "1000", "minPrice": 10000,
+      "syncConfig": { "enabled": true, "interval": 43200, "target": "both", "actionBasis": "profile" },
+      "bslCategoryId": 37, "bslFallbackCatIds": [], "wooCategoryId": 0,
+      "counts_at_capture": { "total": 0 },
+      "extract_state_at_capture": { "stage": "list", "list_incomplete": true, "resume_needed": 1, "list_saved_count": 5143, "list_page_ok": 249, "detail_total": 5143, "last_guard": "catalog_collapse" }
+    },
+    {
+      "key": "snappshop.ir_category_fragrances_perfumes",
+      "name": "اسنپ شاپ- عطر و ادکلن (9)",
+      "url": "https://snappshop.ir/category/fragrances-perfumes",
+      "pages": 500, "pagType": "query_page", "pagVal": "",
+      "extractionEngine": "jina",
+      "selectors": { "container": "li.product-scroll", "title": "a.product__title", "price": "div.productPrice__new", "link": "li.product-scroll", "image": "div.product__image" },
+      "detailSelectors_enabled": { "shortDesc": "i.icon", "category": "div.accordion-body p", "variations": "ul.list-unstyled" },
+      "gallery": { "mode": "off", "enabled": false },
+      "titleSuffix": "(کد:9)", "priceMode": "percent", "priceVal": 36, "roundPrice": "1000", "minPrice": 10000,
+      "syncConfig": { "enabled": true, "interval": 43200, "target": "both", "actionBasis": "profile" },
+      "bslCategoryId": 231, "bslFallbackCatIds": [246, 229, 230, 228, 234], "wooCategoryId": 0,
+      "counts_at_capture": { "total": 0 },
+      "extract_state_at_capture": { "stage": "detail", "resume_needed": 1, "list_saved_count": 5671, "list_page_ok": 301, "detail_done": 44, "detail_total": 2380, "last_guard": "stopped_before_api_total" }
+    },
+    {
+      "key": "snappshop.ir_category_mobile_tablet_accessories",
+      "name": "اسنپ شاپ-لوازم موبایل(۶)",
+      "url": "https://snappshop.ir/category/mobile-tablet-accessories",
+      "pages": 600, "pagType": "query_page", "pagVal": "",
+      "extractionEngine": "jina",
+      "selectors": { "container": "article.product-card.jina-product", "title": "", "price": "div.price.product-price.productPrice__new", "link": "h2.product-title.title", "image": "img.product-image" },
+      "detailSelectors_enabled": {},
+      "gallery": { "mode": "auto", "enabled": true, "box": "div.image-thumbnail" },
+      "titleSuffix": "کد:۶)", "priceMode": "percent", "priceVal": 30, "roundPrice": "0", "minPrice": 10000,
+      "syncConfig": { "enabled": false, "interval": 3600, "target": "woo", "wooAddUpdate": false, "bslAddUpdate": false },
+      "bslCategoryId": 37, "bslFallbackCatIds": [], "wooCategoryId": 0,
+      "counts_at_capture": { "total": 0 },
+      "extract_state_at_capture": { "stage": "complete", "list_saved_count": 5579, "list_page_ok": 500, "detail_done": 0, "detail_total": 5579, "retire_pending": "present, large" }
+    },
+    {
+      "key": "snappshop.ir_category_women_shoes",
+      "name": "اسنپ شاپ-کفش زنانه (۶)",
+      "url": "https://snappshop.ir/category/women-shoes",
+      "pages": 600, "pagType": "query_page", "pagVal": "",
+      "extractionEngine": "jina",
+      "selectors": { "container": "article.product-card.jina-product", "title": "", "price": "div.price.product-price.productPrice__new", "link": "h2.product-title.title", "image": "img.product-image" },
+      "detailSelectors_enabled": { "price": ".text-bold", "shortDesc": "i.icon", "longDesc": "div.woocommerce-Tabs-panel--description", "sku": "span.sku", "category": "div.accordion-body p", "tags": "span.tagged_as a", "stock": "p.stock", "brand": ".product_meta .brand", "variations": "ul.list-unstyled" },
+      "gallery": { "mode": "off", "enabled": false },
+      "titleSuffix": "(کد:10)", "priceMode": "percent", "priceVal": 36, "roundPrice": "1000", "minPrice": 10000,
+      "syncConfig": { "enabled": true, "interval": 43200, "target": "bsl", "actionBasis": "profile" },
+      "bslCategoryId": 37, "bslFallbackCatIds": [3, 1118, 321, 318], "wooCategoryId": 0,
+      "counts_at_capture": { "total": 0 },
+      "extract_state_at_capture": { "stage": "complete", "list_saved_count": 5260, "list_page_ok": 500, "detail_done": 32, "detail_total": 32, "last_guard": "catalog_collapse" },
+      "live_test": "2026-12-28: backend_extract phase=list pages=1 executed (ex_snappshop.ir_category_women_shoes_1798455571_a68dba) -> FAIL page 1: 'Empty' (jina reader fetch from this server returns empty; same failure in that morning's periodic run ex_..._1798455012). See docs/server-audit-2026-12-28.md section 5."
+    },
+    {
+      "key": "www.digikala.com_search_category_diaper",
+      "name": "دیجیکالا -پوشک",
+      "url": "https://www.digikala.com/search/category-diaper/",
+      "pages": 600, "pagType": "query_page", "pagVal": "",
+      "extractionEngine": "digikala_api",
+      "selectors": { "container": "article.product-card.jina-product", "title": "", "price": "div.price.product-price.productPrice__new", "link": "h2.product-title.title", "image": "img.product-image" },
+      "detailSelectors_enabled": { "price": ".text-bold", "shortDesc": "i.icon", "longDesc": "div.woocommerce-Tabs-panel--description", "sku": "span.sku", "category": "div.accordion-body p", "tags": "span.tagged_as a", "stock": "p.stock", "brand": ".product_meta .brand", "variations": "ul.list-unstyled" },
+      "gallery": { "mode": "off", "enabled": false },
+      "titleSuffix": "(کد:۱۱)", "priceMode": "percent", "priceVal": 30, "roundPrice": "1000", "minPrice": 10000,
+      "syncConfig": { "enabled": true, "interval": 43200, "target": "both", "actionBasis": "matrix" },
+      "bslCategoryId": 37, "bslFallbackCatIds": [3, 1118, 321, 318], "wooCategoryId": 0,
+      "counts_at_capture": { "total": 0 },
+      "extract_state_at_capture": { "stage": "list_done", "list_saved_count": 275, "list_page_ok": 14, "detail_done": 0, "detail_total": 275, "last_guard": "stopped_before_api_total" }
+    },
+    {
+      "key": "basalam.com_s_products",
+      "name": "باسلام -پرفروش ها",
+      "url": "https://basalam.com/s/products?sort=sales&s4_profile=best-sellers",
+      "source": "basalam_best_sellers", "best_sellers_managed": true,
+      "pages": 0, "pagType": "next_selector",
+      "extractionEngine": "basalam_api",
+      "selectors": [], "detailSelectors": [],
+      "gallery": { "enabled": true },
+      "titleSuffix": "", "priceMode": "none", "priceVal": 0, "roundPrice": "0", "minPrice": 10000,
+      "syncConfig": [],
+      "best_sellers_filter": { "q": "", "category": "", "vendor": "", "exact": "all", "sales_metric": "exact_sales", "min_sales": 0, "max_products": 10000, "stock": "all", "sort": "exact_sales", "dir": "desc" },
+      "lastUpdate": "2026-11-12 05:16:30",
+      "counts_at_capture": { "total": 0, "note": "profile.products empty; managed catalog is stored separately (bbs)" },
+      "note": "In the Node port the managed best-sellers run is deferred (basalam_best_sellers_engine_not_ported_yet) and the UI status route ?basalam_best_sellers_status=1 has no server handler (fetch fails)."
+    }
+  ],
+  "extraction_queues_at_capture": {
+    "worker_status": { "engine": "web_worker", "extract_lanes": { "supported": true, "healthy": true, "limit": 2, "running": 2, "pending": 1 }, "extract_task_concurrency": 2 },
+    "queues_overview": {
+      "extract": { "total": 4, "active": 2, "running": ["آوند پرینتر (قطعات ماشین های اداری)", "آوند پرینتر (مواد مصرفی پرینتر)"] },
+      "bsl": { "total": 0, "active": 0 }, "woo": { "total": 0, "active": 0 }, "dedup": false, "stale_after": 600
+    },
+    "recent_extract_entries": [
+      { "profile": "مانتو پاتریس", "status": "failed", "error": "بی‌نتیجه — صفحهٔ اول باز نشد: fetch failed", "evidence": { "pages_attempted": 1, "pages_ok": 0, "stop_reason": "page_fetch_error", "max_pages": 70 } },
+      { "profile": "آوند پرینتر (قطعات ماشین های اداری)", "status": "running(detail)", "evidence": { "pages_ok": 56, "stop_reason": "http_terminal_404_page_56", "unique_products": 1086, "new": 922, "no_price": 164 } }
+    ],
+    "torob_feed": { "api_version": "torob_api_v3", "total": 1086, "note": "Feed is generated live from stored profile products; category_name='عمومی', spec={}, short_desc='' in sampled rows; prices are Rial (Toman x10)." }
+  }
+}
