@@ -13,7 +13,7 @@ declare(strict_types=1);
 error_reporting(E_ALL);
 ini_set('display_errors', '1');
 
-define('APP_VERSION', '10.778');
+define('APP_VERSION', '10.779');
 $GLOBALS['s4_test_connections'] = [
     'standalone_storefront' => [
         'enabled' => true,
@@ -104,6 +104,6 @@ check_s4($shipping !== [] && (float)$shipping[0]['cost'] === 0.0, 'free-shipping
 
 $torob = s4StandaloneTorobItem($first);
 check_s4($torob['page_unique'] === $stableId && $torob['page_url'] === s4StandaloneProductUrl($stableId), 'Torob payload carries the stable identity and canonical URL');
-check_s4($torob['spec'] === (object)[], 'Torob spec remains a JSON object');
+check_s4(is_object($torob['spec']) && get_object_vars($torob['spec']) === [], 'Torob spec remains a JSON object');
 
 printf("OK: %d standalone storefront checks passed\n", $checks);

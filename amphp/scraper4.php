@@ -113,6 +113,9 @@ const QUEUE_IDLE_RETRY_AFTER = 300;
 /* Task-priority queue ordering is called by early cron watchdog routes. */
 const TASKS_STALE_SEC = 300;
 const EXTRACT_PROGRESS_FILE = __DIR__ . '/extract_progress.json';
+/* v10.779: cap retained extraction history without touching active work. */
+const EXTRACT_HISTORY_DEFAULT_LIMIT = 20;
+const EXTRACT_HISTORY_MAX_LIMIT = 200;
 const CATLEARN_FILE = __DIR__ . '/category_learning.json';   // v8.48
 // v8.60: سقف «چند کلمهٔ اول» برای یادگیری و تطبیق خودکار دسته‌بندی
 const CATLEARN_MAX_WORDS = 5;
@@ -423,7 +426,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.778';
+const APP_VERSION = '10.779';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -1317,6 +1320,116 @@ if (!isset($q['entries'])) $q['entries'] = [];
 return $q;
 }
 
+/**
+ * v10.779: one durable setting controls the number of terminal extraction
+ * records kept in the queue. `keep_reports` is the pre-existing key and is
+ * still accepted so older installations and saved settings remain compatible.
+ */
+function extractHistoryLimit(?array $connections = null): int {
+    $connections = $connections ?? loadConnections();
+    $raw = array_key_exists('extract_history_limit', $connections)
+        ? $connections['extract_history_limit']
+        : ($connections['keep_reports'] ?? EXTRACT_HISTORY_DEFAULT_LIMIT);
+    $limit = (int)$raw;
+    if ($limit <= 0) $limit = EXTRACT_HISTORY_DEFAULT_LIMIT;
+    return max(1, min(EXTRACT_HISTORY_MAX_LIMIT, $limit));
+}
+
+/** Return the timestamp used to order a historical extraction row. */
+function extractHistoryEntryTimestamp(array $entry, int $fallback = 0): int {
+    return max(
+        (int)($entry['done_at'] ?? 0),
+        (int)($entry['finished_at'] ?? 0),
+        (int)($entry['completed_at'] ?? 0),
+        (int)($entry['updated_at'] ?? 0),
+        (int)($entry['started_at'] ?? 0),
+        (int)($entry['created_at'] ?? 0),
+        $fallback
+    );
+}
+
+/**
+ * Keep active/checkpoint rows intact and retain only the newest terminal
+ * extraction rows. The function is pure so it can be covered by selftest and
+ * can be used under the queue lock without performing nested I/O.
+ */
+function extractHistoryPruneQueue(array $queue, ?int $limit = null): array {
+    $limit = $limit === null
+        ? extractHistoryLimit()
+        : max(1, min(EXTRACT_HISTORY_MAX_LIMIT, (int)$limit));
+    $entries = is_array($queue['entries'] ?? null) ? array_values($queue['entries']) : [];
+    $terminalStatuses = ['done' => true, 'failed' => true, 'error' => true,
+        'superseded' => true, 'cancelled' => true];
+    $isTerminalHistory = static function ($entry) use ($terminalStatuses): bool {
+        return is_array($entry)
+            && isset($terminalStatuses[(string)($entry['status'] ?? '')])
+            /* A failed checkpoint is still actionable and must remain resumable. */
+            && empty($entry['resumable']) && empty($entry['resume_needed'])
+            && empty($entry['resuming']) && empty($entry['stop_requested']);
+    };
+    $terminal = [];
+    foreach ($entries as $index => $entry) {
+        if (!$isTerminalHistory($entry)) continue;
+        $terminal[] = [
+            'index' => $index,
+            'id' => trim((string)($entry['id'] ?? '')),
+            'timestamp' => extractHistoryEntryTimestamp($entry, $index),
+        ];
+    }
+    if (count($terminal) <= $limit) {
+        $queue['entries'] = $entries;
+        return ['queue' => $queue, 'removed_ids' => [], 'removed' => 0, 'changed' => false];
+    }
+    usort($terminal, static function (array $a, array $b): int {
+        return ((int)$b['timestamp'] <=> (int)$a['timestamp'])
+            ?: ((int)$b['index'] <=> (int)$a['index']);
+    });
+    $keepIndexes = [];
+    foreach (array_slice($terminal, 0, $limit) as $row) $keepIndexes[(int)$row['index']] = true;
+    $removedIds = [];
+    $kept = [];
+    foreach ($entries as $index => $entry) {
+        $isTerminal = $isTerminalHistory($entry);
+        if ($isTerminal && !isset($keepIndexes[$index])) {
+            $id = trim((string)($entry['id'] ?? ''));
+            if ($id !== '') $removedIds[] = $id;
+            continue;
+        }
+        $kept[] = $entry;
+    }
+    $queue['entries'] = $kept;
+    return ['queue' => $queue, 'removed_ids' => array_values(array_unique($removedIds)),
+        'removed' => count($removedIds), 'changed' => true];
+}
+
+/** Prune an existing queue immediately, for settings saves and page reloads. */
+function extractPrunePersistedHistory(): array {
+    $empty = ['queue' => ['entries' => []], 'removed_ids' => [], 'removed' => 0,
+        'changed' => false, 'ok' => true];
+    if (!is_file(EXTRACT_QUEUE_FILE)) return $empty;
+    $lf = @fopen(EXTRACT_QUEUE_FILE . '.lock', 'c');
+    if (!$lf || !@flock($lf, LOCK_EX)) {
+        if ($lf) @fclose($lf);
+        $empty['queue'] = extractReadQueue();
+        return $empty + ['ok' => false, 'error' => 'queue_lock_unavailable'];
+    }
+    $pruned = ['queue' => extractReadQueue(), 'removed_ids' => [], 'removed' => 0,
+        'changed' => false];
+    $written = true;
+    try {
+        $pruned = extractHistoryPruneQueue($pruned['queue']);
+        if (!empty($pruned['changed'])) {
+            $json = json_encode($pruned['queue'], JSON_UNESCAPED_UNICODE);
+            $written = is_string($json) && @file_put_contents(EXTRACT_QUEUE_FILE, $json, LOCK_EX) !== false;
+        }
+    } finally {
+        @flock($lf, LOCK_UN);
+        @fclose($lf);
+    }
+    if ($written) foreach ((array)($pruned['removed_ids'] ?? []) as $id) @unlink(extractReportFile((string)$id));
+    return $pruned + ['ok' => $written];
+}
+
 /* =====================================================================
  *  v8.55: جلوگیری از ورود دوبارهٔ یک پروفایل به صف
  *
@@ -1444,8 +1557,11 @@ function extractWriteQueue(array $queue): void {
             }
         }
     }
-    @file_put_contents(EXTRACT_QUEUE_FILE,json_encode($queue,JSON_UNESCAPED_UNICODE),LOCK_EX);
+    $pruned=extractHistoryPruneQueue($queue);
+    $queue=$pruned['queue'];
+    $written=@file_put_contents(EXTRACT_QUEUE_FILE,json_encode($queue,JSON_UNESCAPED_UNICODE),LOCK_EX)!==false;
     if($lf){@flock($lf,LOCK_UN);@fclose($lf);}
+    if($written)foreach((array)($pruned['removed_ids']??[])as$id)@unlink(extractReportFile((string)$id));
 }
 
 /* v10.282: هر همگام‌سازی باید یک ردیف قابل‌ردیابی در «صف استخراج بک‌اند»
@@ -5125,12 +5241,8 @@ function extractReportFile(string $queueId): string {
 
 function extractSaveReport(string $queueId, array $data): void {
     @file_put_contents(extractReportFile($queueId), json_encode($data, JSON_UNESCAPED_UNICODE), LOCK_EX);
-    // v8.55: تعداد گزارش‌های نگه‌داشته‌شده از تنظیمات عمومی خوانده می‌شود
-    $keep = 20;
-    if (is_file(CONNECTIONS_FILE)) {
-        $c = json_decode((string)@file_get_contents(CONNECTIONS_FILE), true);
-        if (is_array($c) && !empty($c['keep_reports'])) $keep = max(1, min(200, (int)$c['keep_reports']));
-    }
+    // v10.779: report files and queue history use the same durable cap.
+    $keep = extractHistoryLimit();
     $all = glob(__DIR__ . '/extract_report_*.json') ?: [];
     if (count($all) > $keep) {
         usort($all, fn($a, $b) => filemtime($b) <=> filemtime($a));
@@ -6706,9 +6818,24 @@ function cronSummaryText(array $r): string {
 }
 
 function loadConnections(): array {
-if (!file_exists(CONNECTIONS_FILE)) return ['woocommerce'=>[],'basalam'=>['token'=>'','vendor_id'=>0,'preparation_days'=>3,'weight'=>500,'package_weight'=>600,'stock'=>10,'category_id'=>0,'auto_category'=>false,'net_indirect'=>false,'send_shop_ids'=>null],'standalone_storefront'=>['enabled'=>false,'scraper_code'=>'','payment_adapters'=>[]]];
-$d = @json_decode(@file_get_contents(CONNECTIONS_FILE) ?: '', true);
-return is_array($d) ? $d : ['woocommerce'=>[],'basalam'=>[],'standalone_storefront'=>['enabled'=>false,'scraper_code'=>'','payment_adapters'=>[]]];
+    $default = ['woocommerce'=>[],
+        'basalam'=>['token'=>'','vendor_id'=>0,'preparation_days'=>3,'weight'=>500,
+            'package_weight'=>600,'stock'=>10,'category_id'=>0,'auto_category'=>false,
+            'net_indirect'=>false,'send_shop_ids'=>null],
+        'standalone_storefront'=>['enabled'=>false,'scraper_code'=>'','payment_adapters'=>[]],
+        'extract_history_limit'=>EXTRACT_HISTORY_DEFAULT_LIMIT];
+    if (!file_exists(CONNECTIONS_FILE)) return $default;
+    $d = @json_decode(@file_get_contents(CONNECTIONS_FILE) ?: '', true);
+    if (!is_array($d)) $d = $default;
+    if (!array_key_exists('extract_history_limit', $d)) {
+        $legacy = (int)($d['keep_reports'] ?? EXTRACT_HISTORY_DEFAULT_LIMIT);
+        $d['extract_history_limit'] = $legacy > 0 ? $legacy : EXTRACT_HISTORY_DEFAULT_LIMIT;
+    }
+    $historyLimit = (int)$d['extract_history_limit'];
+    $d['extract_history_limit'] = $historyLimit > 0
+        ? max(1, min(EXTRACT_HISTORY_MAX_LIMIT, $historyLimit))
+        : EXTRACT_HISTORY_DEFAULT_LIMIT;
+    return $d;
 }
 function saveConnections(array $c): bool {
 return writeJsonFile(CONNECTIONS_FILE, $c)['ok'];
@@ -31700,7 +31827,13 @@ if (isset($_POST['cron_lock_min']))     $conn['cron_lock_min']     = max(1, min(
 if (isset($_POST['internal_cron_enabled'])) $conn['internal_cron_enabled'] = !empty($_POST['internal_cron_enabled']) && $_POST['internal_cron_enabled'] !== 'false';
 if (isset($_POST['internal_cron_sec'])) $conn['internal_cron_sec'] = max(5, min(86400, (int)$_POST['internal_cron_sec']));
 if (isset($_POST['auto_resume_all_cron'])) $conn['auto_resume_all_cron'] = !empty($_POST['auto_resume_all_cron']) && $_POST['auto_resume_all_cron'] !== 'false';
-if (isset($_POST['keep_reports']))      $conn['keep_reports']      = max(1, min(200, (int)$_POST['keep_reports']));
+if (isset($_POST['extract_history_limit']) || isset($_POST['keep_reports'])) {
+    $historyRaw = $_POST['extract_history_limit'] ?? $_POST['keep_reports'];
+    $historyLimit = max(1, min(EXTRACT_HISTORY_MAX_LIMIT, (int)$historyRaw));
+    $conn['extract_history_limit'] = $historyLimit;
+    /* Keep the old key in sync for older code and saved bundles. */
+    $conn['keep_reports'] = $historyLimit;
+}
 // v8.69: آپدیت محتوای تازه روی محصولات موجود (پیش‌فرض روشن)
 if (isset($_POST['content_sync']))      $conn['content_sync']      = !empty($_POST['content_sync']) && $_POST['content_sync'] !== 'false';
 // v8.60: چند کلمهٔ اول برای یادگیری و دسته‌بندی خودکار
@@ -31745,6 +31878,7 @@ if (isset($_POST['digest_tz']))         $conn['digest_tz']         = trim((strin
 $reconAutoChanged=isset($_POST['recon_auto'])&&json_encode($oldReconAuto)!==json_encode((array)($conn['recon_auto']??[]));
 $_savedC = writeJsonFile(CONNECTIONS_FILE, $conn);
 if ($_savedC['ok']) {
+    $historyPrune = extractPrunePersistedHistory();
     /* v10.547: this scans the potentially multi-megabyte queue. Run it only
        when the shop picker actually changed, not on every debounced field save. */
     $bslShopSelectionApply=(isset($_POST['basalam'])&&$_bslShopSelectionChanged)
@@ -31789,7 +31923,7 @@ if ($_savedC['ok']) {
         }
     }
     echo json_encode(['ok'=>true,'message'=>'ذخیره شد','matrix_repriced'=>$mxRefresh,'matrix_refresh_pending'=>$destinationPriceChanged,'matrix_execution'=>$modeTransition,
-        'bsl_shop_selection'=>$bslShopSelectionApply], JSON_UNESCAPED_UNICODE);
+        'bsl_shop_selection'=>$bslShopSelectionApply,'history_pruned'=>(int)($historyPrune['removed']??0)], JSON_UNESCAPED_UNICODE);
 } else echo json_encode(['ok'=>false,'error'=>'خطا در ذخیره: '.($_savedC['error']??'نامشخص')], JSON_UNESCAPED_UNICODE);
 exit;
 }
@@ -32297,7 +32431,8 @@ foreach((array)($queue['entries']??[])as$_stoppingRow){
     if(is_array($_stoppingRow)&&!empty($_stoppingRow['stop_requested']))
         extractQueueFinalizeStopIfIdle((string)($_stoppingRow['id']??''));
 }
-$queue=extractReadQueue();
+$historyPrune = extractPrunePersistedHistory();
+$queue = is_array($historyPrune['queue'] ?? null) ? $historyPrune['queue'] : extractReadQueue();
 $progress=readProgress(EXTRACT_PROGRESS_FILE);
 // v8.20: اگر پردازش قطع شده باشد (مثلاً timeout سرور)، ردیف نباید برای
 // همیشه «در حال اجرا» بماند؛ بعد از ۱۵ دقیقه بی‌پاسخی «خطا» علامت می‌خورد.
@@ -57118,6 +57253,31 @@ if (isset($_GET['selftest'])) {
         &&function_exists('s4SettingsDropRestore')
         &&strpos($selfSrc,'settings_drop_restore')!==false
         &&strpos($selfSrc,'drop_removed')!==false);
+    /* ---------- v10.779: bounded extraction history ---------- */
+    $__historyFixture779 = ['entries' => [
+        ['id' => 'old-done', 'status' => 'done', 'done_at' => 100],
+        ['id' => 'new-failed', 'status' => 'failed', 'done_at' => 300],
+        ['id' => 'mid-done', 'status' => 'done', 'done_at' => 200],
+        ['id' => 'active', 'status' => 'running', 'updated_at' => 400],
+        ['id' => 'resume-failed', 'status' => 'failed', 'done_at' => 50, 'resumable' => true],
+    ]];
+    $__historyTrim779 = extractHistoryPruneQueue($__historyFixture779, 2);
+    $__historyRows779 = (array)($__historyTrim779['queue']['entries'] ?? []);
+    $__historyIds779 = array_values(array_filter(array_map(static fn($row) => is_array($row) ? ($row['id'] ?? '') : '', $__historyRows779)));
+    $add('10.779','سقف سوابق استخراج فقط سوابق پایانی را هرس می‌کند و کار فعال را نگه می‌دارد',
+        count($__historyRows779) === 4
+        &&in_array('active',$__historyIds779,true)
+        &&in_array('resume-failed',$__historyIds779,true)
+        &&in_array('new-failed',$__historyIds779,true)
+        &&in_array('mid-done',$__historyIds779,true)
+        &&!in_array('old-done',$__historyIds779,true)
+        &&(int)($__historyTrim779['removed']??0)===1);
+    $add('10.779','تنظیم سقف سوابق با پیش‌فرض ۲۰ و سازگاری با keep_reports پایدار است',
+        extractHistoryLimit([])===20
+        &&extractHistoryLimit(['extract_history_limit'=>7,'keep_reports'=>2])===7
+        &&strpos($selfSrc,'extract_history_limit')!==false
+        &&strpos($selfSrc,'حداکثر تعداد سوابق استخراج')!==false
+        &&version_compare(APP_VERSION,'10.779','>='));
     /* ---------- v10.778: WordPress-free storefront contract ---------- */
     $add('10.778','ویترین مستقل فقط با فعال‌سازی صریح و کد اسکرپر خالی عمومی می‌شود',
         strpos($selfSrc,"standalone-storefront.php")!==false
@@ -109606,9 +109766,9 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
 </div>
 
 <div style="font-size:11px;color:#fbbf24;font-weight:700;margin:10px 0 5px;padding-top:8px;border-top:1px solid #334155">🗄 نگهداری</div>
-<div class="crow"><label>گزارش‌های استخراج:</label>
+<div class="crow"><label>حداکثر تعداد سوابق استخراج:</label>
 <input type="number" id="keepReports" value="20" min="1" max="200" style="max-width:80px" dir="ltr">
-<span style="font-size:10px;color:#64748b">آخرین چند مورد نگه داشته شود</span></div>
+<span style="font-size:10px;color:#64748b">آخرین سوابق موفق و خطادار نگه داشته شود</span></div>
 
 <!-- v8.69: آپدیت محتوای تازه روی محصولات موجود -->
 <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:#cbd5e1;margin:8px 0 2px;cursor:pointer">
@@ -119240,6 +119400,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.779', t:'🗂️ سقف قابل‌تنظیم برای سوابق استخراج', items:[
+    'در تنظیمات عمومی، گزینهٔ «حداکثر تعداد سوابق استخراج» با پیش‌فرض ۲۰ اضافه شد؛ مقدار در connections.json ذخیره می‌شود و پس از reload و اجرای بعدی باقی می‌ماند.',
+    'هر بار صف استخراج نوشته یا نمایش داده می‌شود، فقط تازه‌ترین سوابق پایانی تا سقف انتخاب‌شده نگه داشته می‌شوند؛ ردیف‌های فعال، در انتظار و قابل‌ادامه حذف نمی‌شوند.',
+    'سقف قدیمیِ keep_reports برای سازگاری خوانده و هم‌زمان با کلید جدید نگه داشته می‌شود؛ گزارش فایلِ اجرای حذف‌شده نیز پاک می‌شود.'
+  ]},
   {v:'10.778', t:'🛍️ ویترین مستقل اختیاری و شاهد قابل‌ممیزی برای استخراج', items:[
     'ویترین WordPress/WooCommerce-independent فقط با تیک صریح فعال می‌شود؛ وقتی کد اسکرپر خالی است، مسیر عمومی از فضای مدیریت جدا می‌ماند و ?s4_admin=1 همچنان از guard ورود عبور می‌کند.',
     'کاتالوگ پروفایل‌ها شناسه و URL پایدار دارد، bundle مشترک React/CSS با fallback تعبیه‌شده سرو می‌شود و زرین‌پال، زیبال، ترب‌پی و دیجی‌پی وضعیت bridge/در دسترس‌نبودن خود را بدون فرض ووکامرس نشان می‌دهند؛ COD fallback باقی است.',
@@ -131309,7 +131474,7 @@ const bl=cn.baleh||{};applyMessenger('baleh',bl);if($('balehS')&&bl.token){$('ba
 const rb=cn.rubika||{};applyMessenger('rubika',rb);
 const tgm=cn.telegram||{};applyMessenger('telegram',tgm);
 const ne=cn.notif_events||{};/* v10.45: نبودِ کلید = روشن، صریحِ 0 = خاموش — دقیقاً همان قاعدهٔ سروری (notifEventOn). تا حالا 0 هم «روشن» نشان داده می‌شد. */const neOn=k=>ne[k]===undefined?true:!!ne[k];if($('notifOrderNew'))$('notifOrderNew').checked=neOn('order_new');if($('notifOrderStatus'))$('notifOrderStatus').checked=neOn('order_status');if($('notifOrderEligibility'))$('notifOrderEligibility').checked=neOn('order_eligibility');if($('notifOrderCancelCustomerMsg'))$('notifOrderCancelCustomerMsg').checked=!!ne.order_cancel_customer_msg;if($('notifOrderCancelMsgTemplate'))$('notifOrderCancelMsgTemplate').value=String(cn.notif_order_cancel_template||'');if($('notifChatMsg'))$('notifChatMsg').checked=neOn('chat_msg');if($('basalamWebhookEnabled'))$('basalamWebhookEnabled').checked=!!(b.webhook_enabled);if($('basalamWebhookSecret'))$('basalamWebhookSecret').value=String(b.webhook_secret||'');if($('basalamWebhookUrl'))$('basalamWebhookUrl').textContent=location.origin+location.pathname+'?basalam_webhook=1';if($('notifQuotedReply'))$('notifQuotedReply').checked=!!ne.quoted_product_reply;if($('notifQuotedTemplate'))$('notifQuotedTemplate').value=String(cn.notif_quoted_product_template||'سلام 🌿 قیمت محصول به‌روز است و موجودی فعلی آن ثبت شده؛ همکارانمان پس از بررسی انبار، موجودی نهایی را تأیید می‌کنند. سپاس از شکیبایی شما 🙏');if($('notifChatDigestSingle'))$('notifChatDigestSingle').checked=!!ne.chat_digest_single;/* v10.46 (۶۰): غرفهٔ «پیام مشتری» — گزینه‌ها از غرفهٔ پیش‌فرض + غرفه‌های اضافی می‌سازند */if($('notifChatShop')){const ncs=$('notifChatShop');const ncsCur=String(cn.notif_chat_shop||0);let ncsOpts='<option value="0">همهٔ غرفه‌ها</option>';const ncsDefVid=parseInt(b.vendor_id)||0;if(ncsDefVid>0&&b.token)ncsOpts+='<option value="'+ncsDefVid+'">غرفهٔ پیش‌فرض (#'+ncsDefVid+')</option>';(Array.isArray(bslExtraVendors)?bslExtraVendors:[]).forEach(v=>{const ncsVid=parseInt(v&&v.vendor_id)||0,ncsTok=String(v&&(v.token||''));if(ncsVid>0&&ncsTok)ncsOpts+='<option value="'+ncsVid+'">'+esc((v.shop_name||v.name)||('غرفه '+ncsVid))+' (#'+ncsVid+')</option>';});ncs.innerHTML=ncsOpts;ncs.value=(ncsCur!=='0'&&ncsOpts.indexOf('value="'+ncsCur+'"')>-1)?ncsCur:'0';}if($('notifProductView'))$('notifProductView').checked=neOn('product_view');if($('notifProductStatus'))$('notifProductStatus').checked=neOn('product_status');if($('notifProductNew'))$('notifProductNew').checked=neOn('product_new');if($('notifOrderRefund'))$('notifOrderRefund').checked=neOn('order_refund');if($('notifSrcPrice'))$('notifSrcPrice').checked=neOn('src_price');if($('notifSrcStock'))$('notifSrcStock').checked=neOn('src_stock');if($('notifRunFail'))$('notifRunFail').checked=neOn('run_fail');if($('notifRetire'))$('notifRetire').checked=neOn('retire');if($('notifSyncReport'))$('notifSyncReport').checked=neOn('sync_report');if($('notifCronPing'))$('notifCronPing').checked=!!ne.cron_ping;if($('pingEvery'))$('pingEvery').value=(cn.ping_every!==undefined?cn.ping_every:360);if($('notifScanLimit'))$('notifScanLimit').value=(cn.notif_scan_limit!==undefined?cn.notif_scan_limit:20); /* v10.86 (100) */
-if($('notifSourceText'))$('notifSourceText').value=String(cn.notif_source_text||'');if($('remindAfter'))$('remindAfter').value=(cn.notif_remind_after!==undefined?cn.notif_remind_after:30);if($('remindMax'))$('remindMax').value=(cn.notif_remind_max!==undefined?cn.notif_remind_max:0);if($('qDedup'))$('qDedup').checked=cn.queue_dedup!==false;if($('qDedupStale'))$('qDedupStale').value=Math.round((cn.queue_dedup_stale!==undefined?cn.queue_dedup_stale:7200)/60);if($('cronLockMin'))$('cronLockMin').value=(cn.cron_lock_min||30);if($('internalCronEnabled'))$('internalCronEnabled').checked=(cn.internal_cron_enabled!==false);if($('internalCronSec'))$('internalCronSec').value=(cn.internal_cron_sec||60);if($('keepReports'))$('keepReports').value=(cn.keep_reports||20);if($('contentSync'))$('contentSync').checked=(cn.content_sync!==false);if($('catLearnWords'))$('catLearnWords').value=String(cn.catlearn_words||1);catLearnWordsCfg=parseInt(cn.catlearn_words||1)||1;updateCatWordsBadge();if($('digestEnabled'))$('digestEnabled').checked=!!cn.digest_enabled;if($('digestHour')){if(!$('digestHour').options.length){let hh='';for(let i=0;i<24;i++)hh+='<option value="'+i+'">'+toFa(String(i).padStart(2,'0'))+':۰۰</option>';$('digestHour').innerHTML=hh;}$('digestHour').value=String(cn.digest_hour!==undefined?cn.digest_hour:23);}if($('digestHours'))$('digestHours').value=String(cn.digest_hours||24);updateDigestBadge();updateGenBadge();if($('retireMode'))$('retireMode').value=cn.retire_mode||'off';if($('retireWooAction'))$('retireWooAction').value=cn.retire_woo_action||'delete';if($('retireBslAction'))$('retireBslAction').value=cn.retire_bsl_action||'delete';if($('retireMaxPct'))$('retireMaxPct').value=cn.retire_max_pct||30;if($('retireMaxCount'))$('retireMaxCount').value=cn.retire_max_count||50;if($('stallWatchdog'))$('stallWatchdog').checked=cn.stall_watchdog!==false;if($('stallAfter'))$('stallAfter').value=cn.stall_after||300;if($('autoResume'))$('autoResume').checked=cn.auto_resume!==false;if($('autoResumeMax'))$('autoResumeMax').value=(cn.auto_resume_max||2);if($('detailBudget'))$('detailBudget').value=(cn.detail_budget_sec!==undefined?cn.detail_budget_sec:0);if($('listBudget'))$('listBudget').value=(cn.list_budget_sec!==undefined?cn.list_budget_sec:0);if($('extractPagePause'))$('extractPagePause').value=(cn.extract_page_pause_ms!==undefined?cn.extract_page_pause_ms:80);if($('proxyTimeout'))$('proxyTimeout').value=(cn.proxy_timeout_sec||45);srcNetApply(cn.src_net||{});renderApply(cn.render||{});updateRetireBadge();updateStallBadge();
+if($('notifSourceText'))$('notifSourceText').value=String(cn.notif_source_text||'');if($('remindAfter'))$('remindAfter').value=(cn.notif_remind_after!==undefined?cn.notif_remind_after:30);if($('remindMax'))$('remindMax').value=(cn.notif_remind_max!==undefined?cn.notif_remind_max:0);if($('qDedup'))$('qDedup').checked=cn.queue_dedup!==false;if($('qDedupStale'))$('qDedupStale').value=Math.round((cn.queue_dedup_stale!==undefined?cn.queue_dedup_stale:7200)/60);if($('cronLockMin'))$('cronLockMin').value=(cn.cron_lock_min||30);if($('internalCronEnabled'))$('internalCronEnabled').checked=(cn.internal_cron_enabled!==false);if($('internalCronSec'))$('internalCronSec').value=(cn.internal_cron_sec||60);if($('keepReports'))$('keepReports').value=(cn.extract_history_limit!==undefined?cn.extract_history_limit:(cn.keep_reports||20));if($('contentSync'))$('contentSync').checked=(cn.content_sync!==false);if($('catLearnWords'))$('catLearnWords').value=String(cn.catlearn_words||1);catLearnWordsCfg=parseInt(cn.catlearn_words||1)||1;updateCatWordsBadge();if($('digestEnabled'))$('digestEnabled').checked=!!cn.digest_enabled;if($('digestHour')){if(!$('digestHour').options.length){let hh='';for(let i=0;i<24;i++)hh+='<option value="'+i+'">'+toFa(String(i).padStart(2,'0'))+':۰۰</option>';$('digestHour').innerHTML=hh;}$('digestHour').value=String(cn.digest_hour!==undefined?cn.digest_hour:23);}if($('digestHours'))$('digestHours').value=String(cn.digest_hours||24);updateDigestBadge();updateGenBadge();if($('retireMode'))$('retireMode').value=cn.retire_mode||'off';if($('retireWooAction'))$('retireWooAction').value=cn.retire_woo_action||'delete';if($('retireBslAction'))$('retireBslAction').value=cn.retire_bsl_action||'delete';if($('retireMaxPct'))$('retireMaxPct').value=cn.retire_max_pct||30;if($('retireMaxCount'))$('retireMaxCount').value=cn.retire_max_count||50;if($('stallWatchdog'))$('stallWatchdog').checked=cn.stall_watchdog!==false;if($('stallAfter'))$('stallAfter').value=cn.stall_after||300;if($('autoResume'))$('autoResume').checked=cn.auto_resume!==false;if($('autoResumeMax'))$('autoResumeMax').value=(cn.auto_resume_max||2);if($('detailBudget'))$('detailBudget').value=(cn.detail_budget_sec!==undefined?cn.detail_budget_sec:0);if($('listBudget'))$('listBudget').value=(cn.list_budget_sec!==undefined?cn.list_budget_sec:0);if($('extractPagePause'))$('extractPagePause').value=(cn.extract_page_pause_ms!==undefined?cn.extract_page_pause_ms:80);if($('proxyTimeout'))$('proxyTimeout').value=(cn.proxy_timeout_sec||45);srcNetApply(cn.src_net||{});renderApply(cn.render||{});updateRetireBadge();updateStallBadge();
 updN();syncMatrixRenderDestinations(b);
 const lazyCatInput=$('bsCatSearch');if(lazyCatInput&&!lazyCatInput.dataset.lazyBound){lazyCatInput.dataset.lazyBound='1';let catsRequested=false;const needCats=()=>{if(!catsRequested&&bslAllCats.length===0){catsRequested=true;loadBslCats();}};lazyCatInput.addEventListener('focus',needCats,{once:true});lazyCatInput.addEventListener('pointerdown',needCats,{once:true});}
 try{if(typeof rvMarkDirty==='function')rvMarkDirty();if(typeof rvDirty!=='undefined'){rvDirty.table=true;if(resultsVisible()){if(rvCurView==='table')rvBuildTable();else rvEnsure(rvCurView);}}if(typeof bslRefreshVendorPreviews==='function')bslRefreshVendorPreviews();}catch(e){}
@@ -132118,7 +132283,7 @@ const messengerPayload=prefix=>({enabled:$(prefix+'Enabled')?.checked?1:0,token:
 fd.append('baleh',JSON.stringify(messengerPayload('baleh')));
 fd.append('rubika',JSON.stringify(messengerPayload('rubika')));
 fd.append('telegram',JSON.stringify(messengerPayload('telegram')));
-fd.append('notif_events',JSON.stringify({order_new:$('notifOrderNew')?.checked?1:0,order_status:$('notifOrderStatus')?.checked?1:0,order_eligibility:$('notifOrderEligibility')?.checked?1:0,order_cancel_customer_msg:$('notifOrderCancelCustomerMsg')?.checked?1:0,chat_msg:$('notifChatMsg')?.checked?1:0,quoted_product_reply:$('notifQuotedReply')?.checked?1:0,chat_digest_single:$('notifChatDigestSingle')?.checked?1:0,product_view:$('notifProductView')?.checked?1:0,product_status:$('notifProductStatus')?.checked?1:0,product_new:$('notifProductNew')?.checked?1:0,order_refund:$('notifOrderRefund')?.checked?1:0,src_price:$('notifSrcPrice')?.checked?1:0,src_stock:$('notifSrcStock')?.checked?1:0,run_fail:$('notifRunFail')?.checked?1:0,retire:$('notifRetire')?.checked?1:0,cron_ping:$('notifCronPing')?.checked?1:0,sync_report:$('notifSyncReport')?.checked?1:0}));/* v10.46 (۶۰): غرفهٔ انتخاب‌شده برای پیام مشتری */fd.append('notif_chat_shop',String($('notifChatShop')?.value||0));fd.append('notif_scan_limit',$('notifScanLimit')?.value||20); /* v10.86 (100) */fd.append('ping_every',$('pingEvery')?.value||360);fd.append('notif_source_text',$('notifSourceText')?.value||'');fd.append('notif_order_cancel_template',$('notifOrderCancelMsgTemplate')?.value||'');fd.append('notif_quoted_product_template',$('notifQuotedTemplate')?.value||'');fd.append('notif_remind_after',$('remindAfter')?.value??30);fd.append('notif_remind_max',$('remindMax')?.value??0);fd.append('queue_dedup',$('qDedup')?.checked?1:0);fd.append('queue_dedup_stale',Math.round((parseInt($('qDedupStale')?.value)||0)*60));fd.append('cron_lock_min',$('cronLockMin')?.value??30);fd.append('internal_cron_enabled',$('internalCronEnabled')?.checked?1:0);fd.append('internal_cron_sec',$('internalCronSec')?.value||60);fd.append('keep_reports',$('keepReports')?.value??20);fd.append('content_sync',$('contentSync')?.checked?1:0);fd.append('catlearn_words',$('catLearnWords')?.value??1);fd.append('digest_enabled',$('digestEnabled')?.checked?1:0);fd.append('digest_hour',$('digestHour')?.value??23);fd.append('digest_hours',$('digestHours')?.value??24);fd.append('retire_mode',$('retireMode')?.value||'off');fd.append('retire_woo_action',$('retireWooAction')?.value||'delete');fd.append('retire_bsl_action',$('retireBslAction')?.value||'delete');fd.append('retire_max_pct',$('retireMaxPct')?.value||30);fd.append('retire_max_count',$('retireMaxCount')?.value||50);fd.append('stall_watchdog',$('stallWatchdog')?.checked?1:0);fd.append('stall_after',$('stallAfter')?.value||300);fd.append('auto_resume',$('autoResume')?.checked?1:0);fd.append('auto_resume_max',$('autoResumeMax')?.value||2);fd.append('detail_budget_sec',$('detailBudget')?.value??0);fd.append('list_budget_sec',$('listBudget')?.value??0);fd.append('extract_page_pause_ms',$('extractPagePause')?.value??80);fd.append('proxy_timeout_sec',$('proxyTimeout')?.value??45);fd.append('src_net',JSON.stringify(srcNetCollect()));fd.append('render',JSON.stringify(renderCollect()));fd.append('autoreply',JSON.stringify(arCollectCfg()));
+fd.append('notif_events',JSON.stringify({order_new:$('notifOrderNew')?.checked?1:0,order_status:$('notifOrderStatus')?.checked?1:0,order_eligibility:$('notifOrderEligibility')?.checked?1:0,order_cancel_customer_msg:$('notifOrderCancelCustomerMsg')?.checked?1:0,chat_msg:$('notifChatMsg')?.checked?1:0,quoted_product_reply:$('notifQuotedReply')?.checked?1:0,chat_digest_single:$('notifChatDigestSingle')?.checked?1:0,product_view:$('notifProductView')?.checked?1:0,product_status:$('notifProductStatus')?.checked?1:0,product_new:$('notifProductNew')?.checked?1:0,order_refund:$('notifOrderRefund')?.checked?1:0,src_price:$('notifSrcPrice')?.checked?1:0,src_stock:$('notifSrcStock')?.checked?1:0,run_fail:$('notifRunFail')?.checked?1:0,retire:$('notifRetire')?.checked?1:0,cron_ping:$('notifCronPing')?.checked?1:0,sync_report:$('notifSyncReport')?.checked?1:0}));/* v10.46 (۶۰): غرفهٔ انتخاب‌شده برای پیام مشتری */fd.append('notif_chat_shop',String($('notifChatShop')?.value||0));fd.append('notif_scan_limit',$('notifScanLimit')?.value||20); /* v10.86 (100) */fd.append('ping_every',$('pingEvery')?.value||360);fd.append('notif_source_text',$('notifSourceText')?.value||'');fd.append('notif_order_cancel_template',$('notifOrderCancelMsgTemplate')?.value||'');fd.append('notif_quoted_product_template',$('notifQuotedTemplate')?.value||'');fd.append('notif_remind_after',$('remindAfter')?.value??30);fd.append('notif_remind_max',$('remindMax')?.value??0);fd.append('queue_dedup',$('qDedup')?.checked?1:0);fd.append('queue_dedup_stale',Math.round((parseInt($('qDedupStale')?.value)||0)*60));fd.append('cron_lock_min',$('cronLockMin')?.value??30);fd.append('internal_cron_enabled',$('internalCronEnabled')?.checked?1:0);fd.append('internal_cron_sec',$('internalCronSec')?.value||60);fd.append('extract_history_limit',$('keepReports')?.value??20);fd.append('keep_reports',$('keepReports')?.value??20);fd.append('content_sync',$('contentSync')?.checked?1:0);fd.append('catlearn_words',$('catLearnWords')?.value??1);fd.append('digest_enabled',$('digestEnabled')?.checked?1:0);fd.append('digest_hour',$('digestHour')?.value??23);fd.append('digest_hours',$('digestHours')?.value??24);fd.append('retire_mode',$('retireMode')?.value||'off');fd.append('retire_woo_action',$('retireWooAction')?.value||'delete');fd.append('retire_bsl_action',$('retireBslAction')?.value||'delete');fd.append('retire_max_pct',$('retireMaxPct')?.value||30);fd.append('retire_max_count',$('retireMaxCount')?.value||50);fd.append('stall_watchdog',$('stallWatchdog')?.checked?1:0);fd.append('stall_after',$('stallAfter')?.value||300);fd.append('auto_resume',$('autoResume')?.checked?1:0);fd.append('auto_resume_max',$('autoResumeMax')?.value||2);fd.append('detail_budget_sec',$('detailBudget')?.value??0);fd.append('list_budget_sec',$('listBudget')?.value??0);fd.append('extract_page_pause_ms',$('extractPagePause')?.value??80);fd.append('proxy_timeout_sec',$('proxyTimeout')?.value??45);fd.append('src_net',JSON.stringify(srcNetCollect()));fd.append('render',JSON.stringify(renderCollect()));fd.append('autoreply',JSON.stringify(arCollectCfg()));
 fd.append('ai_content_auto',JSON.stringify({
   enabled:!!($('aiContentAutoEnabled')&&$('aiContentAutoEnabled').checked),
   web_search:!!($('aiContentAutoWeb')&&$('aiContentAutoWeb').checked),

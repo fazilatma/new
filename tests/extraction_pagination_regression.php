@@ -92,7 +92,7 @@ check($identity['id'] === 'snp-123', 'SnappShop product ID is extracted from URL
 $identityBySku = extractListEvidenceIdentity(['sku' => 'custom-456', 'title' => 'A']);
 check($identityBySku['id'] === 'custom-456', 'SKU is a fallback identity');
 
-check((bool)preg_match("~const APP_VERSION\\s*=\\s*'10\\.778'~", $source), 'source version is 10.778');
+check((bool)preg_match("~const APP_VERSION\\s*=\\s*'10\\.779'~", $source), 'source version is 10.779');
 check(strpos($source, "{v:'10." . "778'") !== false, 'inline changelog contains 10.778');
 check(strpos(file_get_contents($root . '/CHANGELOG.md'), '## scraper4 10.778') !== false, 'release changelog contains 10.778');
 check(strpos($source, '\'list_evidence\'=> $_listEvidenceReport') !== false, 'final report carries full pagination evidence');

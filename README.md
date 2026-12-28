@@ -5,6 +5,12 @@
 
 ---
 
+## Scraper4 10.779 — bounded extraction history
+
+The scraper now keeps a configurable number of completed extraction records while preserving active, waiting, paused, and resumable checkpoint rows. The default is 20 records, with a supported range of 1–200; the setting is stored as `extract_history_limit` and remains compatible with legacy `keep_reports` settings.
+
+See [release notes](CHANGELOG.md) for the queue and report-retention details.
+
 ## Scraper4 10.731 — messenger delivery repair
 
 Chat notifications now use a persistent retry queue with per-destination acknowledgements.
@@ -13,7 +19,7 @@ The active update branch is `arena/821be8f1-new`.
 
 ## 🛰 حالتِ سروریِ scraper4 (همیشه زنده — دو حالتِ قابل تنظیم)
 
-فایل `scraper4.php` (اپلیکیشن اسکرپر، نسخهٔ 10.735) علاوه بر هاستِ اشتراکی، می‌تواند
+فایل `scraper4.php` (اپلیکیشن اسکرپر، نسخهٔ 10.779) علاوه بر هاستِ اشتراکی، می‌تواند
 مثل یک **سرویسِ مستقلِ همیشه‌زنده** اجرا شود — با سوپروایزرِ بازراه‌اندازیِ نامحدود،
 بدون هیچ سقفِ زمانی PHP، چندکارگر و تیکِ کرانِ داخلی:
 
