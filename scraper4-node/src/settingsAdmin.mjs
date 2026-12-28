@@ -17,7 +17,7 @@ import { galleryExtract } from './detail.mjs';
 import { fetchHtmlForEngine } from './fetch.mjs';
 import { parseListByEngine } from './parsers.mjs';
 import { normalizeExtractionEngine } from './engines.mjs';
-import { bslAllShops, bslReq, bslReqRead, bslFetchChatMessages, bslErrText, productHashComputeBsl, readProductHash, writeProductHash, bslCatsFetch, bslCatsRead, bslCatsWrite } from './basalam.mjs';
+import { bslAllShops, bslShopExistsForSend, bslReq, bslReqRead, bslFetchChatMessages, bslErrText, productHashComputeBsl, readProductHash, writeProductHash, bslCatsFetch, bslCatsRead, bslCatsWrite } from './basalam.mjs';
 import { wooReq, remoteMapLoad } from './woo.mjs';
 import { reconFetchWoo, reconFetchBslActive, matrixResultLoad, matrixNormalizeDestinations, matrixTitleHasCode } from './matrix.mjs';
 import { profileOrderedProducts, productImageList } from './send.mjs';
@@ -30,7 +30,7 @@ import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORT
 import { wpSiteConfig, wpSiteStatus, wpRestAuthOptions, wpListPlugins, wpInstallFromOrg, wpSetPluginStatus, wpDeletePlugin, wpInstallPluginZip, wpOrgSearch, isValidPluginSlug, sanitizePluginPath, isZipBuffer, wpErrorFa, wpZipErrorFa } from './wpPlugins.mjs';
 import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.805';
+const LEGACY_VERSION = '10.806';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
@@ -3281,11 +3281,18 @@ async function handleStartEqualize(store, fields, res, ctx) {
   const destination = String(fields?.destination || '').trim();
   const profiles = await store.loadProfiles().catch(() => ({}));
   const cn = await store.loadConnections().catch(() => ({}));
-  const allowed = matrixNormalizeDestinations(cn, [destination]);
   if (pk === '' || !isObj(profiles?.[pk])) {
     return sendJson(res, { ok: false, error: 'profile_not_found' }, 404);
   }
-  if (destination === '' || !allowed.includes(destination)) {
+  // v10.806: equalize is an explicit per-cell targeted action — the
+  // click itself selects the destination, so the send-picker filter
+  // (send_shop_ids, designed for matrix/fetch scope) must not gate
+  // it. The vendor must still exist with a token and the Basalam
+  // master toggle must not be off.
+  const destMatch = /^bsl:(\d+)$/.exec(destination);
+  const destAllowed = destination === 'woo'
+    || (destMatch ? bslShopExistsForSend(cn, parseInt(destMatch[1], 10) || 0) : false);
+  if (destination === '' || !destAllowed) {
     return sendJson(res, { ok: false, error: 'destination_not_enabled' }, 400);
   }
   if (!ctx?.sync || typeof ctx.sync.enqueueSends !== 'function') {

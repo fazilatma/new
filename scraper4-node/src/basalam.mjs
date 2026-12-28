@@ -103,17 +103,20 @@ export function bslAllShops(cn = {}) {
 }
 
 /** Port of bslShopSelectedForSend(). */
-export function bslShopSelectedForSend(cn, vendorId) {
+export function bslShopExistsForSend(cn, vendorId) {
   if (!vendorId || vendorId <= 0) return false;
   const b = isPlainObject(cn?.basalam) ? cn.basalam : {};
   if (Object.prototype.hasOwnProperty.call(b, 'enabled') && !b.enabled) return false;
-  let found = false;
   for (const sh of bslAllShops(cn)) {
     if ((parseInt(sh.vendor_id ?? 0, 10) || 0) !== vendorId) continue;
-    if (String(sh.token ?? '').trim() !== '') found = true;
-    break;
+    return String(sh.token ?? '').trim() !== '';
   }
-  if (!found) return false;
+  return false;
+}
+
+export function bslShopSelectedForSend(cn, vendorId) {
+  if (!bslShopExistsForSend(cn, vendorId)) return false;
+  const b = isPlainObject(cn?.basalam) ? cn.basalam : {};
   const selected = b.send_shop_ids ?? null;
   if (!Array.isArray(selected)) return true;
   return selected.map((v) => parseInt(v, 10) || 0).includes(vendorId);

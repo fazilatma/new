@@ -143,5 +143,5 @@ test('v10.803 static guards', async () => {
   assert.ok(src.includes('BBS_PRICE_BANDS'), 'price bands present');
   assert.ok(src.includes("'User-Agent': CHROME_UA"), 'browser UA wired');
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(html, /\{v:'10\.805'/);
+  assert.match(html, /\{v:'10\.806'/);
 });

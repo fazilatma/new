@@ -152,5 +152,5 @@ test('v10.802 edge pool + static guards', async () => {
   assert.ok(src.includes('pdpCooldownUntil'), 'PDP cooldown present');
   assert.ok(src.includes('185.143.233.104'), 'edge pool present');
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(html, /\{v:'10\.805'/);
+  assert.match(html, /\{v:'10\.806'/);
 });

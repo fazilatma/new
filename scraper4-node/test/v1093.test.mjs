@@ -315,7 +315,7 @@ test('v10.793: ops_feedback reports real counts and cron state', async () => {
   assert.ok(r.json.profiles_count >= 1, `profiles_count=${r.json.profiles_count}`);
   assert.equal(r.json.profiles_corrupt, false);
   assert.equal(typeof r.json.cron.stale, 'boolean');
-  assert.equal(r.json.version, '10.805');
+  assert.equal(r.json.version, '10.806');
 });
 
 test('v10.793: torob date_added stays at created_ts (no per-save drift)', async () => {

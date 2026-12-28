@@ -29,7 +29,7 @@ test('GET /healthz reports node port status', async () => {
   const body = await res.json();
   assert.equal(body.ok, true);
   assert.equal(body.service, 'scraper4-node');
-  assert.equal(body.legacyVersion, '10.805');
+  assert.equal(body.legacyVersion, '10.806');
 });
 
 test('GET /admin serves the preserved UI; GET / is the vitrine', async () => {
