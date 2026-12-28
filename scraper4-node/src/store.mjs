@@ -182,20 +182,49 @@ export class DataStore {
     return out;
   }
 
+  /**
+   * Normalize a decoded profiles.json payload to a keyed map. PHP's
+   * loadProfiles() accepts any array (json_decode assoc), so a file
+   * written as a JSON list (e.g. by the PHP app with numeric keys, or a
+   * GitHub-synced backup) must load identically here instead of reading
+   * as zero profiles. Keys: explicit profile.key/id, else the URL slug
+   * (profileKey), else a positional fallback; collisions get suffixes.
+   */
+  normalizeProfilesMap(raw) {
+    if (Array.isArray(raw)) {
+      const out = {};
+      raw.forEach((profile, i) => {
+        if (!isPlainObject(profile)) return;
+        let key = String(profile.key ?? profile.id ?? '').trim();
+        if (!key && profile.url) {
+          try { key = profileKey(String(profile.url)); } catch { key = ''; }
+        }
+        if (!key) key = `profile-${i + 1}`;
+        let finalKey = key;
+        let n = 2;
+        while (Object.prototype.hasOwnProperty.call(out, finalKey)) finalKey = `${key}-${n++}`;
+        out[finalKey] = profile;
+      });
+      return out;
+    }
+    return isPlainObject(raw) ? raw : {};
+  }
+
   async loadProfiles() {
     const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles());
     this._deletedCache = deleted;
     const strip = (profiles) => {
-      if (!isPlainObject(profiles)) return {};
-      const out = { ...profiles };
+      const out = { ...this.normalizeProfilesMap(profiles) };
       for (const key of Object.keys(deleted)) delete out[key];
       return out;
     };
     const main = await this.readJsonRaw('profiles.json');
-    if (isPlainObject(main)) return strip(main);
+    const mainMap = this.normalizeProfilesMap(main);
+    if (Object.keys(mainMap).length) return strip(mainMap);
     // Recovery path 1 (simplified port): a valid .bak next to a missing/corrupt main file.
     const backup = await this.readJsonRaw('profiles.json.bak');
-    if (isPlainObject(backup) && Object.keys(backup).length) return strip(backup);
+    const backupMap = this.normalizeProfilesMap(backup);
+    if (Object.keys(backupMap).length) return strip(backupMap);
     return {};
   }
 
@@ -259,9 +288,10 @@ export class DataStore {
     }
     if (!allowDelete) {
       const onDiskRaw = await this.readJsonRaw('profiles.json');
-      if (isPlainObject(onDiskRaw)) {
+      const onDiskMap = this.normalizeProfilesMap(onDiskRaw);
+      if (Object.keys(onDiskMap).length) {
         const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles());
-        const onDisk = this.stripDeletedProfiles(onDiskRaw, deleted);
+        const onDisk = this.stripDeletedProfiles(onDiskMap, deleted);
         if (!Object.keys(next).length && Object.keys(onDisk).length) {
           return { ok: false, error: 'empty_overwrite_refused' };
         }

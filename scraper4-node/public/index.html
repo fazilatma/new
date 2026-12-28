@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.779</span>
+        onclick="toggleSettingsPanel()">v10.780</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.779</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.780</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -13123,7 +13123,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.779';
+const S4_LOADED_VERSION='10.780';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13196,6 +13196,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.780', t:'🛍️ محصولات پروفایل‌ها در ویترین (رفع ناسازگاری شکل فایل پروفایل‌ها)', items:[
+    'رفع باگ ناسازگاری با PHP: اگر فایل profiles.json به‌صورت آرایهٔ لیستی ذخیره شده باشد (مثل خروجی PHP با کلیدهای عددی یا بکاپ همگام‌شده از گیت‌هاب)، لودر Node آن را مثل PHP می‌خواند و به نگاشت کلیددار تبدیل می‌کند؛ قبلاً چنین فایلی «صفر پروفایل» خوانده می‌شد و ویترین/فید ترب خالی می‌ماندند، درحالی‌که محصولات استخراج‌شده در پروفایل‌ها موجود بودند.',
+    'هیچ داده‌ای جابه‌جا نمی‌شود: تبدیل فقط هنگام خواندن است و اولین ذخیرهٔ بعدی فایل را به شکل نگاشت استاندارد بازنویسی می‌کند.'
+  ]},
   {v:'10.779', t:'🛍️ ریشه = ویترین + ورود یکپارچه + زیرمنوی افزونه‌های وردپرس', items:[
     'با فعال بودن ویترین مستقل (و خالی بودن کد اسکرپر)، صفحهٔ ریشه «/» ویترین فروشگاه را نشان می‌دهد و صفحهٔ مدیریت اسکریپر روی /admin (و مسیرهای قدیمی ‎/index.html‎) در دسترس است؛ همهٔ اندپوینت‌های ‎?…‎ روی هر دو مسیر مثل قبل پاسخ می‌دهند.',
     'فرم ورود ویترین هر سه نقش را می‌پذیرد: ادمین و کاربران سیستم با همان نشست وارد پنل مدیریت یا فضای کاری خود می‌شوند و مشتری با موبایل/رمز عبور ثبت‌نام و وارد حساب خرید می‌شود؛ سفارش‌ها به حساب مشتری وصل و در «سفارش‌های من» دیده می‌شوند.',
@@ -24728,7 +24732,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.779';
+  const cur='10.780';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'

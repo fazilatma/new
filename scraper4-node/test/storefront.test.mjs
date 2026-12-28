@@ -104,7 +104,7 @@ function bootOf(text) {
 test('inactive storefront: root is the scraper page and sf_auth is gate-blocked', async () => {
   const root = await req('/');
   assert.equal(root.status, 200);
-  assert.match(root.text, /S4_LOADED_VERSION='10\.779'/);
+  assert.match(root.text, /S4_LOADED_VERSION='10\.780'/);
 
   // Inactive: sf_auth is not routed at all; in bootstrap (access-disabled)
   // mode the unknown action falls through to the generic 501 dispatcher.
@@ -129,11 +129,11 @@ test('enabled storefront: root is the vitrine, /admin is the scraper page', asyn
 
   const admin = await req('/admin');
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.779'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.780'/);
 
   const legacy = await req('/index.html');
   assert.equal(legacy.status, 200);
-  assert.match(legacy.text, /S4_LOADED_VERSION='10\.779'/);
+  assert.match(legacy.text, /S4_LOADED_VERSION='10\.780'/);
 
   const detailId = boot.products[0].id;
   const detail = await req('/?product=' + encodeURIComponent(detailId));
@@ -323,7 +323,7 @@ test('staff login through the storefront form redirects to /admin', async () => 
 
   const admin = await req('/admin', { cookie: staffCookie });
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.779'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.780'/);
 
   const anonAdmin = await req('/admin');
   assert.equal(anonAdmin.status, 200);
@@ -406,4 +406,39 @@ test('scraper_code set disables the root storefront (PHP parity)', async () => {
   await store.saveConnections(conn);
   const back = await req('/');
   assert.match(back.text, /فروشگاه تستی/);
+});
+
+test('array-shaped profiles.json (PHP numeric keys) loads and feeds the vitrine', async () => {
+  // PHP loadProfiles() accepts a JSON list; the Node port must too, or a
+  // list-shaped profiles.json reads as zero profiles and the storefront
+  // (and Torob feed) come up empty despite extracted products on disk.
+  await writeFile(join(dataDir, 'profiles.json'), JSON.stringify([
+    {
+      url: 'https://example.com/shop-array',
+      products: [
+        ['a1', { title: 'کالای آرایه‌ای یک', price: 210000, category: 'دیجیتال', in_stock: true }],
+        ['a2', { title: 'کالای آرایه‌ای دو', sale_price: 99000, category: 'دیجیتال' }],
+      ],
+    },
+    {
+      key: 'explicit-key',
+      products: [
+        ['b1', { title: 'کالای کلید صریح', price: 50000, category: 'عمومی' }],
+      ],
+    },
+  ]));
+
+  const loaded = await store.loadProfiles();
+  assert.equal(Object.keys(loaded).length, 2);
+  assert.ok(Object.prototype.hasOwnProperty.call(loaded, 'explicit-key'));
+
+  const feed = await req('/?torob_feed=1');
+  assert.equal(feed.status, 200);
+  assert.equal(feed.json.total, 3);
+  assert.ok(feed.json.products.some((p) => p.title === 'کالای آرایه‌ای یک'));
+
+  const root = await req('/');
+  assert.equal(root.status, 200);
+  assert.match(root.text, /کالای آرایه‌ای یک/);
+  assert.match(root.text, /کالای کلید صریح/);
 });
