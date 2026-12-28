@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createServer } from '../server.mjs';
+import { createServer, LEGACY_VERSION } from '../server.mjs';
 
 let server;
 let base;
@@ -20,7 +20,7 @@ test('GET /?ping=1 answers boot-ok like the PHP router', async () => {
   const res = await fetch(`${base}/?ping=1`);
   assert.equal(res.status, 200);
   const text = await res.text();
-  assert.match(text, /^boot-ok \| scraper4 v10\.778-node/);
+  assert.match(text, new RegExp('^boot-ok \\| scraper4 v' + LEGACY_VERSION + '-node'));
 });
 
 test('GET /healthz reports node port status', async () => {
@@ -29,7 +29,7 @@ test('GET /healthz reports node port status', async () => {
   const body = await res.json();
   assert.equal(body.ok, true);
   assert.equal(body.service, 'scraper4-node');
-  assert.equal(body.legacyVersion, '10.778');
+  assert.equal(body.legacyVersion, '10.779');
 });
 
 test('GET / serves the preserved UI', async () => {
@@ -41,7 +41,7 @@ test('GET / serves the preserved UI', async () => {
   assert.match(html.slice(0, 2000), /<title>اسکرپر ووکامرس/);
   assert.doesNotMatch(html.slice(0, 2000), /خودآزمون|\. '<meta/);
   assert.match(html, /تنظیمات عمومی/);
-  assert.match(html, /S4_LOADED_VERSION='10\.778'/);
+  assert.match(html, new RegExp("S4_LOADED_VERSION='" + LEGACY_VERSION + "'"));
 });
 
 test('theme cookie recolours the served UI', async () => {

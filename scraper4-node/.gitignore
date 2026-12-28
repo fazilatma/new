@@ -10,6 +10,9 @@ connections.json
 profiles.json
 profiles.json.bak
 profiles_deleted.json
+storefront_customers.json
+standalone_orders.json
+standalone_chat.json
 .profile_summary_cache.json
 .cron_visual_pulse.json
 .scraper4-auto-update.json

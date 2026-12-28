@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.778</span>
+        onclick="toggleSettingsPanel()">v10.779</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1020,6 +1020,7 @@ let s4uaUsers=[];function s4uaEsc(x){return String(x??'').replace(/[&<>"']/g,c=>
 </tbody></table></div>
 <div class="tpe-actions" style="margin-top:9px"><button type="button" class="btn btn-cyan" onclick="saveConn()">💾 ذخیره ویترین مستقل</button><span id="s4StandaloneMsg" class="tpe-note"></span></div>
 <div id="s4StandaloneStatus" class="tpe-note" style="margin-top:7px"></div>
+<div style="margin-top:8px;font-size:11.5px;line-height:2">🛍️ در حالت فعال، صفحهٔ ریشه (<span dir="ltr">/</span>) همین ویترین است و مدیریت اسکریپر روی <span dir="ltr">/admin</span> قرار دارد: <a href="/" target="_blank" rel="noopener" style="color:#67e8f9">مشاهده ویترین ↗</a> · <a href="/admin" target="_blank" rel="noopener" style="color:#67e8f9">پنل مدیریت (/admin) ↗</a></div>
 </div></div>
 <script>
 function s4StandaloneProviderPayload(prefix){return {enabled:!!document.getElementById('s4Standalone'+prefix+'Enabled')?.checked,bridge_url:(document.getElementById('s4Standalone'+prefix+'Url')?.value||'').trim(),secret:(document.getElementById('s4Standalone'+prefix+'Secret')?.value||'').trim(),merchant_id:(document.getElementById('s4Standalone'+prefix+'Merchant')?.value||'').trim(),api_key:(document.getElementById('s4Standalone'+prefix+'Api')?.value||'').trim(),terminal_id:(document.getElementById('s4Standalone'+prefix+'Terminal')?.value||'').trim()};}
@@ -1858,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.778</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.779</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -2114,6 +2115,104 @@ endpoint فقط با POST و deploy_token (یا مدیر وردپرس + nonce) �
 اگر standalone است از پنل ادمین افزونه → <b>فعال‌سازی اتصال مستقیم</b> استفاده کنید یا API را با Key/Secret تست کنید.
 </div>
 </div></div>
+
+<div class="smenu" id="wpPluginsSmenu">
+<div class="smenu-hdr" style="background:linear-gradient(90deg,#7c3aed,#0f172a)" onclick="toggleSmenu(this);wpLoad()"><h3>🧩 افزونه‌های وردپرس</h3><span class="cst off" id="wpBadge">نامشخص</span><span class="arrow">▼</span></div>
+<div class="smenu-body">
+<div style="font-size:11px;color:#c4b5fd;line-height:2;margin-bottom:8px">وضعیت و تنظیم سریع افزونه‌های وردپرسِ متصل به این اسکرپر از اینجا مدیریت می‌شود. صفحهٔ مدیریت اسکریپر روی مسیر <b dir="ltr">/admin</b> است و در حالت ویترین مستقل، صفحهٔ ریشه (<b dir="ltr">/</b>) ویترین فروشگاه را نشان می‌دهد. رازها در پاسخ سرور ماسک می‌شوند و هرگز برنمی‌گردند.</div>
+
+<div style="border:1px solid #334155;border-radius:10px;padding:10px 12px;margin-bottom:10px;background:rgba(15,23,42,.55)">
+<b style="color:#e2e8f0">🛒 ووکامرس (WooCommerce)</b>
+<div id="wpWooStatus" class="tpe-note" style="margin:6px 0">در انتظار بارگذاری…</div>
+<div class="tpe-grid">
+<label>آدرس فروشگاه<input id="wpWooUrl" type="url" dir="ltr" placeholder="https://shop.example.com"></label>
+<label style="display:flex;align-items:center;gap:7px">فعال<input id="wpWooEnabled" type="checkbox" style="width:auto"></label>
+<label>Consumer Key<input id="wpWooCk" type="password" dir="ltr" autocomplete="off" placeholder="خالی = بدون تغییر"></label>
+<label>Consumer Secret<input id="wpWooCs" type="password" dir="ltr" autocomplete="off" placeholder="خالی = بدون تغییر"></label>
+</div>
+<div class="tpe-actions" style="margin-top:8px">
+<button type="button" class="btn btn-cyan" onclick="wpSaveWoo()">💾 ذخیره ووکامرس</button>
+<button type="button" class="btn btn-gray" onclick="wpOpenWoo()">تنظیمات کامل ووکامرس ←</button>
+</div>
+</div>
+
+<div style="border:1px solid #334155;border-radius:10px;padding:10px 12px;margin-bottom:10px;background:rgba(15,23,42,.55)">
+<b style="color:#e2e8f0">🛍️ ویترین مستقل و پل پرداخت (Storefront Bridge)</b>
+<div id="wpSfStatus" class="tpe-note" style="margin:6px 0">در انتظار بارگذاری…</div>
+<label class="clbl" style="display:flex;align-items:center;gap:7px;margin:7px 0"><input id="wpSfEnabled" type="checkbox" style="width:auto"> ویترین روی صفحهٔ ریشه (<span dir="ltr">/</span>) نمایش داده شود</label>
+<div class="tpe-actions" style="margin-top:8px">
+<button type="button" class="btn btn-cyan" onclick="wpSaveStorefront()">💾 ذخیره وضعیت ویترین</button>
+<a class="btn btn-gray" href="/" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none">مشاهده ویترین ↗</a>
+<button type="button" class="btn btn-gray" onclick="wpOpenStandalone()">تنظیمات کامل ویترین ←</button>
+</div>
+<div style="margin-top:12px">
+<label style="font-size:11.5px;color:#94a3b8">کلید داخلی bridge پرداخت (بین فرم سفارش ویترین و bridge مشترک است)</label>
+<div style="display:flex;gap:7px;margin-top:5px;flex-wrap:wrap">
+<input id="wpBridgeSecret" type="password" dir="ltr" autocomplete="new-password" placeholder="خالی = بدون تغییر" style="flex:1;min-width:180px">
+<button type="button" class="btn btn-gray" onclick="wpSaveBridge(false)">ذخیره کلید</button>
+<button type="button" class="btn btn-gray" onclick="wpSaveBridge(true)">🎲 ساخت کلید جدید</button>
+</div>
+<div id="wpBridgeStatus" class="tpe-note" style="margin-top:6px"></div>
+</div>
+</div>
+
+<div class="tpe-actions"><button type="button" class="btn btn-gray" onclick="wpLoad()">🔄 تازه‌سازی وضعیت</button><span id="wpMsg" class="tpe-note"></span></div>
+</div></div>
+<script>
+function wpMsg(m,c){const e=document.getElementById('wpMsg');if(e)e.innerHTML='<span style="color:'+(c||'#a5b4fc')+'">'+m+'</span>';}
+function wpEsc(x){return String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+async function wpLoad(){
+  try{
+    const r=await fetch('?wp_plugins=1').then(x=>x.json());
+    if(!r||!r.ok){wpMsg('بارگذاری وضعیت افزونه‌ها ناموفق بود','#fca5a5');return;}
+    const w=r.woocommerce||{},sf=r.storefront||{},br=r.bridge||{};
+    const urlEl=document.getElementById('wpWooUrl');if(urlEl)urlEl.value=w.store_url||'';
+    const enEl=document.getElementById('wpWooEnabled');if(enEl)enEl.checked=!!w.enabled;
+    const ck=document.getElementById('wpWooCk'),cs=document.getElementById('wpWooCs');
+    if(ck){ck.value='';ck.placeholder=w.has_consumer_key?'ذخیره شده (خالی = بدون تغییر)':'Consumer Key';}
+    if(cs){cs.value='';cs.placeholder=w.has_consumer_secret?'ذخیره شده (خالی = بدون تغییر)':'Consumer Secret';}
+    const ws=document.getElementById('wpWooStatus');
+    if(ws)ws.innerHTML=w.configured?('✅ متصل: <span dir="ltr">'+wpEsc(w.store_url)+'</span> · '+(w.enabled?'فعال':'غیرفعال')+' · حالت '+wpEsc(w.sync_mode||'api')):'⚠️ ووکامرس کامل تنظیم نشده است (آدرس + Key + Secret لازم است).';
+    const sfe=document.getElementById('wpSfEnabled');if(sfe)sfe.checked=!!sf.enabled;
+    const ss=document.getElementById('wpSfStatus');
+    if(ss)ss.innerHTML=sf.enabled?(sf.root_active?'✅ ویترین مستقل فعال است و <b dir="ltr">/</b> ویترین را نشان می‌دهد.':'✅ ویترین فعال است ولی کد اسکرپر ست شده و ریشه به مسیر مدیریت برمی‌گردد.'):'⚪ ویترین مستقل خاموش است؛ ریشه صفحهٔ اسکریپر/ورود را نشان می‌دهد.';
+    const bs=document.getElementById('wpBridgeStatus');
+    if(bs)bs.innerHTML='کلید پل: '+(br.secret_set?('تنظیم‌شده '+wpEsc(br.secret_masked||'')):'تنظیم نشده')+' · سفارش‌های ویترین: '+Number(br.orders_total||0)+' (در انتظار: '+Number(br.orders_pending||0)+' · پرداخت‌شده: '+Number(br.orders_paid||0)+')';
+    const badge=document.getElementById('wpBadge');
+    if(badge){const on=w.configured||sf.enabled;badge.textContent=on?'متصل':'غیرمتصل';badge.className='cst '+(on?'on':'off');}
+  }catch(e){wpMsg('خطا در خواندن وضعیت افزونه‌ها','#fca5a5');}
+}
+async function wpPostSave(fields,okMsg){
+  const fd=new FormData();fd.append('action','wp_plugin_save');
+  Object.entries(fields).forEach(([k,v])=>fd.append(k,v));
+  const r=await fetch('?wp_plugin_save=1',{method:'POST',body:fd}).then(x=>x.json()).catch(()=>({ok:false,error:'شبکه'}));
+  if(r&&r.ok){wpMsg(okMsg,'#4ade80');}else{wpMsg('ذخیره ناموفق: '+wpEsc((r&&r.error)||''),'#fca5a5');}
+  if(r&&r.ok&&r.plugins){/* status refreshed below */}
+  wpLoad();
+}
+async function wpSaveWoo(){
+  wpMsg('در حال ذخیره…');
+  await wpPostSave({plugin:'woocommerce',woo_url:document.getElementById('wpWooUrl').value.trim(),woo_key:document.getElementById('wpWooCk').value.trim(),woo_secret:document.getElementById('wpWooCs').value.trim(),woo_enabled:document.getElementById('wpWooEnabled').checked?'1':'0',woo_mode:'api'},'ووکامرس ذخیره شد ✓');
+}
+async function wpSaveStorefront(){
+  wpMsg('در حال ذخیره…');
+  await wpPostSave({plugin:'storefront',sf_enabled:document.getElementById('wpSfEnabled').checked?'1':'0'},'وضعیت ویترین ذخیره شد ✓ (بعد از ذخیره، ریشه را تازه کنید)');
+}
+async function wpSaveBridge(gen){
+  wpMsg('در حال ذخیره…');
+  await wpPostSave({plugin:'bridge',generate:gen?'1':'0',bridge_secret:gen?'':document.getElementById('wpBridgeSecret').value.trim()},gen?'کلید جدید bridge ساخته شد ✓':'کلید bridge ذخیره شد ✓');
+  const s=document.getElementById('wpBridgeSecret');if(s)s.value='';
+}
+function wpOpenSmenuByBadge(id){
+  const b=document.getElementById(id);if(!b)return;
+  const sm=b.closest('.smenu');if(!sm)return;
+  const hdr=sm.querySelector('.smenu-hdr');
+  sm.scrollIntoView({behavior:'smooth',block:'start'});
+  if(hdr&&!hdr.classList.contains('open'))hdr.click();
+}
+function wpOpenWoo(){wpOpenSmenuByBadge('wcS');}
+function wpOpenStandalone(){wpOpenSmenuByBadge('s4StandaloneBadge');}
+</script>
 
 <div class="smenu">
 <div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>🏪 باسلام</h3><span class="cst off" id="bsS">غیرمتصل</span><span class="arrow">▼</span></div>
@@ -13024,7 +13123,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.778';
+const S4_LOADED_VERSION='10.779';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13097,6 +13196,12 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.779', t:'🛍️ ریشه = ویترین + ورود یکپارچه + زیرمنوی افزونه‌های وردپرس', items:[
+    'با فعال بودن ویترین مستقل (و خالی بودن کد اسکرپر)، صفحهٔ ریشه «/» ویترین فروشگاه را نشان می‌دهد و صفحهٔ مدیریت اسکریپر روی /admin (و مسیرهای قدیمی ‎/index.html‎) در دسترس است؛ همهٔ اندپوینت‌های ‎?…‎ روی هر دو مسیر مثل قبل پاسخ می‌دهند.',
+    'فرم ورود ویترین هر سه نقش را می‌پذیرد: ادمین و کاربران سیستم با همان نشست وارد پنل مدیریت یا فضای کاری خود می‌شوند و مشتری با موبایل/رمز عبور ثبت‌نام و وارد حساب خرید می‌شود؛ سفارش‌ها به حساب مشتری وصل و در «سفارش‌های من» دیده می‌شوند.',
+    'زیرمنوی «🧩 افزونه‌های وردپرس» در منوی همبرگری: وضعیت و تنظیم سریع ووکامرس، ویترین مستقل و کلید bridge پرداخت، به‌همراه آمار سفارش‌های ویترین — با پاسخ ماسک‌شده بدون نشت رازها.',
+    'قرارداد ویترین همان قرارداد PHP است (scraper_custom_checkout_place_order، نانس HMAC، ارسال، درگاه‌های bridge و پرداخت در محل) و فید ترب (torob_feed و حالت توکن‌دار EdDSA) نیز پورت شد؛ سبد خرید و قیمت‌ها سمت سرور بازبینی می‌شوند.'
+  ]},
   {v:'10.778', t:'🛍️ ویترین مستقل اختیاری و شاهد قابل‌ممیزی برای استخراج', items:[
     'ویترین WordPress/WooCommerce-independent فقط با تیک صریح فعال می‌شود؛ وقتی کد اسکرپر خالی است، مسیر عمومی از فضای مدیریت جدا می‌ماند و ?s4_admin=1 همچنان از guard ورود عبور می‌کند.',
     'کاتالوگ پروفایل‌ها شناسه و URL پایدار دارد، bundle مشترک React/CSS با fallback تعبیه‌شده سرو می‌شود و زرین‌پال، زیبال، ترب‌پی و دیجی‌پی وضعیت bridge/در دسترس‌نبودن خود را بدون فرض ووکامرس نشان می‌دهند؛ COD fallback باقی است.',
@@ -24623,8 +24728,8 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.778';
-  const date='1405/09/19';
+  const cur='10.779';
+  const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'
     +'<div style="font-size:10.5px;color:#94a3b8;margin-top:4px">تاریخ نسخه: '+esc(date)+' · '+CHANGELOG.length+' ورودی ثبت‌شده · جدیدترین بالا</div>'

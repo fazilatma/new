@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.778).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.779).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -62,6 +62,7 @@ import { createNotifier } from './src/notify.mjs';
 import { handleSyncGet, handleSyncPost } from './src/syncHandlers.mjs';
 import { createAiService, handleAiGet, handleAiPost } from './src/aiRun.mjs';
 import { handleAdminGet, handleAdminPost, phpRuntimeApply } from './src/settingsAdmin.mjs';
+import { handleStandaloneGet, handleStandalonePost, standaloneActive } from './src/storefront.mjs';
 import {
   handleDeleteProfile,
   handleDuplicateProfile,
@@ -85,12 +86,12 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.778';
+export const LEGACY_VERSION = '10.779';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
 const STARTED_AT = Date.now();
-const PAGE_PATHS = new Set(['/', '/index.html', '/index.php', '/scraper4.php']);
+const PAGE_PATHS = new Set(['/', '/admin', '/scraper', '/index.html', '/index.php', '/scraper4.php']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -576,6 +577,14 @@ export function createServer(options = {}) {
         return respondAccessAction(res, String(q.get('s4_access_action') || ''), Object.fromEntries(q), req);
       }
 
+      // Stage-10 standalone storefront at the root (only when enabled in
+      // connections and no scraper code is set, mirroring the PHP module
+      // dispatch that runs before the access gate). Non-public shapes
+      // fall through to the gate + endpoint dispatch on '/'.
+      if (req.method === 'GET' && pathname === '/' && await standaloneActive(store, q)) {
+        if (await handleStandaloneGet(store, access, q, res, req)) return;
+      }
+
       // Access gate for page-path GETs: login page for anonymous main
       // loads, member/vendor workspaces for non-admin shells, 401/403
       // JSON for everything else when access control is enabled.
@@ -631,6 +640,11 @@ export function createServer(options = {}) {
         const fields = parsed.fields;
         const action = String(fields.action || '');
 
+        // Stage-10 standalone storefront actions/auth run before the gate
+        // (nonce HMAC + customer sessions are their own auth), like PHP.
+        if (pathname === '/' && await standaloneActive(store, q)) {
+          if (await handleStandalonePost(store, access, q, fields, res, req)) return;
+        }
         // s4AccessHandle() runs before the access gate in PHP.
         if (fields.s4_access_action !== undefined) {
           return respondAccessAction(res, String(fields.s4_access_action || ''), fields, req);

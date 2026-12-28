@@ -25,8 +25,10 @@ import { extractPriceNum } from './compat/text.mjs';
 import { notifMessengerReady, notifMessengerConfigured, notifMessengerChatId, notifEventOn, notifSend, notifCheckOrders, notifCronPing, notifPrereq } from './notify.mjs';
 import { catLearnLoad, CATLEARN_FILE, catFirstWord, catLearnWordCount, catLearnLookup } from './ai.mjs';
 import { getPhpRuntimeStatus } from './initialHandlers.mjs';
+import { saveConnections as saveConnectionsAction } from './connections.mjs';
+import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORTED_ADAPTERS, STANDALONE_ORDERS_FILE } from './storefront.mjs';
 
-const LEGACY_VERSION = '10.778';
+const LEGACY_VERSION = '10.779';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
@@ -3263,6 +3265,7 @@ export async function handleAdminGet(store, q, res, req, ctxRef = null) {
     if (q.has('start_product_stats')) return await handleStartProductStats(store, res);
     if (q.has('gallery_test') && String(param(q, null, 'gallery_test') || '') !== '') return await handleGalleryTest(store, q, res);
     if (q.has('gallery_suggest') && String(param(q, null, 'gallery_suggest') || '') !== '') return await handleGallerySuggest(store, q, res);
+    if (q.has('wp_plugins')) return sendJson(res, await wpPluginStatus(store));
     if (q.has('bsl_cats')) return await handleBslCats(store, q, res);
     if (q.has('suggest_selectors') && String(param(q, null, 'suggest_selectors') || '') !== '') return await handleSuggestSelectors(store, q, res);
     if (q.has('visual_proxy')) return await handleVisualProxy(store, q, res);
@@ -3358,6 +3361,7 @@ export async function handleAdminPost(store, q, fields, files, res, req, ctx) {
     if (q.has('woo_queue_save_products')) return await handleQueueSaveProducts(store, q, fields || {}, 'woo', res);
     if (q.has('internal_browser_keep')) return sendJson(res, { ok: true, skipped: 'node_no_browser_worker' });
     if (q.has('procurement_eligibility_api') || fields?.procurement_eligibility_api !== undefined) return await handleProcurementEligibility(store, q, fields || {}, res);
+    if (q.has('wp_plugin_save') || String(fields?.action || '') === 'wp_plugin_save') return await handleWpPluginSave(store, q, fields || {}, res);
   } catch (e) {
     try { return sendJson(res, { ok: false, error: String(e?.message || e) }); } catch { return true; }
   }
@@ -5015,4 +5019,109 @@ async function handleSuggestSelectors(store, q, res) {
       image: presets(['img.wp-post-image', 'img.product-image', 'img.attachment-woocommerce', 'img[data-src]', 'img.lazy', 'img']),
     },
   });
+}
+
+// --------------------------------------------------------------------------
+// wp_plugins — WordPress plugins submenu status/save (Stage 10)
+// --------------------------------------------------------------------------
+
+async function wpPluginStatus(store) {
+  const cn = await store.loadConnections().catch(() => ({}));
+  const woo = isObj(cn.woocommerce) ? cn.woocommerce : {};
+  const ssCfg = standaloneConfig(cn);
+  const orders = await store.readJsonRaw(STANDALONE_ORDERS_FILE).catch(() => null);
+  const orderList = isObj(orders) ? Object.values(orders) : [];
+  let lastOrderAt = 0;
+  let pending = 0;
+  let paid = 0;
+  for (const o of orderList) {
+    if (!isObj(o)) continue;
+    lastOrderAt = Math.max(lastOrderAt, toInt(o.created_at, 0));
+    if (o.status === 'pending_manual_payment' || o.status === 'awaiting_payment') pending++;
+    if (o.status === 'paid') paid++;
+  }
+  const bridgeSecret = String(ssCfg.payment_bridge_secret || '').trim();
+  return {
+    ok: true,
+    version: LEGACY_VERSION,
+    woocommerce: {
+      configured: String(woo.store_url || '').trim() !== ''
+        && String(woo.consumer_key || '').trim() !== ''
+        && String(woo.consumer_secret || '').trim() !== '',
+      enabled: truthy(woo.enabled),
+      store_url: String(woo.store_url || ''),
+      has_consumer_key: String(woo.consumer_key || '').trim() !== '',
+      has_consumer_secret: String(woo.consumer_secret || '').trim() !== '',
+      sync_mode: String(woo.sync_mode || 'api'),
+    },
+    storefront: {
+      enabled: !!ssCfg.enabled,
+      root_active: !!ssCfg.enabled && standaloneCodeEmpty(cn, null),
+      shop_title: String(ssCfg.shop_title || ''),
+      products_per_page: toInt(ssCfg.products_per_page, 20),
+      currency_symbol: String(ssCfg.currency_symbol || 'تومان'),
+      scraper_code_set: String(ssCfg.scraper_code || '').trim() !== '',
+      admin_paths: ['/admin', '/scraper', '/index.html'],
+    },
+    bridge: {
+      secret_set: bridgeSecret !== '',
+      secret_masked: bridgeSecret ? '••••' + bridgeSecret.slice(-4) : '',
+      orders_total: orderList.length,
+      orders_pending: pending,
+      orders_paid: paid,
+      last_order_at: lastOrderAt,
+    },
+    adapters: Object.entries(SUPPORTED_ADAPTERS).map(([id, meta]) => {
+      const ac = standaloneAdapterConfig(ssCfg, id);
+      return {
+        id, title: meta.title,
+        enabled: truthy(ac.enabled),
+        ready: truthy(ac.enabled) && isHttpUrlSafe(ac.bridge_url),
+        bridge_url: String(ac.bridge_url || ''),
+      };
+    }),
+  };
+}
+function isHttpUrlSafe(u) {
+  try {
+    const p = new URL(String(u || '').trim());
+    return (p.protocol === 'http:' || p.protocol === 'https:') && p.hostname !== '';
+  } catch { return false; }
+}
+function wpMaskedInput(v) {
+  const s = String(v ?? '');
+  return s === '' || s.startsWith('•');
+}
+
+async function handleWpPluginSave(store, q, fields, res) {
+  const plugin = String(fields.plugin || param(q, null, 'plugin') || '').trim().toLowerCase();
+  const cn = await store.loadConnections().catch(() => ({}));
+  if (plugin === 'woocommerce') {
+    const cur = isObj(cn.woocommerce) ? { ...cn.woocommerce } : {};
+    if (fields.woo_url !== undefined) cur.store_url = String(fields.woo_url).trim();
+    if (fields.woo_key !== undefined && !wpMaskedInput(fields.woo_key)) cur.consumer_key = String(fields.woo_key).trim();
+    if (fields.woo_secret !== undefined && !wpMaskedInput(fields.woo_secret)) cur.consumer_secret = String(fields.woo_secret).trim();
+    if (fields.woo_enabled !== undefined) cur.enabled = truthy(fields.woo_enabled);
+    if (fields.woo_mode !== undefined) cur.sync_mode = String(fields.woo_mode) === 'direct' ? 'direct' : 'api';
+    const r = await saveConnectionsAction(store, { woocommerce: JSON.stringify(cur) });
+    if (!r?.payload?.ok) return sendJson(res, { ok: false, error: String(r?.payload?.error || 'save failed') }, r?.status || 500);
+    return sendJson(res, { ok: true, plugins: await wpPluginStatus(store) });
+  }
+  if (plugin === 'storefront' || plugin === 'bridge') {
+    const cur = isObj(cn.standalone_storefront) ? { ...cn.standalone_storefront } : {};
+    if (plugin === 'storefront') {
+      if (fields.sf_enabled !== undefined) cur.enabled = truthy(fields.sf_enabled);
+      if (fields.shop_title !== undefined) cur.shop_title = String(fields.shop_title).slice(0, 180);
+    } else {
+      if (truthy(fields.generate)) {
+        cur.payment_bridge_secret = randomBytes(24).toString('hex');
+      } else if (fields.bridge_secret !== undefined && !wpMaskedInput(fields.bridge_secret)) {
+        cur.payment_bridge_secret = String(fields.bridge_secret).trim().slice(0, 500);
+      }
+    }
+    const r = await saveConnectionsAction(store, { standalone_storefront: JSON.stringify(cur) });
+    if (!r?.payload?.ok) return sendJson(res, { ok: false, error: String(r?.payload?.error || 'save failed') }, r?.status || 500);
+    return sendJson(res, { ok: true, plugins: await wpPluginStatus(store) });
+  }
+  return sendJson(res, { ok: false, error: 'افزونهٔ نامعتبر' }, 422);
 }

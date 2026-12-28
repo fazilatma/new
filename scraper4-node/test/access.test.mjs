@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createServer } from '../server.mjs';
+import { createServer, LEGACY_VERSION } from '../server.mjs';
 import { AccessManager, todayJalali } from '../src/access.mjs';
 import { hashPassword, verifyPassword } from '../src/bcrypt.mjs';
 import { createStore } from '../src/store.mjs';
@@ -203,7 +203,7 @@ test('member shell serves the member workspace and blocks admin endpoints', asyn
   const shell = await req('/', { cookie: memberCookie });
   assert.equal(shell.status, 200);
   assert.match(shell.text, /عضو یک/);
-  assert.match(shell.text, /S4_LOADED_VERSION="10\.778"/);
+  assert.match(shell.text, new RegExp('S4_LOADED_VERSION="' + LEGACY_VERSION + '"'));
   assert.match(shell.text, /س4_access_action|member_api/);
 
   const blocked = await req('/', {
@@ -314,11 +314,11 @@ test('logout clears the session cookie and invalidates the token', async () => {
 });
 
 test('service worker endpoint serves the shell script publicly', async () => {
-  const sw = await req('/?sw=1&app_v=10.778');
+  const sw = await req('/?sw=1&app_v=' + LEGACY_VERSION);
   assert.equal(sw.status, 200);
   assert.match(sw.headers.get('content-type'), /application\/javascript/);
   assert.equal(sw.headers.get('service-worker-allowed'), '/');
-  assert.match(sw.text, /const S4_VERSION='10\.778'/);
+  assert.match(sw.text, new RegExp("const S4_VERSION='" + LEGACY_VERSION + "'"));
 });
 
 test('procurement capabilities: members allowed, anonymous gets 401', async () => {
@@ -329,7 +329,7 @@ test('procurement capabilities: members allowed, anonymous gets 401', async () =
   memberCookie = login.cookiePair;
   const caps = await req('/?procurement_eligibility_api=capabilities', { cookie: memberCookie });
   assert.equal(caps.status, 200);
-  assert.equal(caps.json.version, '10.778');
+  assert.equal(caps.json.version, '10.779');
   assert.equal(caps.json.research_action, 'research');
   assert.equal(caps.json.default_basalam_commission_pct, 15);
 });

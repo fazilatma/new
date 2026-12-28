@@ -1,14 +1,14 @@
 {
   "name": "scraper4-node",
-  "version": "10.778.0",
+  "version": "10.779.0",
   "private": true,
-  "description": "Node.js port of scraper4 (legacy PHP v10.778): preserved admin UI (HTML/CSS/JS) served by a dependency-free Node server, with compat helpers ported and a phased backend migration (see MIGRATION.md).",
+  "description": "Node.js port of scraper4 (legacy PHP v10.779): preserved admin UI (HTML/CSS/JS) served by a dependency-free Node server, with compat helpers ported and a phased backend migration (see MIGRATION.md).",
   "type": "module",
   "engines": {
     "node": ">=18"
   },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test/compat.test.mjs test/theme.test.mjs test/server.test.mjs test/proxy.test.mjs test/stage2.test.mjs test/access.test.mjs test/stage45.test.mjs test/stage67.test.mjs test/stage8.test.mjs test/settingsAdmin.test.mjs"
+    "test": "node --test test/compat.test.mjs test/theme.test.mjs test/server.test.mjs test/proxy.test.mjs test/stage2.test.mjs test/access.test.mjs test/stage45.test.mjs test/stage67.test.mjs test/stage8.test.mjs test/settingsAdmin.test.mjs test/storefront.test.mjs"
   }
 }

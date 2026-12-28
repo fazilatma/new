@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer as createHttpServer } from 'node:http';
 
-import { createServer } from '../server.mjs';
+import { createServer, LEGACY_VERSION } from '../server.mjs';
 
 let legacy;
 let server;
@@ -55,6 +55,6 @@ test('with S4_PHP_ORIGIN, the page load itself is still served by Node', async (
   const res = await fetch(`${base}/`);
   assert.equal(res.status, 200);
   const html = await res.text();
-  assert.match(html, /S4_LOADED_VERSION='10\.778'/);
+  assert.match(html, new RegExp("S4_LOADED_VERSION='" + LEGACY_VERSION + "'"));
   assert.doesNotMatch(html, /^legacy-root/);
 });

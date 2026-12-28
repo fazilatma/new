@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="index,follow">
+<meta name="description" content="%%PAGE_DESC%%">
+<title>%%PAGE_TITLE%%</title>
+<style>
+:root{--accent:#ef394e;--ink:#1f2430;--mut:#71809b;--line:#e6e9f2;--bg:#f5f6fa;--card:#fff;--ok:#0e9f6e;--danger:#e02424}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:Tahoma,'Segoe UI',system-ui,sans-serif}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;cursor:pointer}
+input,select,textarea{font-family:inherit}
+#topbar{background:#111827;color:#e5edf9;font-size:12.5px;padding:7px 16px;display:flex;gap:14px;flex-wrap:wrap;justify-content:space-between}
+#topbar .tb{display:flex;gap:14px;flex-wrap:wrap}
+header.main{background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:40}
+header.main.nosticky{position:static}
+.hrow{max-width:1240px;margin:auto;display:flex;align-items:center;gap:14px;padding:12px 16px;flex-wrap:wrap}
+.logo{font-size:21px;font-weight:900;color:var(--accent);white-space:nowrap}
+.logo small{display:block;font-size:11px;color:var(--mut);font-weight:400;margin-top:2px;max-width:300px;white-space:normal}
+.search{flex:1;min-width:180px;display:flex;border:2px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}
+.search input{flex:1;border:0;outline:0;padding:10px 12px;font-size:14px;background:transparent}
+.search button{border:0;background:var(--accent);color:#fff;padding:0 18px;font-size:14px;font-weight:700}
+.hbtn{border:1px solid var(--line);background:#fff;border-radius:11px;padding:9px 14px;font-size:13.5px;font-weight:700;display:inline-flex;gap:7px;align-items:center}
+.hbtn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.hbtn .bdg{background:#fff;color:var(--accent);border-radius:99px;min-width:20px;height:20px;display:inline-grid;place-items:center;font-size:12px;padding:0 5px}
+.hbtn.primary .bdg{background:rgba(255,255,255,.25);color:#fff}
+#adminLink{border-color:#0e7490;color:#0e7490}
+.wrap{max-width:1240px;margin:auto;padding:16px}
+.hero{background:linear-gradient(120deg,var(--accent),#7c2d12);color:#fff;border-radius:18px;padding:30px 24px;margin-bottom:16px}
+.hero h1{margin:0 0 8px;font-size:26px}
+.hero p{margin:0;opacity:.92;font-size:14.5px;line-height:2}
+.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.features .f{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:center;font-size:13px}
+.features .f b{display:block;font-size:20px;margin-bottom:5px}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.stats .s{background:#111827;color:#fff;border-radius:14px;padding:12px 18px;font-size:13px}
+.stats .s b{color:#fbbf24;font-size:18px}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:6px 0 14px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;flex:1}
+.chip{border:1px solid var(--line);background:#fff;border-radius:99px;padding:7px 14px;font-size:13px;font-weight:700}
+.chip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+select.sort{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:14px}
+.pcard{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;transition:.15s}
+.pcard:hover{transform:translateY(-3px);box-shadow:0 10px 26px rgba(15,23,42,.10)}
+.pimg{aspect-ratio:1/1;background:#eef1f7;display:grid;place-items:center;overflow:hidden;position:relative}
+.pimg img{width:100%;height:100%;object-fit:cover}
+.pimg .ph{font-size:44px;color:#b6c0d4}
+.off{position:absolute;top:10px;right:10px;background:var(--accent);color:#fff;border-radius:99px;font-size:12px;font-weight:800;padding:3px 9px}
+.pbody{padding:12px 13px 14px;display:flex;flex-direction:column;gap:7px;flex:1}
+.pcat{font-size:11px;color:var(--mut)}
+.ptitle{font-size:14.5px;font-weight:700;line-height:1.7;min-height:49px;cursor:pointer}
+.ppr{margin-top:auto}
+.pold{font-size:12px;color:var(--mut);text-decoration:line-through}
+.pnew{font-size:16px;font-weight:900;color:var(--ink)}
+.pnew .cur{font-size:11px;font-weight:400;color:var(--mut)}
+.pinquire{color:var(--accent);font-weight:800;font-size:14px}
+.addbtn{margin-top:8px;border:0;border-radius:11px;background:var(--accent);color:#fff;padding:10px;font-size:13.5px;font-weight:800}
+.addbtn[disabled]{background:#cbd5e1;cursor:not-allowed}
+.pager{display:flex;gap:8px;justify-content:center;margin:22px 0 8px;flex-wrap:wrap}
+.pager button{border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 14px;font-weight:700}
+.pager button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.empty{background:#fff;border:1px dashed #c3cad9;border-radius:16px;padding:44px 20px;text-align:center;color:var(--mut)}
+/* detail */
+.detail{display:grid;grid-template-columns:1fr 1fr;gap:22px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:20px}
+@media(max-width:760px){.detail{grid-template-columns:1fr}}
+.dimg{border-radius:14px;overflow:hidden;background:#eef1f7;aspect-ratio:1/1;display:grid;place-items:center}
+.dimg img{width:100%;height:100%;object-fit:cover}
+.thumbs{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.thumbs img{width:62px;height:62px;object-fit:cover;border-radius:10px;border:2px solid var(--line);cursor:pointer}
+.thumbs img.on{border-color:var(--accent)}
+.qty{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:11px;overflow:hidden}
+.qty button{border:0;background:#fff;width:34px;height:36px;font-size:17px;font-weight:800}
+.qty span{min-width:36px;text-align:center;font-weight:800}
+.back{border:0;background:none;color:var(--accent);font-weight:800;font-size:14px;padding:0;margin-bottom:12px}
+/* drawer + modal */
+.scrim{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:60;display:none}
+.scrim.open{display:block}
+.drawer{position:fixed;top:0;bottom:0;left:0;width:min(420px,94vw);background:#fff;z-index:70;transform:translateX(-105%);transition:.2s;display:flex;flex-direction:column}
+.drawer.open{transform:none}
+.drawer .dh{padding:15px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;font-weight:900}
+.drawer .db{flex:1;overflow:auto;padding:14px 16px}
+.drawer .df{border-top:1px solid var(--line);padding:14px 16px}
+.citem{display:flex;gap:10px;border:1px solid var(--line);border-radius:13px;padding:10px;margin-bottom:10px;align-items:center}
+.citem img{width:56px;height:56px;object-fit:cover;border-radius:9px;background:#eef1f7}
+.citem .ct{flex:1;font-size:13px;font-weight:700;line-height:1.6}
+.modal{position:fixed;inset:0;z-index:80;display:none;place-items:center;padding:16px}
+.modal.open{display:grid}
+.mbox{background:#fff;border-radius:18px;width:min(440px,100%);max-height:92vh;overflow:auto;padding:22px}
+.mbox.wide{width:min(640px,100%)}
+.tabs{display:flex;gap:8px;margin-bottom:14px}
+.tabs button{flex:1;border:1px solid var(--line);background:#fff;border-radius:11px;padding:10px;font-weight:800}
+.tabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.fl{margin-bottom:11px}
+.fl label{display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;color:#475569}
+.fl input,.fl select,.fl textarea{width:100%;border:1px solid var(--line);border-radius:11px;padding:10px 12px;font-size:14px;outline:0;background:#fff}
+.fl input:focus,.fl select:focus,.fl textarea:focus{border-color:var(--accent)}
+.err{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:11px;padding:10px 12px;font-size:13px;margin-bottom:12px;display:none}
+.okmsg{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:11px;padding:12px;font-size:13.5px;margin-bottom:14px}
+.bigbtn{width:100%;border:0;border-radius:12px;background:var(--accent);color:#fff;padding:13px;font-size:15px;font-weight:900}
+.bigbtn[disabled]{opacity:.6;cursor:wait}
+.radio-row{display:flex;flex-direction:column;gap:8px;margin:8px 0 14px}
+.ropt{display:flex;gap:9px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:11px 12px;font-size:13.5px;cursor:pointer}
+.ropt input{margin-top:3px;accent-color:var(--accent)}
+.ropt b{display:block}
+.ropt span{color:var(--mut);font-size:12px;line-height:1.7}
+.sumrow{display:flex;justify-content:space-between;font-size:14px;padding:5px 0}
+.sumrow.total{font-weight:900;font-size:16px;border-top:1px dashed var(--line);margin-top:8px;padding-top:10px}
+.toast{position:fixed;bottom:18px;right:50%;transform:translateX(50%);background:#111827;color:#fff;padding:12px 20px;border-radius:12px;z-index:99;font-size:13.5px;display:none;box-shadow:0 12px 30px rgba(0,0,0,.25)}
+.toast.show{display:block}
+footer.site{margin-top:34px;background:#111827;color:#cbd5e1;padding:26px 16px;font-size:13px}
+footer.site .wrap{display:flex;gap:18px;flex-wrap:wrap;justify-content:space-between}
+/* chat */
+#chatFab{position:fixed;bottom:18px;z-index:55;width:56px;height:56px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:24px;box-shadow:0 10px 24px rgba(0,0,0,.25)}
+#chatBox{position:fixed;bottom:86px;z-index:55;width:min(360px,92vw);background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden;display:none;flex-direction:column;height:430px;box-shadow:0 18px 40px rgba(15,23,42,.25)}
+#chatBox.open{display:flex}
+#chatHead{background:#111827;color:#fff;padding:12px 14px;font-weight:800;font-size:13.5px}
+#chatLog{flex:1;overflow:auto;padding:12px;background:#f8fafc;font-size:13px;line-height:1.9}
+#chatLog .m{background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 11px;margin-bottom:8px;max-width:88%}
+#chatForm{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}
+#chatForm input{flex:1;border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+#chatForm button{border:0;border-radius:10px;background:var(--accent);color:#fff;padding:0 16px;font-weight:800}
+.order-card{border:1px solid var(--line);border-radius:13px;padding:12px;margin-bottom:11px;font-size:13px;line-height:2}
+.st{border-radius:99px;padding:2px 10px;font-size:11.5px;font-weight:800;background:#fef3c7;color:#92400e}
+.st.paid{background:#d1fae5;color:#065f46}
+.st.failed{background:#fee2e2;color:#991b1b}
+</style>
+</head>
+<body>
+<div id="topbar" style="display:none">
+  <div class="tb"><span id="tbNotice"></span></div>
+  <div class="tb"><span id="tbPhone"></span><span id="tbHours"></span></div>
+</div>
+
+<header class="main" id="mainHeader">
+  <div class="hrow">
+    <a class="logo" href="/"><span id="shopTitle">فروشگاه</span><small id="shopSub"></small></a>
+    <div class="search">
+      <input id="q" type="search" placeholder="جستجوی کالا…">
+      <button id="qBtn" type="button">جستجو</button>
+    </div>
+    <button class="hbtn" id="ordersBtn" type="button" style="display:none">🧾 سفارش‌های من</button>
+    <button class="hbtn" id="authBtn" type="button">👤 ورود | ثبت‌نام</button>
+    <a class="hbtn" id="adminLink" href="/admin" style="display:none">⚙️ پنل مدیریت</a>
+    <button class="hbtn primary" id="cartBtn" type="button">🛒 سبد <span class="bdg" id="cartCount">۰</span></button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="paidBanner"></div>
+  <div id="viewShop">
+    <section class="hero" id="hero" style="display:none">
+      <h1 id="heroTitle"></h1>
+      <p id="heroSub"></p>
+    </section>
+    <div class="features" id="features" style="display:none"></div>
+    <div class="stats" id="stats" style="display:none"></div>
+    <div class="toolbar">
+      <div class="chips" id="catChips"></div>
+      <select class="sort" id="sortSel" aria-label="مرتب‌سازی">
+        <option value="new">جدیدترین</option>
+        <option value="cheap">ارزان‌ترین</option>
+        <option value="exp">گران‌ترین</option>
+        <option value="disc">بیشترین تخفیف</option>
+      </select>
+    </div>
+    <div id="grid" class="grid"></div>
+    <div id="gridEmpty" class="empty" style="display:none">کالایی پیدا نشد.</div>
+    <div class="pager" id="pager"></div>
+  </div>
+
+  <div id="viewDetail" style="display:none"></div>
+  <div id="viewCheckout" style="display:none"></div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <div><b id="footTitle" style="color:#fff"></b><div id="footSub" style="margin-top:5px"></div></div>
+    <div id="footContact"></div>
+    <div><a href="/admin" style="color:#93c5fd">ورود مدیر و کاربران سیستم ← پنل مدیریت</a></div>
+  </div>
+</footer>
+
+<div class="scrim" id="scrim"></div>
+
+<aside class="drawer" id="cartDrawer" aria-label="سبد خرید">
+  <div class="dh"><span>🛒 سبد خرید</span><button class="hbtn" id="cartClose" type="button">✕ بستن</button></div>
+  <div class="db" id="cartItems"></div>
+  <div class="df" id="cartFoot"></div>
+</aside>
+
+<div class="modal" id="authModal">
+  <div class="mbox">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <b style="font-size:17px">ورود به فروشگاه</b>
+      <button class="hbtn" id="authClose" type="button">✕</button>
+    </div>
+    <div class="tabs">
+      <button id="tabLogin" type="button" class="on">ورود</button>
+      <button id="tabRegister" type="button">ثبت‌نام مشتری</button>
+    </div>
+    <div class="err" id="authErr"></div>
+    <form id="loginForm">
+      <div class="fl"><label for="liId">نام کاربری یا شماره موبایل</label><input id="liId" autocomplete="username" required></div>
+      <div class="fl"><label for="liPass">رمز عبور</label><input id="liPass" type="password" autocomplete="current-password" required></div>
+      <p style="font-size:12px;color:var(--mut);line-height:1.9">ادمین و کاربران سیستم با نام کاربری خودشان وارد می‌شوند و مستقیم به پنل مدیریت/فضای کاری هدایت می‌شوند؛ مشتریان با شماره موبایل وارد حساب خرید خود می‌شوند.</p>
+      <button class="bigbtn" type="submit" id="loginSubmit">ورود</button>
+    </form>
+    <form id="registerForm" style="display:none">
+      <div class="fl"><label for="rgName">نام و نام خانوادگی</label><input id="rgName" autocomplete="name" required></div>
+      <div class="fl"><label for="rgPhone">شماره موبایل</label><input id="rgPhone" inputmode="tel" autocomplete="tel" required></div>
+      <div class="fl"><label for="rgPass">رمز عبور (حداقل ۴ نویسه)</label><input id="rgPass" type="password" autocomplete="new-password" required></div>
+      <button class="bigbtn" type="submit" id="registerSubmit">ساخت حساب مشتری</button>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="ordersModal">
+  <div class="mbox wide">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <b style="font-size:17px">🧾 سفارش‌های من</b>
+      <button class="hbtn" id="ordersClose" type="button">✕ بستن</button>
+    </div>
+    <div id="ordersList"><p style="color:var(--mut)">در حال بارگذاری…</p></div>
+  </div>
+</div>
+
+<div id="chatBox">
+  <div id="chatHead"></div>
+  <div id="chatLog"></div>
+  <form id="chatForm"><input id="chatInput" placeholder="پیام شما…"><button type="submit">ارسال</button></form>
+</div>
+<button id="chatFab" type="button" style="display:none" aria-label="پشتیبانی">💬</button>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const BOOT = %%BOOT_JSON%%;
+const S = BOOT.settings || {};
+const PRODUCTS = Array.isArray(BOOT.products) ? BOOT.products : [];
+const NONCE = (BOOT.ajax && BOOT.ajax.cartNonce) || '';
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const faNum = (n) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[+d]);
+const fmt = (n) => faNum(Math.round(Number(n) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+const money = (p) => (Number(p.price) > 0 ? fmt(p.price) + ' ' + esc(S.currency_symbol || 'تومان') : null);
+let toastTimer = null;
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+async function postAction(action, fields) {
+  const fd = new FormData();
+  fd.append('action', action);
+  for (const [k, v] of Object.entries(fields || {})) fd.append(k, v);
+  const r = await fetch(location.pathname + '?s4_standalone=1', { method: 'POST', body: fd, credentials: 'same-origin' });
+  const d = await r.json().catch(() => ({ success: false, data: 'پاسخ سرور خوانا نیست' }));
+  return { status: r.status, body: d };
+}
+async function postSfAuth(act, fields) {
+  const fd = new FormData();
+  fd.append('sf_auth', act);
+  for (const [k, v] of Object.entries(fields || {})) fd.append(k, v);
+  const r = await fetch(location.pathname + '?sf_auth=' + encodeURIComponent(act), { method: 'POST', body: fd, credentials: 'same-origin' });
+  const d = await r.json().catch(() => ({ success: false, data: 'پاسخ سرور خوانا نیست' }));
+  return { status: r.status, body: d };
+}
+async function getJson(url) {
+  const r = await fetch(url, { credentials: 'same-origin' });
+  return r.json().catch(() => ({ success: false }));
+}
+
+/* ---------------- identity ---------------- */
+let ME = BOOT.me || { customer: null, staff: null };
+function paintIdentity() {
+  const b = $('authBtn');
+  if (ME.staff) {
+    b.textContent = '👤 ' + (ME.staff.display_name || ME.staff.username || 'کاربر سیستم') + ' (' + ME.staff.role + ')';
+    $('adminLink').style.display = '';
+  } else if (ME.customer) {
+    b.textContent = '👋 ' + (ME.customer.name || ME.customer.phone || 'مشتری');
+    $('adminLink').style.display = 'none';
+    $('ordersBtn').style.display = '';
+  } else {
+    b.textContent = '👤 ورود | ثبت‌نام';
+    $('adminLink').style.display = 'none';
+    $('ordersBtn').style.display = 'none';
+  }
+}
+async function refreshMe() {
+  const d = await getJson('?sf_me=1');
+  if (d && d.success) { ME = d.data; paintIdentity(); }
+}
+$('authBtn').addEventListener('click', async () => {
+  if (ME.customer || ME.staff) {
+    if (!confirm('خروج از حساب؟')) return;
+    const r = await postSfAuth('logout', {});
+    if (r.body && r.body.success) { ME = { customer: null, staff: null }; paintIdentity(); toast('با موفقیت خارج شدید.'); }
+    return;
+  }
+  $('authModal').classList.add('open');
+});
+$('authClose').addEventListener('click', () => $('authModal').classList.remove('open'));
+$('tabLogin').addEventListener('click', () => {
+  $('tabLogin').classList.add('on'); $('tabRegister').classList.remove('on');
+  $('loginForm').style.display = ''; $('registerForm').style.display = 'none'; $('authErr').style.display = 'none';
+});
+$('tabRegister').addEventListener('click', () => {
+  $('tabRegister').classList.add('on'); $('tabLogin').classList.remove('on');
+  $('registerForm').style.display = ''; $('loginForm').style.display = 'none'; $('authErr').style.display = 'none';
+});
+function authError(msg) { const e = $('authErr'); e.textContent = msg; e.style.display = ''; }
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('loginSubmit'); btn.disabled = true;
+  const r = await postSfAuth('login', { username: $('liId').value.trim(), password: $('liPass').value });
+  btn.disabled = false;
+  if (!r.body || !r.body.success) { authError((r.body && r.body.data) || 'ورود ناموفق بود.'); return; }
+  const d = r.body.data || {};
+  if (d.kind === 'staff') { location.href = d.redirect || '/admin'; return; }
+  ME.customer = d.customer; paintIdentity();
+  $('authModal').classList.remove('open');
+  toast('خوش آمدید، ' + ((d.customer && d.customer.name) || '') + ' 👋');
+});
+$('registerForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('registerSubmit'); btn.disabled = true;
+  const r = await postSfAuth('register', { name: $('rgName').value.trim(), phone: $('rgPhone').value.trim(), password: $('rgPass').value });
+  btn.disabled = false;
+  if (!r.body || !r.body.success) { authError((r.body && r.body.data) || 'ثبت‌نام ناموفق بود.'); return; }
+  ME.customer = (r.body.data || {}).customer; paintIdentity();
+  $('authModal').classList.remove('open');
+  toast('حساب مشتری شما ساخته شد 🎉');
+});
+$('ordersBtn').addEventListener('click', async () => {
+  $('ordersModal').classList.add('open');
+  const box = $('ordersList');
+  box.innerHTML = '<p style="color:var(--mut)">در حال بارگذاری…</p>';
+  const d = await getJson('?sf_orders=1');
+  if (!d || !d.success) { box.innerHTML = '<p style="color:var(--danger)">' + esc((d && d.data) || 'خطا') + '</p>'; return; }
+  const orders = (d.data && d.data.orders) || [];
+  if (!orders.length) { box.innerHTML = '<p style="color:var(--mut)">هنوز سفارشی ثبت نکرده‌اید.</p>'; return; }
+  const stLabel = (s) => ({ pending_manual_payment: 'در انتظار هماهنگی پرداخت', awaiting_payment: 'در انتظار پرداخت', paid: 'پرداخت شده', payment_failed: 'پرداخت ناموفق', payment_bridge_failed: 'خطای درگاه' }[s] || s);
+  const stCls = (s) => s === 'paid' ? 'paid' : (/fail/.test(s || '') ? 'failed' : '');
+  box.innerHTML = orders.map((o) => {
+    const items = (o.items || []).map((i) => esc(i.title) + ' × ' + faNum(i.qty)).join('، ');
+    const dt = o.created_at ? new Date(o.created_at * 1000).toLocaleDateString('fa-IR') : '';
+    return '<div class="order-card"><b>' + esc(o.id) + '</b> <span class="st ' + stCls(o.status) + '">' + esc(stLabel(o.status)) + '</span><br>' +
+      'جمع: <b>' + esc(o.total_formatted || fmt(o.total)) + '</b> · ' + esc(dt) + '<br><span style="color:var(--mut)">' + items + '</span></div>';
+  }).join('');
+});
+$('ordersClose').addEventListener('click', () => $('ordersModal').classList.remove('open'));
+
+/* ---------------- shop chrome ---------------- */
+function paintChrome() {
+  if (S.accent_color) document.documentElement.style.setProperty('--accent', S.accent_color);
+  $('shopTitle').textContent = S.shop_title || 'فروشگاه';
+  $('shopSub').textContent = S.shop_subtitle || '';
+  $('footTitle').textContent = S.shop_title || '';
+  $('footSub').textContent = S.shop_subtitle || '';
+  if (S.show_top_bar) {
+    $('topbar').style.display = '';
+    $('tbNotice').textContent = S.top_bar_notice || '';
+    $('tbPhone').textContent = S.contact_phone ? '☎ ' + S.contact_phone : '';
+    $('tbHours').textContent = S.support_hours || '';
+  }
+  if (!S.sticky_header) $('mainHeader').classList.add('nosticky');
+  if (S.shop_subtitle) {
+    $('hero').style.display = '';
+    $('heroTitle').textContent = S.shop_title || '';
+    $('heroSub').textContent = S.shop_subtitle;
+  }
+  if (S.show_features_banner) {
+    $('features').style.display = '';
+    $('features').innerHTML = [
+      ['🚚', 'ارسال سریع به سراسر کشور'], ['🛡️', 'تضمین اصالت کالا'],
+      ['💳', 'پرداخت امن'], ['🎧', 'پشتیبانی ' + (S.support_hours || 'همه‌روزه')],
+    ].map((f) => '<div class="f"><b>' + f[0] + '</b>' + esc(f[1]) + '</div>').join('');
+  }
+  if (S.show_animated_stats) {
+    $('stats').style.display = '';
+    const cats = new Set(PRODUCTS.map((p) => p.category)).size;
+    $('stats').innerHTML =
+      '<div class="s">کالا: <b>' + faNum(PRODUCTS.length) + '</b></div>' +
+      '<div class="s">دسته‌بندی: <b>' + faNum(cats) + '</b></div>' +
+      (Number(S.free_shipping_threshold) > 0 ? '<div class="s">ارسال رایگان از <b>' + fmt(S.free_shipping_threshold) + ' ' + esc(S.currency_symbol || '') + '</b></div>' : '');
+  }
+  const fc = $('footContact');
+  fc.innerHTML = (S.contact_phone ? '☎ ' + esc(S.contact_phone) + '<br>' : '') + esc(S.support_hours || '');
+  if (BOOT.paid_order) {
+    const po = BOOT.paid_order;
+    $('paidBanner').innerHTML = '<div class="okmsg">✅ ' + esc(po.message || 'پرداخت با موفقیت انجام شد.') +
+      ' <b>' + esc(po.order_id) + '</b> — ' + esc(po.total_formatted || '') + '</div>';
+    try { localStorage.removeItem('s4_sf_cart'); } catch (e) {}
+  }
+}
+
+/* ---------------- catalog ---------------- */
+let state = { q: '', cat: 'all', sort: 'new', page: 1 };
+const perPage = Math.max(1, Number(S.products_per_page) || 20);
+function filtered() {
+  let list = PRODUCTS.slice();
+  if (state.cat !== 'all') list = list.filter((p) => p.category === state.cat);
+  if (state.q) {
+    const needle = state.q.trim().toLowerCase();
+    list = list.filter((p) => (p.title + ' ' + (p.description || '') + ' ' + (p.category || '')).toLowerCase().includes(needle));
+  }
+  if (state.sort === 'cheap') list.sort((a, b) => (a.price || 0) - (b.price || 0));
+  else if (state.sort === 'exp') list.sort((a, b) => (b.price || 0) - (a.price || 0));
+  else if (state.sort === 'disc') list.sort((a, b) => (b.discount_pct || 0) - (a.discount_pct || 0));
+  else list.sort((a, b) => (b.created_ts || 0) - (a.created_ts || 0));
+  return list;
+}
+function catChips() {
+  const cats = ['all', ...new Set(PRODUCTS.map((p) => p.category || 'عمومی'))];
+  $('catChips').innerHTML = cats.map((c) =>
+    '<button type="button" class="chip' + (state.cat === c ? ' on' : '') + '" data-cat="' + esc(c) + '">' + (c === 'all' ? 'همه کالا‌ها' : esc(c)) + '</button>').join('');
+  $('catChips').querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => { state.cat = b.dataset.cat; state.page = 1; renderGrid(); }));
+}
+function cardHtml(p) {
+  const price = money(p);
+  const off = (S.show_special_badge && p.has_discount && p.discount_pct > 0)
+    ? '<span class="off">' + faNum(p.discount_pct) + '٪ تخفیف</span>' : '';
+  const img = p.image ? '<img loading="lazy" src="' + esc(p.image) + '" alt="' + esc(p.title) + '" onerror="this.outerHTML=\'<span class=&quot;ph&quot;>🛍️</span>\'">' : '<span class="ph">🛍️</span>';
+  return '<article class="pcard">' +
+    '<div class="pimg" data-open="' + esc(p.id) + '" style="cursor:pointer">' + off + img + '</div>' +
+    '<div class="pbody"><div class="pcat">' + esc(p.category || '') + '</div>' +
+    '<div class="ptitle" data-open="' + esc(p.id) + '">' + esc(p.title) + '</div>' +
+    '<div class="ppr">' +
+      (p.has_discount ? '<div class="pold">' + esc(p.old_price_formatted || fmt(p.old_price)) + '</div>' : '') +
+      (price ? '<div class="pnew">' + price + '</div>' : '<div class="pinquire">برای استعلام تماس بگیرید</div>') +
+    '</div>' +
+    '<button type="button" class="addbtn" data-add="' + esc(p.id) + '"' + (p.in_stock ? '' : ' disabled') + '>' +
+      (p.in_stock ? 'افزودن به سبد 🛒' : 'ناموجود') + '</button>' +
+    '</div></article>';
+}
+function renderGrid() {
+  catChips();
+  const list = filtered();
+  const pages = Math.max(1, Math.ceil(list.length / perPage));
+  if (state.page > pages) state.page = pages;
+  const slice = list.slice((state.page - 1) * perPage, state.page * perPage);
+  $('grid').innerHTML = slice.map(cardHtml).join('');
+  $('gridEmpty').style.display = slice.length ? 'none' : '';
+  $('pager').innerHTML = pages > 1 ? (
+    '<button type="button" id="pgPrev" ' + (state.page <= 1 ? 'disabled' : '') + '>قبلی</button>' +
+    Array.from({ length: pages }, (_, i) => i + 1).filter((n) => n === 1 || n === pages || Math.abs(n - state.page) <= 2)
+      .map((n) => '<button type="button" data-pg="' + n + '" class="' + (n === state.page ? 'on' : '') + '">' + faNum(n) + '</button>').join('') +
+    '<button type="button" id="pgNext" ' + (state.page >= pages ? 'disabled' : '') + '>بعدی</button>'
+  ) : '';
+  $('grid').querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => openDetail(el.dataset.open)));
+  $('grid').querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => addToCart(b.dataset.add, 1)));
+  const pv = $('pgPrev'); if (pv) pv.addEventListener('click', () => { state.page--; renderGrid(); });
+  const nx = $('pgNext'); if (nx) nx.addEventListener('click', () => { state.page++; renderGrid(); });
+  $('pager').querySelectorAll('[data-pg]').forEach((b) => b.addEventListener('click', () => { state.page = Number(b.dataset.pg); renderGrid(); }));
+}
+$('qBtn').addEventListener('click', () => { state.q = $('q').value; state.page = 1; showShop(); renderGrid(); });
+$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { state.q = $('q').value; state.page = 1; showShop(); renderGrid(); } });
+$('sortSel').addEventListener('change', () => { state.sort = $('sortSel').value; state.page = 1; renderGrid(); });
+
+function showShop() {
+  $('viewShop').style.display = '';
+  $('viewDetail').style.display = 'none';
+  $('viewCheckout').style.display = 'none';
+}
+function showOnly(id) {
+  ['viewShop', 'viewDetail', 'viewCheckout'].forEach((v) => { $(v).style.display = v === id ? '' : 'none'; });
+  window.scrollTo({ top: 0 });
+}
+
+/* ---------------- detail ---------------- */
+function openDetail(id) {
+  const p = PRODUCTS.find((x) => x.id === id);
+  if (!p) return;
+  history.pushState(null, '', '?product=' + encodeURIComponent(id));
+  const gallery = (p.gallery && p.gallery.length) ? p.gallery : (p.image ? [p.image] : []);
+  const price = money(p);
+  let qty = 1;
+  const rel = PRODUCTS.filter((x) => x.category === p.category && x.id !== p.id).slice(0, 4);
+  $('viewDetail').innerHTML =
+    '<button type="button" class="back" id="dBack">← بازگشت به فروشگاه</button>' +
+    '<div class="detail">' +
+      '<div><div class="dimg" id="dMain">' + (gallery[0] ? '<img src="' + esc(gallery[0]) + '" alt="">' : '<span style="font-size:70px;color:#b6c0d4">🛍️</span>') + '</div>' +
+      (gallery.length > 1 ? '<div class="thumbs">' + gallery.map((g, i) => '<img data-th="' + esc(g) + '" class="' + (i === 0 ? 'on' : '') + '" src="' + esc(g) + '" alt="">').join('') + '</div>' : '') +
+      '</div>' +
+      '<div><div class="pcat">' + esc(p.category || '') + '</div>' +
+        '<h2 style="margin:8px 0;line-height:1.8">' + esc(p.title) + '</h2>' +
+        (p.short_desc ? '<p style="color:var(--mut);line-height:2">' + esc(p.short_desc) + '</p>' : '') +
+        (p.description ? '<p style="line-height:2.1;font-size:14px">' + esc(p.description) + '</p>' : '') +
+        (p.has_discount ? '<div class="pold" style="font-size:14px">' + esc(p.old_price_formatted || fmt(p.old_price)) + '</div>' : '') +
+        (price ? '<div style="font-size:22px;font-weight:900;margin:10px 0">' + price + '</div>' : '<div class="pinquire" style="margin:10px 0">برای استعلام تماس بگیرید</div>') +
+        '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px">' +
+          '<span class="qty"><button type="button" id="dMinus">−</button><span id="dQty">۱</span><button type="button" id="dPlus">+</button></span>' +
+          '<button type="button" class="bigbtn" id="dAdd" style="width:auto;padding:12px 26px"' + (p.in_stock ? '' : ' disabled') + '>' + (p.in_stock ? 'افزودن به سبد 🛒' : 'ناموجود') + '</button>' +
+        '</div>' +
+        '<p style="color:var(--mut);font-size:12.5px;line-height:2">شناسه کالا: <span dir="ltr">' + esc(p.id) + '</span></p>' +
+      '</div>' +
+    '</div>' +
+    (rel.length ? '<h3 style="margin:22px 0 12px">کالاهای مشابه</h3><div class="grid">' + rel.map(cardHtml).join('') + '</div>' : '');
+  showOnly('viewDetail');
+  $('dBack').addEventListener('click', () => { history.pushState(null, '', '/'); showShop(); });
+  $('dMinus').addEventListener('click', () => { qty = Math.max(1, qty - 1); $('dQty').textContent = faNum(qty); });
+  $('dPlus').addEventListener('click', () => { qty = Math.min(99, qty + 1); $('dQty').textContent = faNum(qty); });
+  const add = $('dAdd'); if (add) add.addEventListener('click', () => addToCart(p.id, qty));
+  document.querySelectorAll('[data-th]').forEach((im) => im.addEventListener('click', () => {
+    document.querySelectorAll('[data-th]').forEach((x) => x.classList.remove('on'));
+    im.classList.add('on');
+    $('dMain').innerHTML = '<img src="' + esc(im.dataset.th) + '" alt="">';
+  }));
+  $('viewDetail').querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => openDetail(el.dataset.open)));
+  $('viewDetail').querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => addToCart(b.dataset.add, 1)));
+}
+
+/* ---------------- cart ---------------- */
+let cart = [];
+try { cart = JSON.parse(localStorage.getItem('s4_sf_cart') || '[]') || []; } catch (e) { cart = []; }
+function saveCart() { try { localStorage.setItem('s4_sf_cart', JSON.stringify(cart)); } catch (e) {} }
+function cartCount() { return cart.reduce((s, i) => s + i.qty, 0); }
+function cartSubtotal() {
+  return cart.reduce((s, i) => {
+    const p = PRODUCTS.find((x) => x.id === i.id);
+    return s + (p ? Number(p.price || 0) * i.qty : 0);
+  }, 0);
+}
+function paintCartCount() { $('cartCount').textContent = faNum(cartCount()); }
+function addToCart(id, qty) {
+  const p = PRODUCTS.find((x) => x.id === id);
+  if (!p || !p.in_stock) { toast('این کالا در دسترس نیست.'); return; }
+  const row = cart.find((i) => i.id === id);
+  if (row) row.qty = Math.min(99, row.qty + (qty || 1));
+  else cart.push({ id, qty: qty || 1 });
+  saveCart(); paintCartCount(); renderCart();
+  toast('به سبد اضافه شد 🛒');
+}
+function renderCart() {
+  const box = $('cartItems');
+  if (!cart.length) {
+    box.innerHTML = '<p style="color:var(--mut);text-align:center;padding:30px 0">سبد خرید خالی است.</p>';
+    $('cartFoot').innerHTML = '';
+    return;
+  }
+  box.innerHTML = cart.map((i) => {
+    const p = PRODUCTS.find((x) => x.id === i.id);
+    if (!p) return '';
+    return '<div class="citem">' +
+      (p.image ? '<img src="' + esc(p.image) + '" alt="">' : '<span style="width:56px;height:56px;display:grid;place-items:center;background:#eef1f7;border-radius:9px;font-size:24px">🛍️</span>') +
+      '<div class="ct">' + esc(p.title) + '<br><span style="color:var(--mut)">' + (money(p) || '—') + '</span></div>' +
+      '<span class="qty"><button type="button" data-dec="' + esc(p.id) + '">−</button><span>' + faNum(i.qty) + '</span><button type="button" data-inc="' + esc(p.id) + '">+</button></span>' +
+      '<button type="button" class="hbtn" data-rm="' + esc(p.id) + '" style="padding:6px 9px">🗑</button>' +
+    '</div>';
+  }).join('');
+  box.querySelectorAll('[data-inc]').forEach((b) => b.addEventListener('click', () => { const r = cart.find((i) => i.id === b.dataset.inc); if (r) r.qty = Math.min(99, r.qty + 1); saveCart(); paintCartCount(); renderCart(); }));
+  box.querySelectorAll('[data-dec]').forEach((b) => b.addEventListener('click', () => { const r = cart.find((i) => i.id === b.dataset.dec); if (r) { r.qty--; if (r.qty <= 0) cart = cart.filter((i) => i.id !== r.id); } saveCart(); paintCartCount(); renderCart(); }));
+  box.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => { cart = cart.filter((i) => i.id !== b.dataset.rm); saveCart(); paintCartCount(); renderCart(); }));
+  $('cartFoot').innerHTML =
+    '<div class="sumrow"><span>جمع اقلام</span><b>' + fmt(cartSubtotal()) + ' ' + esc(S.currency_symbol || '') + '</b></div>' +
+    '<button type="button" class="bigbtn" id="goCheckout" style="margin-top:10px">ادامه و تسویه حساب ←</button>';
+  $('goCheckout').addEventListener('click', () => { closeCart(); openCheckout(); });
+}
+function openCart() { renderCart(); $('cartDrawer').classList.add('open'); $('scrim').classList.add('open'); }
+function closeCart() { $('cartDrawer').classList.remove('open'); $('scrim').classList.remove('open'); }
+$('cartBtn').addEventListener('click', openCart);
+$('cartClose').addEventListener('click', closeCart);
+$('scrim').addEventListener('click', closeCart);
+
+/* ---------------- checkout ---------------- */
+async function openCheckout() {
+  if (!cart.length) { toast('سبد خرید خالی است.'); return; }
+  if (S.checkout_require_login && !ME.customer && !ME.staff) {
+    $('authModal').classList.add('open');
+    toast('برای ثبت سفارش ابتدا وارد شوید.');
+    return;
+  }
+  const subtotal = cartSubtotal();
+  const shipRes = await postAction('scraper_calc_shipping', { subtotal: String(subtotal) });
+  const methods = (shipRes.body && shipRes.body.success && shipRes.body.data && shipRes.body.data.methods) || [];
+  const gateways = (BOOT.gateways || []).filter((g) => g.available);
+  const fld = (key, label, req, type, val, extra) =>
+    '<div class="fl"><label for="co_' + key + '">' + esc(label) + (req ? ' *' : '') + '</label>' +
+    '<input id="co_' + key + '" type="' + (type || 'text') + '" value="' + esc(val || '') + '" ' + (extra || '') + '></div>';
+  const showF = (key) => S['checkout_field_' + key] !== false;
+  const cust = ME.customer || {};
+  $('viewCheckout').innerHTML =
+    '<button type="button" class="back" id="coBack">← بازگشت</button>' +
+    '<div style="background:#fff;border:1px solid var(--line);border-radius:18px;padding:22px;max-width:820px">' +
+    '<h2 style="margin:0 0 6px">🧾 ' + esc(S.checkout_title || 'تسویه حساب') + '</h2>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:2;margin:0 0 16px">' + esc(S.checkout_note || '') + '</p>' +
+    '<div class="err" id="coErr"></div>' +
+    '<form id="coForm">' +
+      (showF('name') ? fld('name', 'نام و نام خانوادگی', S.checkout_field_name_req, 'text', cust.name || '') : '') +
+      (showF('phone') ? fld('phone', 'شماره موبایل', S.checkout_field_phone_req, 'tel', cust.phone || '') : '') +
+      (showF('email') ? fld('email', 'ایمیل', S.checkout_field_email_req, 'email', '') : '') +
+      (showF('province') ? '<div class="fl"><label for="co_province">استان' + (S.checkout_field_province_req ? ' *' : '') + '</label><select id="co_province"><option value="">انتخاب استان…</option></select></div>' : '') +
+      (showF('city') ? fld('city', 'شهر', S.checkout_field_city_req, 'text', '', 'list="sfCities"') + '<datalist id="sfCities"></datalist>' : '') +
+      (showF('address') ? '<div class="fl"><label for="co_address">نشانی کامل' + (S.checkout_field_address_req ? ' *' : '') + '</label><textarea id="co_address" rows="2"></textarea></div>' : '') +
+      fieldRow('postal', 'کد پستی', S.checkout_field_postal_req, showF('postal')) +
+      fieldRow('notes', 'توضیحات سفارش', S.checkout_field_notes_req, showF('notes'), true) +
+      (S.checkout_show_shipping && methods.length ?
+        '<h3 style="margin:18px 0 6px;font-size:15px">🚚 روش ارسال</h3><div class="radio-row" id="shipRows">' +
+        methods.map((m, i) => '<label class="ropt"><input type="radio" name="ship" value="' + esc(m.id) + '"' + (i === 0 ? ' checked' : '') + '><span><b>' + esc(m.title) + ' — ' + esc(m.cost_formatted) + '</b><span>' + esc(m.description || '') + '</span></span></label>').join('') +
+        '</div>' : '') +
+      (S.checkout_show_gateways && gateways.length ?
+        '<h3 style="margin:18px 0 6px;font-size:15px">💳 روش پرداخت</h3><div class="radio-row" id="gwRows">' +
+        gateways.map((g, i) => '<label class="ropt"><input type="radio" name="gw" value="' + esc(g.id) + '"' + (i === 0 ? ' checked' : '') + '><span><b>' + esc(g.title) + '</b><span>' + esc(g.description || '') + '</span></span></label>').join('') +
+        '</div>' : '') +
+      '<div id="coSummary"></div>' +
+      '<button type="submit" class="bigbtn" id="coSubmit" style="margin-top:14px">ثبت سفارش ✓</button>' +
+    '</form></div>';
+  function fieldRow(key, label, req, show, area) {
+    if (!show) return '';
+    return area
+      ? '<div class="fl"><label for="co_' + key + '">' + esc(label) + (req ? ' *' : '') + '</label><textarea id="co_' + key + '" rows="2"></textarea></div>'
+      : fld(key, label, req, 'text', '');
+  }
+  showOnly('viewCheckout');
+  $('coBack').addEventListener('click', showShop);
+  const paintSummary = () => {
+    const shipEl = document.querySelector('input[name="ship"]:checked');
+    const shipCost = shipEl ? Number((methods.find((m) => m.id === shipEl.value) || {}).cost || 0) : 0;
+    $('coSummary').innerHTML =
+      '<div class="sumrow"><span>جمع کالا‌ها</span><span>' + fmt(subtotal) + ' ' + esc(S.currency_symbol || '') + '</span></div>' +
+      (S.checkout_show_shipping ? '<div class="sumrow"><span>هزینه ارسال</span><span>' + (shipCost > 0 ? fmt(shipCost) + ' ' + esc(S.currency_symbol || '') : 'رایگان') + '</span></div>' : '') +
+      '<div class="sumrow total"><span>قابل پرداخت</span><span>' + fmt(subtotal + shipCost) + ' ' + esc(S.currency_symbol || '') + '</span></div>';
+  };
+  document.querySelectorAll('input[name="ship"]').forEach((r) => r.addEventListener('change', paintSummary));
+  paintSummary();
+  const provSel = $('co_province');
+  if (provSel) {
+    const citiesRes = await postAction('scraper_get_iran_cities', {});
+    const provinces = (citiesRes.body && citiesRes.body.success && citiesRes.body.data && citiesRes.body.data.provinces) || [];
+    provinces.forEach((p) => { const o = document.createElement('option'); o.value = p; o.textContent = p; provSel.appendChild(o); });
+    provSel.addEventListener('change', async () => {
+      const r = await postAction('scraper_get_iran_cities', { province: provSel.value });
+      const cities = (r.body && r.body.success && r.body.data && r.body.data.cities) || [];
+      $('sfCities').innerHTML = cities.map((c) => '<option value="' + esc(c) + '">').join('');
+    });
+  }
+  $('coForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('coSubmit'); btn.disabled = true; btn.textContent = 'در حال ثبت سفارش…';
+    const get = (id) => { const el = $(id); return el ? el.value.trim() : ''; };
+    const shipEl = document.querySelector('input[name="ship"]:checked');
+    const gwEl = document.querySelector('input[name="gw"]:checked');
+    const r = await postAction('scraper_custom_checkout_place_order', {
+      nonce: NONCE,
+      items: JSON.stringify(cart.map((i) => ({ id: i.id, qty: i.qty }))),
+      name: get('co_name'), phone: get('co_phone'), email: get('co_email'),
+      province: get('co_province'), city: get('co_city'), address: get('co_address'),
+      postal: get('co_postal'), notes: get('co_notes'),
+      shipping_method: shipEl ? shipEl.value : '',
+      payment_method: gwEl ? gwEl.value : 'cod',
+    });
+    btn.disabled = false; btn.textContent = 'ثبت سفارش ✓';
+    const d = r.body || {};
+    if (!d.success) {
+      const er = $('coErr'); er.textContent = String(d.data || 'ثبت سفارش ناموفق بود.'); er.style.display = '';
+      return;
+    }
+    const data = d.data || {};
+    cart = []; saveCart(); paintCartCount();
+    if (data.pay_url) { location.href = data.pay_url; return; }
+    $('viewCheckout').innerHTML =
+      '<div class="okmsg" style="font-size:15px">✅ ' + esc(S.checkout_success_msg || 'سفارش شما با موفقیت ثبت شد.') + '</div>' +
+      '<div style="background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;line-height:2.2">' +
+      'شماره سفارش: <b dir="ltr">' + esc(data.order_id || '') + '</b><br>' +
+      'مبلغ قابل پرداخت: <b>' + esc(data.total_formatted || fmt(data.total)) + '</b><br>' +
+      'روش پرداخت: ' + esc(data.payment_title || data.payment_method || '') +
+      '</div><button type="button" class="bigbtn" id="coDone" style="margin-top:14px;width:auto;padding:12px 28px">ادامه خرید 🛍️</button>';
+    $('coDone').addEventListener('click', showShop);
+    window.scrollTo({ top: 0 });
+  });
+}
+
+/* ---------------- support chat ---------------- */
+let chatSid = '';
+try { chatSid = localStorage.getItem('s4_sf_chat') || ''; } catch (e) {}
+function paintChat() {
+  if (!S.enable_support_chat) return;
+  const fab = $('chatFab');
+  fab.style.display = '';
+  fab.style[S.chat_button_position === 'right' ? 'right' : 'left'] = '18px';
+  const box = $('chatBox');
+  box.style[S.chat_button_position === 'right' ? 'right' : 'left'] = '18px';
+  $('chatHead').textContent = S.chat_window_title || 'پشتیبانی آنلاین';
+  const log = $('chatLog');
+  if (!log.dataset.init) {
+    log.dataset.init = '1';
+    log.innerHTML = '<div class="m">' + esc(S.chat_welcome_message || '') + '</div>';
+  }
+  fab.addEventListener('click', () => box.classList.toggle('open'));
+  $('chatForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = $('chatInput');
+    const msg = inp.value.trim();
+    if (!msg) return;
+    inp.value = '';
+    log.innerHTML += '<div class="m" style="background:#e0f2fe;margin-right:auto">' + esc(msg) + '</div>';
+    log.scrollTop = log.scrollHeight;
+    const r = await postAction('scraper_submit_support_chat', {
+      nonce: NONCE, session_id: chatSid, message: msg, product_id: '',
+    });
+    const d = r.body || {};
+    if (d.success && d.data) {
+      chatSid = d.data.session_id || chatSid;
+      try { localStorage.setItem('s4_sf_chat', chatSid); } catch (err) {}
+      log.innerHTML += '<div class="m">' + esc(d.data.reply || '') + '</div>';
+    } else {
+      log.innerHTML += '<div class="m" style="color:var(--danger)">' + esc(String(d.data || 'ارسال پیام ناموفق بود.')) + '</div>';
+    }
+    log.scrollTop = log.scrollHeight;
+  });
+}
+
+/* ---------------- boot ---------------- */
+paintChrome();
+paintIdentity();
+paintCartCount();
+renderGrid();
+paintChat();
+refreshMe();
+try {
+  const want = new URLSearchParams(location.search).get('product');
+  if (want && PRODUCTS.some((p) => p.id === want)) openDetail(want);
+} catch (e) {}
+</script>
+</body>
+</html>
