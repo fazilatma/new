@@ -294,6 +294,18 @@ export async function handleSaveProfile(store, fields) {
         merged.extractionEngine = 'basalam_api';
       }
     }
+    // v10.798: never downgrade a stored API engine to CSS selectors
+    // when the incoming form carries no container selector (stale
+    // browser caches predating the snappshop_api form option reset
+    // the engine on load and then saved it back as 'selectors').
+    {
+      const existingEngine = normalizeExtractionEngine(String(existingProfile.extractionEngine ?? ''));
+      if (Object.keys(existingProfile).length && merged.extractionEngine === 'selectors'
+        && ['snappshop_api', 'digikala_api', 'basalam_api'].includes(existingEngine)
+        && !merged.selectors?.container) {
+        merged.extractionEngine = existingEngine;
+      }
+    }
     profiles[key] = merged;
     const saved = await store.saveProfilesGuarded(profiles, { allowDelete: true });
     if (!saved.ok) return { saved, oldProfilePriceSig };

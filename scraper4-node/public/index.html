@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.797</span>
+        onclick="toggleSettingsPanel()">v10.798</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.797</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.798</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -4758,13 +4758,14 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
                 <option value="jsonld">JSON-LD Product — فقط دادهٔ ساخت‌یافته</option>
                 <option value="digikala_api">🔴 Digikala API — موتور مستقیم API دیجی‌کالا (سریع، بدون سلکتور، تبدیل خودکار ریال به تومان)</option>
                 <option value="basalam_api">🟠 Basalam Public API — محصولات فعال هر غرفهٔ عمومی، بدون توکن و سلکتور</option>
+                <option value="snappshop_api">🟣 Snappshop API (apix) — موتور مستقیم API اسنپ‌شاپ (سریع، بدون سلکتور؛ قیمت‌ها تومان)</option>
                 <option value="jina">Jina Reader / r.jina.ai — مناسب سایت‌های SPA/بلاک‌شده مثل SnappShop و Digikala</option>
                 <option value="playwright">Playwright render — CDP/مرورگر واقعی، با fallback به Selenium سپس Auto parser</option>
                 <option value="selenium">Selenium render — WebDriver سپس Auto parser</option>
             </select>
         </div>
         <div style="font-size:10px;color:#64748b;line-height:1.7;margin:-2px 0 6px">
-            برای آدرس‌های دیجی‌کالا موتور «🔴 Digikala API» و برای آدرس عمومی هر غرفهٔ باسلام موتور «🟠 Basalam Public API» خودکار انتخاب می‌شود. موتور باسلام بدون توکن و سلکتور فقط محصولات فعال را با گالری، توضیحات، وزن و تنوع‌ها از <code>core.basalam.com</code> می‌گیرد. Jina Reader و Playwright/Selenium نیز برای سایر سایت‌های SPA در دسترس‌اند.
+            برای آدرس‌های دیجی‌کالا موتور «🔴 Digikala API»، برای آدرس عمومی هر غرفهٔ باسلام موتور «🟠 Basalam Public API» و برای دسته‌بندی‌های اسنپ‌شاپ موتور «🟣 Snappshop API» خودکار انتخاب می‌شود. موتور باسلام بدون توکن و سلکتور فقط محصولات فعال را با گالری، توضیحات، وزن و تنوع‌ها از <code>core.basalam.com</code> می‌گیرد. Jina Reader و Playwright/Selenium نیز برای سایر سایت‌های SPA در دسترس‌اند.
         </div>
 
         <div class="row" style="align-items:center;margin-top:4px">
@@ -5228,6 +5229,7 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
                 <option value="jsonld">JSON-LD Product — فقط دادهٔ ساخت‌یافته</option>
                 <option value="digikala_api">🔴 Digikala API — موتور مستقیم API دیجی‌کالا (سریع، بدون سلکتور، تبدیل خودکار ریال به تومان)</option>
                 <option value="basalam_api">🟠 Basalam Public API — محصولات فعال هر غرفهٔ عمومی، بدون توکن و سلکتور</option>
+                <option value="snappshop_api">🟣 Snappshop API (apix) — موتور مستقیم API اسنپ‌شاپ (سریع، بدون سلکتور؛ قیمت‌ها تومان)</option>
                 <option value="jina">Jina Reader / r.jina.ai — مناسب سایت‌های SPA/بلاک‌شده مثل SnappShop و Digikala</option>
                 <option value="playwright">Playwright render — CDP/مرورگر واقعی، با fallback به Selenium سپس Auto parser</option>
                 <option value="selenium">Selenium render — WebDriver سپس Auto parser</option>
@@ -11425,6 +11427,10 @@ function backendExtractFor(url,panelTitle,phase){
                     window._extractAfterSave=true;try{backendExtractFor(currentProfileKey||url,panelTitle,phase);}finally{window._extractAfterSave=false;}
                     return;
                 }
+                if(d&&d.error==='profile_form_not_ready'&&typeof isDirty!=='undefined'&&!isDirty){
+                    window._extractAfterSave=true;try{backendExtractFor(d.key||currentProfileKey||url,panelTitle,phase);}finally{window._extractAfterSave=false;}
+                    return;
+                }
                 showToast('تنظیمات پروفایل ذخیره نشد؛ استخراج شروع نشد',1);return;
             }
             window._extractAfterSave=true;try{backendExtractFor(d.key||currentProfileKey||url,panelTitle,phase);}finally{window._extractAfterSave=false;}
@@ -13252,7 +13258,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.797';
+const S4_LOADED_VERSION='10.798';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13325,6 +13331,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.798', t:'🖱️ رفع گیر «تنظیمات پروفایل ذخیره نشد؛ استخراج شروع نشد» برای پروفایل‌های اسنپ‌شاپ', items:[
+    '🖱️ منوی «موتور استخراج» در فرم ادمین گزینهٔ Snappshop API را نداشت؛ موقع باز شدن پروفایل اسنپ‌شاپ موتور پروفایل بی‌صدا به CSS selectors برمی‌گشت و ذخیرهٔ خودکار هم روی پروفایل‌هایی که مهر زمانی نداشتند رد می‌شد، پس دکمهٔ شروع استخراج با پیام «تنظیمات پروفایل ذخیره نشد» متوقف می‌شد. گزینهٔ 🟣 Snappshop API به هر دو منوی موتور اضافه شد؛ پروفایل‌های seed/importشده مهر زمانی می‌گیرند تا ذخیرهٔ خودکار کار کند؛ اگر ذخیرهٔ پیش از شروع ممکن نباشد ولی فرم دست‌نخورده باشد استخراج مستقیم با تنظیمات ذخیره‌شدهٔ سرور شروع می‌شود؛ و سرور هم هنگام ذخیره اجازه نمی‌دهد موتور API پروفایل (اسنپ‌شاپ/دیجی‌کالا/باسلام) توسط فرم قدیمی به selectors تنزل کند.'
+  ]},
   {v:'10.797', t:'🧭 اسنپ‌شاپ: استخراج همهٔ صفحاتِ واقعی دسته‌بندی (رفع سقفِ گزارش‌شدهٔ API)', items:[
     '🧭 API اسنپ‌شاپ برای دسته‌بندی‌ها سقفِ صفحات را کمتر از واقع گزارش می‌کرد (مثلاً برای هر دو دستهٔ آشپزخانه و عطر و ادکلن دقیقاً ۸۴ صفحه)؛ برای همین استخراج عطر و ادکلن با حدود ۹۲۴ محصول تمام می‌شد، درحالی‌که سایت حدود ۵۰۰ صفحه نشان می‌دهد. از این نسخه اگر صفحهٔ آخرِ گزارش‌شده هنوز محصول تازه داشته باشد، استخراج متوقف نمی‌شود و صفحه‌های بعدی هم تا پایان واقعی دسته‌بندی خوانده می‌شوند؛ تعداد واقعی صفحات هم از «تعداد کل محصولات» API محاسبه و در گزارش اجرا (api_total_items) ثبت می‌شود.'
   ]},
@@ -24940,7 +24949,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.797';
+  const cur='10.798';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'

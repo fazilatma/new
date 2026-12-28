@@ -258,11 +258,32 @@ export class DataStore {
     return isPlainObject(raw) ? raw : {};
   }
 
+  async profilesFileStampSec() {
+    try {
+      const st = await stat(this.filePath('profiles.json'));
+      return Math.floor(st.mtimeMs / 1000) || 0;
+    } catch { return 0; }
+  }
+
   async loadProfiles() {
     const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles());
     this._deletedCache = deleted;
+    // v10.798: profiles seeded/imported without lifecycle stamps
+    // (updatedAt/settingsUpdatedAt = 0) dead-end autosave and the
+    // start-extract save step. Derive stamps from the profiles file
+    // mtime in-memory (persisted on the next real save).
+    const fileStamp = await this.profilesFileStampSec().catch(() => 0);
+    const stampMissing = (map) => {
+      if (!fileStamp) return map;
+      for (const p of Object.values(map)) {
+        if (!isPlainObject(p)) continue;
+        if (!parseInt(p.updatedAt, 10)) p.updatedAt = fileStamp;
+        if (!parseInt(p.settingsUpdatedAt, 10)) p.settingsUpdatedAt = parseInt(p.updatedAt, 10) || fileStamp;
+      }
+      return map;
+    };
     const strip = (profiles) => {
-      const out = { ...this.normalizeProfilesMap(profiles) };
+      const out = stampMissing({ ...this.normalizeProfilesMap(profiles) });
       for (const key of Object.keys(deleted)) delete out[key];
       return out;
     };
@@ -323,15 +344,20 @@ export class DataStore {
     const seedMap = this.normalizeProfilesMap(raw);
     if (!Object.keys(seedMap).length) return null;
     const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles().catch(() => null));
+    const stamp = Math.floor(Date.now() / 1000);
     const merged = { ...base };
     let added = 0;
     for (const [k, v] of Object.entries(seedMap)) {
       if (Object.prototype.hasOwnProperty.call(merged, k)) continue;
       if (Object.prototype.hasOwnProperty.call(deleted, k)) continue;
-      merged[k] = v;
+      // v10.798: stamp lifecycle timestamps so autosave and the
+      // start-extract save step work on freshly seeded profiles.
+      const entry = isPlainObject(v) ? { ...v } : v;
+      if (isPlainObject(entry) && !parseInt(entry.updatedAt, 10)) entry.updatedAt = stamp;
+      if (isPlainObject(entry) && !parseInt(entry.settingsUpdatedAt, 10)) entry.settingsUpdatedAt = parseInt(entry.updatedAt, 10) || stamp;
+      merged[k] = entry;
       added++;
     }
-    const stamp = Math.floor(Date.now() / 1000);
     if (!added) {
       await this.writeJson('.profiles-seeded.json', { seeded: true, at: stamp, added: 0 }).catch(() => null);
       return null;
