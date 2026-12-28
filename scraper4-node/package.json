@@ -9,6 +9,6 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test/compat.test.mjs test/theme.test.mjs test/server.test.mjs test/proxy.test.mjs test/stage2.test.mjs test/access.test.mjs test/stage45.test.mjs test/stage67.test.mjs test/stage8.test.mjs test/settingsAdmin.test.mjs test/storefront.test.mjs test/v1093.test.mjs test/v1095.test.mjs test/v1096.test.mjs test/v1097.test.mjs test/v1098.test.mjs test/v1099.test.mjs test/v1100.test.mjs test/v1101.test.mjs test/v1102.test.mjs test/v1103.test.mjs test/v1104.test.mjs test/v1105.test.mjs test/v1106.test.mjs"
+    "test": "node --test test/compat.test.mjs test/theme.test.mjs test/server.test.mjs test/proxy.test.mjs test/stage2.test.mjs test/access.test.mjs test/stage45.test.mjs test/stage67.test.mjs test/stage8.test.mjs test/settingsAdmin.test.mjs test/storefront.test.mjs test/v1093.test.mjs test/v1095.test.mjs test/v1096.test.mjs test/v1097.test.mjs test/v1098.test.mjs test/v1099.test.mjs test/v1100.test.mjs test/v1101.test.mjs test/v1102.test.mjs test/v1103.test.mjs test/v1104.test.mjs test/v1105.test.mjs test/v1106.test.mjs test/v1106php.test.mjs"
   }
 }
