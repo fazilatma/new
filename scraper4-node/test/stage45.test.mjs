@@ -393,3 +393,202 @@ test('extract_resume prepares a resume run for a completed profile', async () =>
   assert.equal(body.ok, true);
   assert.equal(body.started, true);
 });
+
+// ------------------------------------------------------------ v10.785
+
+async function waitExtractIdle(extract, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (extract && extract.running && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+test('v10.785: legacy default pages=10 migrates to unlimited once (marker-guarded)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-pages-migration-'));
+  try {
+    const st = createStore(dir);
+    await st.saveProfiles({
+      aaa: { url: 'https://a.example/shop', pages: 10, products: [] },
+      bbb: { url: 'https://b.example/shop', pages: 5, products: [] },
+      ccc: { url: 'https://c.example/shop', products: [] },
+    });
+    const first = await st.migrateLegacyDefaultPagesOnce();
+    assert.equal(first.migrated, 1);
+    let profiles = await st.loadProfiles();
+    assert.equal(profiles.aaa.pages, 0);
+    assert.equal(profiles.bbb.pages, 5);
+    // A deliberate pages=10 set afterwards must survive (marker present).
+    profiles.aaa.pages = 10;
+    await st.saveProfiles(profiles);
+    const second = await st.migrateLegacyDefaultPagesOnce();
+    assert.equal(second.migrated, 0);
+    profiles = await st.loadProfiles();
+    assert.equal(profiles.aaa.pages, 10);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('v10.785: profile without pages scrapes past page 10 (unlimited default)', async () => {
+  const shop2 = createShopServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://localhost');
+    if (u.pathname === '/s') {
+      const page = Math.max(1, parseInt(u.searchParams.get('page') || '1', 10) || 1);
+      if (page <= 15) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(`<!doctype html><html><body><div class="card"><a href="/i/${page}"><img src="/i.jpg"></a><h3 class="name">محصول صفحه ${page}</h3><span class="price">${page * 1000}</span></div></body></html>`);
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      return res.end('nf');
+    }
+    const m = /^\/i\/(\d+)$/.exec(u.pathname);
+    if (m) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(itemHtml(Number(m[1]), `${Number(m[1]) * 1000}`));
+    }
+    res.writeHead(404);
+    res.end('nf');
+  });
+  await new Promise((r) => shop2.listen(0, '127.0.0.1', r));
+  const shop2Base = `http://127.0.0.1:${shop2.address().port}`;
+  try {
+    await waitExtractIdle(server.extractService);
+    const saved = await postForm({
+      action: 'save_profile',
+      url: `${shop2Base}/s`,
+      name: 'فروشگاه پانزده صفحه‌ای',
+      selectors: SELECTORS,
+      detailSelectors: DETAIL_SELECTORS,
+      extractionEngine: 'selectors',
+      pagType: 'query_page',
+      pagVal: 'page',
+      // NOTE: no `pages` field — must default to unlimited (0/auto).
+    });
+    assert.equal(saved.body.ok, true);
+    const pk = saved.body.key;
+    const profilesBefore = JSON.parse(await readFile(join(dataDir, 'profiles.json'), 'utf8'));
+    assert.equal(profilesBefore[pk].pages, 0);
+    const run = await postForm({
+      action: 'backend_extract',
+      profile_key: pk,
+      phase: 'all',
+      direct: '1',
+      // no pages param either — stored profile value (0/auto) applies
+    });
+    assert.equal(run.body.ok, true);
+    assert.equal(run.body.extracted, 15);
+    const profiles = JSON.parse(await readFile(join(dataDir, 'profiles.json'), 'utf8'));
+    assert.equal(profiles[pk].products.length, 15);
+  } finally {
+    await new Promise((r) => shop2.close(r));
+  }
+});
+
+test('v10.785: manual start clears a stale global stop signal', async () => {
+  const st = createStore(dataDir);
+  await st.writeJson('extract_stop_signal.json', { stop: true, time: Math.floor(Date.now() / 1000), queue_id: '' });
+  await waitExtractIdle(server.extractService);
+  const run = await postForm({
+    action: 'backend_extract',
+    profile_key: profileKeySaved,
+    phase: 'list',
+    direct: '1',
+    pages: '0',
+  });
+  assert.equal(run.body.ok, true);
+  assert.equal(run.body.extracted, 3);
+  const leftover = await st.readJsonRaw('extract_stop_signal.json');
+  assert.ok(!leftover);
+});
+
+test('v10.785: autoResume force-releases a wedged in-memory run and resumes it', async () => {
+  const extract = server.extractService;
+  assert.ok(extract);
+  await waitExtractIdle(extract);
+  const saved = await postForm({
+    action: 'save_profile',
+    url: `${shopBase}/shop`,
+    name: 'پروفایل گیرکرده',
+    selectors: SELECTORS,
+    detailSelectors: DETAIL_SELECTORS,
+    extractionEngine: 'selectors',
+    pages: '0',
+    pagType: 'query_page',
+    pagVal: 'page',
+  });
+  assert.equal(saved.body.ok, true);
+  const pk = saved.body.key;
+  const st = createStore(dataDir);
+  const profiles0 = await st.loadProfiles();
+  profiles0[pk]._extract_want_detail = 1;
+  await st.saveProfiles(profiles0);
+  const now = Math.floor(Date.now() / 1000);
+  const queue = (await st.readJsonRaw('extract_queue.json').catch(() => null)) || { entries: [] };
+  queue.entries.push({
+    id: 'ex_hung_test', profile_key: pk, status: 'running',
+    started_at: now - 7200, updated_at: now - 7200,
+    last_product_progress_at: now - 7200, resume_page: 1, current: 1,
+    run_extracted: 0, products_count: 0, phase: 'list',
+  });
+  await st.writeJson('extract_queue.json', queue);
+  // Simulate a wedged runner: slot held, pump flag stuck, beats 2h old.
+  extract.running = { queueId: 'ex_hung_test', profileKey: pk, startedAt: now - 7200, beatAt: now - 7200 };
+  extract._pumping = true;
+  const res = await extract.autoResume('cron', false);
+  assert.equal(res.ok, true);
+  assert.ok(res.resumed.some((r) => r.key === pk));
+  const deadline = Date.now() + 10000;
+  let count = 0;
+  while (Date.now() < deadline) {
+    const profiles = JSON.parse(await readFile(join(dataDir, 'profiles.json'), 'utf8').catch(() => '{}'));
+    count = Array.isArray(profiles[pk]?.products) ? profiles[pk].products.length : 0;
+    if (count === 3 && !extract.running) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.equal(count, 3);
+  assert.equal(extract.running, null);
+});
+
+test('v10.785: internal scheduler resumes a checkpointed profile without any poll/cron', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-scheduler-'));
+  const srv = createServer({ dataDir: dir, extractSchedulerMs: 120 });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base2 = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const fd = new FormData();
+    fd.append('action', 'save_profile');
+    fd.append('url', `${shopBase}/shop`);
+    fd.append('name', 'پروفایل زمان‌بند');
+    fd.append('selectors', JSON.stringify(SELECTORS));
+    fd.append('detailSelectors', JSON.stringify(DETAIL_SELECTORS));
+    fd.append('extractionEngine', 'selectors');
+    fd.append('pages', '0');
+    fd.append('pagType', 'query_page');
+    fd.append('pagVal', 'page');
+    const savedRes = await fetch(base2 + '/', { method: 'POST', body: fd });
+    const saved = await savedRes.json();
+    assert.equal(saved.ok, true);
+    const pk = saved.key;
+    assert.ok(pk);
+    const st2 = createStore(dir);
+    const profiles = await st2.loadProfiles();
+    profiles[pk]._extract_resume_needed = 1;
+    profiles[pk]._extract_resume_phase = 'list';
+    profiles[pk]._extract_want_detail = 1;
+    await st2.saveProfiles(profiles);
+    // Deliberately NO poll_extract / worker_status / cron_run calls here:
+    // only the internal scheduler tick may drive the resume.
+    const deadline = Date.now() + 12000;
+    let count = 0;
+    while (Date.now() < deadline) {
+      const nowProfiles = JSON.parse(await readFile(join(dir, 'profiles.json'), 'utf8').catch(() => '{}'));
+      count = Array.isArray(nowProfiles[pk]?.products) ? nowProfiles[pk].products.length : 0;
+      if (count === 3) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    assert.equal(count, 3);
+  } finally {
+    await new Promise((r) => srv.close(r));
+    await rm(dir, { recursive: true, force: true });
+  }
+});

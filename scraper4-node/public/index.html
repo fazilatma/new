@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.784</span>
+        onclick="toggleSettingsPanel()">v10.785</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.784</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.785</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -4614,7 +4614,7 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
         <div class="row">
             <input type="url" id="url" value="https://barfbox.ir/search/?page=1" placeholder="آدرس فروشگاه..." oninput="onUrlChange()">
             <div class="pages-unlimited-control" title="عدد دلخواه بنویسید یا از پیشنهادهای همین فیلد انتخاب کنید">
-                <input type="number" id="pages" value="10" min="0" step="1" list="pagesPresets" inputmode="numeric" enterkeyhint="done" pattern="[0-9]*" aria-label="تعداد صفحات استخراج؛ صفر یعنی تشخیص خودکار آخرین صفحه" title="۰ = ادامه تا آخرین صفحه به‌صورت خودکار" placeholder="۰ = خودکار" oninput="pagesInputChanged()" onchange="pagesInputChanged(true)">
+                <input type="number" id="pages" value="0" min="0" step="1" list="pagesPresets" inputmode="numeric" enterkeyhint="done" pattern="[0-9]*" aria-label="تعداد صفحات استخراج؛ صفر یعنی تشخیص خودکار آخرین صفحه" title="۰ = ادامه تا آخرین صفحه به‌صورت خودکار" placeholder="۰ = خودکار" oninput="pagesInputChanged()" onchange="pagesInputChanged(true)">
                 <datalist id="pagesPresets"><option value="0" label="خودکار تا آخرین صفحه"><option value="1"><option value="5"><option value="10"><option value="20"><option value="50"><option value="100"><option value="200"><option value="500"><option value="1000"></datalist>
             </div>
         </div>
@@ -13123,7 +13123,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.784';
+const S4_LOADED_VERSION='10.785';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13196,6 +13196,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.785', t:'♾️ صفحات نامحدود + ادامهٔ خودکار استخراج', items:[
+    'سقف تعداد صفحات استخراج بی‌نهایت شد: پیش‌فرض «تعداد صفحات» پروفایل از ۱۰ صفحه به «۰ = خودکار تا آخرین صفحه» تغییر کرد و پروفایل‌هایی که با عدد پیش‌فرض ذخیره شده بودند (۱۰) هنگام استارت سرور، یک‌بار و خودکار نامحدود شدند؛ دیگر استخراج روی صفحهٔ دهم متوقف نمی‌شود و تا پایان واقعی صفحات ادامه پیدا می‌کند.',
+    'علت توقف و ادامه‌نیافتن استخراج‌ها رفع شد: سرور حالا تایمر داخلی دارد و دوره‌ای ادامهٔ خودکار (auto-resume) را اجرا می‌کند — بدون نیاز به بازماندن تب مدیریت یا cron خارجی، اجرای متوقف‌شده از checkpoint ادامه پیدا می‌کند.',
+    'اجرای گیرکرده در حافظه (بدون پیشرفت بیش از ۱۵ دقیقه) اسلات اجرا را آزاد می‌کند تا کل صف استخراج یخ نزند؛ سیگنال توقف سراسری قدیمی هم هنگام شروع دستی پاک می‌شود تا اجرای تازه بی‌صدا کنسل نشود.'
+  ]},
   {v:'10.784', t:'⚡ بهبود سرعت و سبکی: فشرده‌سازی، کش و فونت داخلی', items:[
     'پاسخ‌های متنی (صفحهٔ مدیریت، JSONها، ویترین و فید ترب) با gzip فشرده می‌شوند؛ حجم انتقالی صفحهٔ مدیریت حدود ۸۰٪ کمتر شد. پاسخ‌های باینری (عکس/فونت) دست‌نخورده می‌مانند.',
     'ردیف‌های محصولات ویترین و فید ترب بر اساس زمان و حجم فایل پروفایل‌ها کش می‌شوند؛ روی کاتالوگ‌های بزرگ، ساخت دوبارهٔ ردیف‌ها در هر بازدید حذف شد و با هر ذخیرهٔ پروفایل خودکار تازه می‌شود.',
@@ -24750,7 +24755,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.784';
+  const cur='10.785';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'

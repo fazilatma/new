@@ -43,12 +43,17 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.784';
+export const APP_VERSION = '10.785';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
 const WORKER_QUEUE_FILE = 'worker_queue.json';
 const STOP_FILE = 'extract_stop_signal.json';
+// Auto page mode (profile pages = 0 / unset, v10.785+): effectively
+// unlimited. The list loop still ends at natural stops — API-reported
+// total pages, missing Basalam cursor, HTTP 404/410, empty-page streak,
+// or the list time budget (with checkpoint resume).
+const AUTO_MAX_PAGES = 1000000;
 const LOCK_META_FILE = 'extract.lock';
 
 function nowSec() { return Math.floor(Date.now() / 1000); }
@@ -239,7 +244,7 @@ export function extractListEvidenceSummary(pageEvidence, uniqueKeys, uniqueUrls,
     pages_attempted: attempted,
     pages_ok: ok,
     last_page: lastPage,
-    max_pages: parseInt(maxPages, 10) || 0,
+    max_pages: autoPageMode ? 0 : (parseInt(maxPages, 10) || 0),
     page_mode: autoPageMode ? 'auto' : 'fixed',
     max_pages_reached: reason === 'max_pages_reached',
     api_total_pages: apiTotal,
@@ -525,6 +530,13 @@ export class ExtractService {
     if (isPlainObject(data) && String(data.queue_id ?? '') === queueId) {
       try { await unlink(this.store.filePath(STOP_FILE)); } catch { /* ignore */ }
     }
+  }
+
+  /** Lift a stale stop-all signal (v10.785). Explicit user starts call
+   *  this so an old global stop cannot silently cancel every fresh run;
+   *  per-row stop flags (stopped_by_user / stop_requested) are untouched. */
+  async clearGlobalStopSignal() {
+    try { await unlink(this.store.filePath(STOP_FILE)); } catch { /* ignore */ }
   }
 
   async lockBeat(queueId, profileKey) {
@@ -868,10 +880,10 @@ export class ExtractService {
     const isManagedBbs = profile.source === 'basalam_best_sellers' || Boolean(profile.best_sellers_managed)
       || url.toLowerCase().includes('s4_profile=best-sellers')
       || profileKey === basalamBestSellersProfileKey();
-    const savedMaxPages = Math.max(0, parseInt(profile.pages ?? 10, 10) || 0);
+    const savedMaxPages = Math.max(0, parseInt(profile.pages ?? 0, 10) || 0);
     const pageSetting = maxPagesOverride >= 0 ? Math.max(0, maxPagesOverride) : savedMaxPages;
     const autoPageMode = pageSetting === 0;
-    const maxPages = autoPageMode ? 10000 : Math.max(1, pageSetting);
+    const maxPages = autoPageMode ? AUTO_MAX_PAGES : Math.max(1, pageSetting);
     const progressPageTarget = autoPageMode ? 0 : maxPages;
     const selectors = isPlainObject(profile.selectors) ? profile.selectors : {};
     let extractEngine = normalizeExtractionEngine(String(profile.extractionEngine ?? 'selectors'));
@@ -2570,6 +2582,16 @@ export class ExtractService {
         parseInt(row.updated_at ?? 0, 10) || 0,
       );
       if (!ownerPresent && idle < 40 && recentBoot > 0 && now - recentBoot < 40) continue;
+      if (ownerPresent && idle > 900) {
+        // Wedged in-memory run: no beat for >15min (every fetch/page has a
+        // timeout, so this means the runner is stuck). Force-release the
+        // slot + pump flag so the checkpoint pause/resume below can act —
+        // otherwise `alreadyActive` blocks resumption forever and the
+        // serial pump stays frozen for every other profile too (v10.785).
+        try { console.error(`[extract] force-releasing wedged run queue=${qid} profile=${row.profile_key ?? ''} after ${idle}s without beat`); } catch { /* ignore */ }
+        if (this.running && this.running.queueId === qid) this.running = null;
+        this._pumping = false;
+      }
       if (ownerPresent && idle < stallCfg) continue;
 
       const phaseGuess = String(row.resume_phase ?? row.phase ?? (String(progress.queue_id ?? '') === qid ? progress.phase : '') ?? 'list') === 'detail' ? 'detail' : 'list';
@@ -2769,7 +2791,7 @@ export class ExtractService {
       requestedMaxPages = Math.max(0, parseInt(pagesRaw, 10) || 0);
     } else {
       const profs = await this.store.loadProfiles();
-      requestedMaxPages = Math.max(0, parseInt(profs[profileKey]?.pages ?? 10, 10) || 0);
+      requestedMaxPages = Math.max(0, parseInt(profs[profileKey]?.pages ?? 0, 10) || 0);
     }
     const detailModeRaw = get('detail_mode');
     const detailModeIn = (detailModeRaw !== null && detailModeRaw !== undefined && String(detailModeRaw).trim() !== '')
@@ -2800,6 +2822,7 @@ export class ExtractService {
       }
       phaseIn = prep.phase;
       const runPhase = (phaseIn === 'list') ? phaseIn : phaseIn;
+      await this.clearGlobalStopSignal();
       const job = {
         profileKey, trigger: 'manual_resume', phase: runPhase, forceAll: false,
         reservedQueueId: prep.queue_id, maxPagesOverride: requestedMaxPages,
@@ -2819,6 +2842,7 @@ export class ExtractService {
       };
     }
 
+    await this.clearGlobalStopSignal();
     const job = {
       profileKey, trigger: 'manual', phase: phaseIn, forceAll: forceAllIn,
       reservedQueueId: resumeQueueId, maxPagesOverride: requestedMaxPages,
@@ -2865,6 +2889,7 @@ export class ExtractService {
     };
     const runPhase = (prep.phase === 'list' && prNow._extract_want_detail) ? 'all' : prep.phase;
     const detailMode = normalizeDetailExtractMode(String(prNow.detailExtractMode ?? 'two_stage'));
+    await this.clearGlobalStopSignal();
     const enq = this.enqueue({
       profileKey: pk, trigger: 'manual_resume', phase: runPhase, forceAll: false,
       reservedQueueId: prep.queue_id, maxPagesOverride: -1, detailModeOverride: detailMode,
@@ -3213,8 +3238,8 @@ export class ExtractService {
     const sse = makeSseWriter(res);
     try {
       const url = normalizeInputUrl(String(query.get('url') ?? ''));
-      const rawPages = parseInt(query.get('pages') ?? 20, 10);
-      const maxPages = Number.isNaN(rawPages) || rawPages <= 0 ? 10000 : Math.max(1, rawPages);
+      const rawPages = parseInt(query.get('pages') ?? 0, 10);
+      const maxPages = Number.isNaN(rawPages) || rawPages <= 0 ? AUTO_MAX_PAGES : Math.max(1, rawPages);
       let selectors = null;
       try { selectors = query.get('selectors') ? JSON.parse(query.get('selectors')) : null; } catch { selectors = null; }
       if (!isPlainObject(selectors)) selectors = null;

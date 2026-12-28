@@ -200,7 +200,7 @@ export async function handleSaveProfile(store, fields) {
       : (String(fields.name ?? '').trim() !== ''
         ? String(fields.name).trim()
         : (String(existingProfile.name ?? '').trim() || host)),
-    pages: has(fields, 'pages') ? Math.max(0, parseInt(fields.pages, 10) || 0) : Math.max(0, parseInt(existingProfile.pages ?? 10, 10) || 0),
+    pages: has(fields, 'pages') ? Math.max(0, parseInt(fields.pages, 10) || 0) : Math.max(0, parseInt(existingProfile.pages ?? 0, 10) || 0),
     pagType: has(fields, 'pagType') ? String(fields.pagType) : String(existingProfile.pagType ?? 'query_page'),
     pagVal: has(fields, 'pagVal') ? String(fields.pagVal).trim() : String(existingProfile.pagVal ?? ''),
     selectors: selectorsFinal,
@@ -317,7 +317,7 @@ export async function handleSaveProfile(store, fields) {
       updated_at: parseInt(merged.updatedAt ?? saveNow, 10) || saveNow,
       settings_updated_at: store.profileSettingsTimestamp(merged, saveNow),
       message: 'پروفایل ذخیره شد',
-      pages: parseInt(merged.pages ?? 10, 10) || 0,
+      pages: parseInt(merged.pages ?? 0, 10) || 0,
       matrix_repriced: { ok: true, changed: false, deferred: priceChanged, rows: 0 },
       matrix_refresh_pending: priceChanged,
       selectors: merged.selectors ?? {},

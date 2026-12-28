@@ -274,6 +274,36 @@ export class DataStore {
   }
 
   /**
+   * One-time migration (v10.785): profiles saved with the legacy UI
+   * default `pages: 10` switch to unlimited auto mode (`pages: 0`) so
+   * extraction no longer stops after 10 listing pages. Marker-guarded:
+   * runs exactly once per data dir; a deliberate `pages: 10` set later
+   * is preserved. Returns { migrated, skipped }.
+   */
+  async migrateLegacyDefaultPagesOnce() {
+    const MARKER = 'pages_unlimited_migration.json';
+    const done = await this.readJsonRaw(MARKER).catch(() => null);
+    if (isPlainObject(done) && done.done === true) return { migrated: 0, skipped: true };
+    const profiles = await this.loadProfiles();
+    let migrated = 0;
+    for (const [key, profile] of Object.entries(profiles)) {
+      if (!isPlainObject(profile)) continue;
+      if (Number(profile.pages) === 10) {
+        profile.pages = 0;
+        profiles[key] = profile;
+        migrated++;
+      }
+    }
+    if (migrated > 0) await this.saveProfilesGuarded(profiles);
+    await this.writeJson(MARKER, {
+      done: true,
+      at: Math.floor(Date.now() / 1000),
+      migrated,
+    }).catch(() => {});
+    return { migrated, skipped: false };
+  }
+
+  /**
    * Port of saveProfiles() guards: strip tombstones (unless allowDelete),
    * refuse to overwrite a non-empty file with an empty map, and merge back
    * any on-disk profiles missing from the incoming map (salvage).
