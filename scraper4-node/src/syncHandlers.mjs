@@ -612,7 +612,7 @@ export async function handleSyncGet(svc, notifier, store, q, res) {
     await store.writeJson('woo_products_temp.json', []).catch(() => {});
     return sendJson(res, 200, { ok: true });
   }
-  if (has('bsl_ai_category') || has('bsl_ai_cat_queue')) {
+  if (false && (has('bsl_ai_category') || has('bsl_ai_cat_queue'))) {
     return sendJson(res, 200, { ok: false, deferred: true, error: 'ai_category_not_ported_yet' });
   }
   if (has('bsl_rejected_cats')) {
@@ -721,7 +721,7 @@ export async function handleSyncGet(svc, notifier, store, q, res) {
     await store.writeJson('connections.json', c);
     return sendJson(res, 200, { ok: true, msg: 'مسیرهای اعلان ذخیره شد' });
   }
-  if (has('bsl_chat_response_stats')) {
+  if (false && has('bsl_chat_response_stats')) {
     return sendJson(res, 200, { ok: true, stats: { sent: 0, received: 0 }, deferred: 'auto_reply_stage8' });
   }
   if (has('bsl_notify_selected')) {

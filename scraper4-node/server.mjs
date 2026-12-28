@@ -60,6 +60,7 @@ import { createExtractService } from './src/extract.mjs';
 import { createSendService } from './src/send.mjs';
 import { createNotifier } from './src/notify.mjs';
 import { handleSyncGet, handleSyncPost } from './src/syncHandlers.mjs';
+import { createAiService, handleAiGet, handleAiPost } from './src/aiRun.mjs';
 import {
   handleDeleteProfile,
   handleDuplicateProfile,
@@ -497,6 +498,7 @@ export function createServer(options = {}) {
   const extract = createExtractService(store);
   const notifier = createNotifier(store);
   const sync = createSendService(store, extract, { notifier });
+  const ai = createAiService(store, { extract, sync, notifier });
   extract.setAfterExtractHook((result, profile) => sync.afterExtract(result, profile));
   sync.start();
   const access = new AccessManager({
@@ -597,6 +599,11 @@ export function createServer(options = {}) {
         if (await handleExtractGet(extract, q, res)) return;
       }
 
+      // Stage-8 GET endpoints (AI, auto jobs, runners, explorer).
+      if (req.method === 'GET' && isPagePath) {
+        if (await handleAiGet(ai, notifier, q, res)) return;
+      }
+
       // Stage-6/7 GET endpoints (matrix, send queues, orders/chats).
       if (req.method === 'GET' && isPagePath) {
         if (await handleSyncGet(sync, notifier, store, q, res)) return;
@@ -664,6 +671,8 @@ export function createServer(options = {}) {
           await store.recordBeat('cron_run');
           return sendJson(res, 200, await extract.cronTick());
         }
+        // Stage 8: AI actions (keys, tests, candidates, runners, explorer).
+        if (await handleAiPost(ai, notifier, q, fields, res)) return;
         // Stage 6/7: destination sync actions (matrix, queues, resend).
         if (await handleSyncPost(sync, notifier, store, fields, q, res)) return;
         if (q.has('detail_stream')) {
@@ -717,6 +726,7 @@ export function createServer(options = {}) {
   server.extractService = extract;
   server.syncService = sync;
   server.notifierService = notifier;
+  server.aiService = ai;
   server.store = store;
   return server;
 }

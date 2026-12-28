@@ -254,12 +254,97 @@ build ماتریس (mismatch/missing)، manual sync کامل تا ساخت/به�
 محصول در هر دو مقصد، اندپوینت‌های صف و poll، retire با گارد درصد/تعداد،
 لیست سفارش/گفتگو و orders_mgr. مجموع سوئیت: **۸۳ تست سبز**.
 
-باقی‌مانده‌ی آگاهانه (گام ۸): دسته‌بندی/کاتالوگ AI (`bsl_ai_category` و
-`auto_catalog` فعلاً `deferred` برمی‌گردانند)، پاسخ خودکار گفتگو
-(`ar_chat`)، WebPush، حالت‌های «فقط‌تغییرکرده»ی دقیق با هَش برای مسیرهای
-غیرforce، و اکولایز سلول‌های ماتریس.
+باقی‌مانده‌ی آگاهانه: WebPush، حالت‌های «فقط‌تغییرکرده»ی دقیق با هَش برای
+مسیرهای غیرforce، و اکولایز سلول‌های ماتریس. (دسته‌بندی/کاتالوگ AI و پاسخ
+خودکار گفتگو در گام ۸ انجام شدند؛ پایین را ببین.)
 
-## باقی‌مانده — نقشه‌ی کل تبدیل (۸ گام؛ ۷ گام انجام شده، ۱ گام مانده)
+## انجام‌شده در گام ۸: زیرسیستم هوش مصنوعی و رانرهای جانبی
+
+ماژول‌های جدید: `src/ai.mjs` (هسته: نرمال‌سازی ارائه‌دهنده/کلید، تشخیص
+dialect و endpoint، ساخت payload و ترجمه‌ی dialectها، استخراج پاسخ و
+tool-call، رأی‌گیری/رتبه‌بندی/انتخاب خودکار master و fallback، سلامت کلید،
+تمیزکاری متن/دسته/تغییرات محصول، رجیستری تسک‌ها و auto-jobها، موتور
+قوانین پاسخ خودکار و کمک‌های digest)، `src/ai-presets.mjs` (۲۲ preset
+ارائه‌دهنده با ۳۶ مدل + کاتالوگ ۱۶مدلی Mistral، تبدیل‌شده از آرایه‌های
+PHP)، `src/ai-data.mjs` (مدل‌های رایگان `:3`، اطلاعات ارائه‌دهنده‌ها،
+تگ‌ها، کاتالوگ وظایف و بازه‌های auto) و `src/aiRun.mjs` (رانرهای
+پس‌زمینه + dispatch کامل GET/POST؛ سرویس از طریق `server.aiService`
+در دسترس است و `handleAiGet` بعد از `handleExtractGet` و `handleAiPost`
+قبل از `handleSyncPost` اجرا می‌شود).
+
+پوشش داده شده:
+
+- **ارائه‌دهنده‌ها و کلیدها**: `ai_providers_status`، `ai_model_index`،
+  `ai_export_providers`، `ai_stats`، `ai_keys_add/list/del/toggle/reset/test`،
+  `ai_add_preset`/`ai_add_mistral`، `ai_import_providers`،
+  `ai_repair_providers`، `ai_select`، `ai_toggle_provider`/`ai_toggle_reasoning`،
+  `ai_probe` و `ai_feedback_fix`. کلیدها به‌صورت ردیف‌های
+  `{id,key,label,enabled,acct}` روی `apiKeys` ذخیره می‌شوند و mirror قدیمی
+  `apiKey` حفظ می‌شود؛ `ai_selected`/`ai_candidates`/`ai_master_fallbacks`
+  در `connections.json` هنگام ذخیره‌ی UI زنده می‌مانند.
+- **تست مدل‌ها**: `ai_test_one` و `ai_test_one_cat` (تکی)، `ai_test_all`
+  پس‌زمینه با صف per-provider و سقف per-provider، هم‌زمانی، پاس‌های retry
+  برای خطاهای retryable/timeout، ذخیره در `ai_test_state.json` و جزئیات
+  per-key + آمار تست روی ردیف مدل، سپس انتخاب خودکار master/fallback و
+  تاریخچه‌ی روزانه در `ai_daily_test_state.json`؛ `ai_daily_status` و
+  `ai_daily_config_save`؛ `ai_test_detail` و توقف/unstick.
+- **نامزدها و رأی‌گیری**: `ai_candidates` (+category/reply)، `ai_vote`
+  (ثبت دوئل برنده/بازنده در `ai_votes.json`)، `ai_rerank_master_now` و
+  `ai_candidates_save` (انتخاب خودکار master بر اساس امتیاز تست+رأی).
+- **چت و تولید محتوا**: `ai_chat_send` روی زنجیره‌ی master←fallback←free،
+  `ai_generate_product_content` (تکی، با وب‌سرچ ساده‌ی دیجی‌کالا و fallback
+  محلی) و رانر پس‌زمینه‌ی `aicontent_*` که توضیحات/دسته‌ی باسلام را پر
+  می‌کند و خطاهای `ai_content_at`/`ai_cat_fail_at` را ثبت می‌کند.
+- **دسته‌بندی AI**: `ai_category`/`bsl_ai_category` و صف pending
+  `bsl_ai_cat_queue`، `catprompt`/`catprompt_save`، `cat_tried`،
+  `catlearn_import` و رانر `catfix_*` با حالت‌های learned/reviewer/ai_text/
+  master/quorum/fallback و اعمال از طریق pending queue و upsert باسلام.
+- **پاسخ خودکار گفتگو**: `ar_rules`/`ar_save_rules`، `ar_test`، `ar_log`،
+  `ar_chat` و `ar_run` با ترتیب rules_first/ai_first/ai_only/rules_only و
+  گیت‌های ساعت کاری، grace، per-chat و سقف روزانه.
+- **تسک‌ها و وظایف خودکار**: `tasks_list` (رجیستری ۱۶تایی با فایل‌های
+  progress/result و تشخیص stale)، `tasks_stop/stop_all/clear/reorder/order`،
+  `tasks_resume/toggle` و `auto_*` (catalog/jobs/save/delete/toggle/run_now/
+  tick/log) روی `auto_jobs.json`؛ رانر agent از روی jobها اجرا می‌شود.
+- **رانرهای داده**: `dedup_*` (اسکن/حذف ووکامرس و باسلام با گروه‌بندی و
+  keeper)، `agent_*` (ابزارهای لیست/جست‌وجوی اسنپ‌شاپ/ویرایش با حالت‌های
+  sim/dry/live و fallback متنی JSON)، `selagent_*` (نقشه‌ی DOM فقط برای
+  سلکتورهای CSS، probe راستی‌آزمایی، اجرای multi-step و ذخیره‌ی prompt)،
+  `recon_*` (مقایسه‌ی قیمت/موجودی با DB واقعی، اصلاح قیمت و بازنشستگی
+  اضافی‌ها با گارد، enqueue محصولات غایب)، `bulk_edit_*`، `photo_fix_*`
+  و `suffix_report/result/status`.
+- **تأمین (Procurement، ساده‌شده)**: `procurement_api` با اکشن‌های
+  list/storefront_status/evaluate_tasks/sync_order/save_settings و گاردهای
+  approve/mark_ordered (سقف افزایش قیمت و کف حاشیه‌ی سود از تنظیمات)،
+  تطبیق محلی روی محصولات پروفایل‌ها (`ai_match`)، انتخاب دستی (`manual_match`)
+  و `purchase_handoff` که متن آماده‌ی کپی مشتری + لینک محصول را برمی‌گرداند.
+  ارزیابی/دیسپچ خودکار سفارش ساده شده است (ردیفی تولید نمی‌شود) و برای
+  خرید مستقیم اتصالِ buyer مجاز وجود ندارد
+  (`authorized_buyer_connector_unavailable`)؛ اکشن‌های storefront bridge
+  با ۴۰۳ برمی‌گردند.
+- **Third-Party Shop Explorer (ساده‌شده)**: `third_party_explorer_status`
+  (با امتیازدهی ساده‌ی sales/products/age و اختصاص کد/پسوند)، `..._test`
+  (probe روی کاتالوگ عمومی باسلام)، `..._import` از لینک‌های غرفه و
+  `..._action=approve` که از هر غرفه یک پروفایل استخراج باسلامی می‌سازد
+  (`thirdPartyVendorId`، قیمت درصدی و پسوند کددار)؛ approve تکراری
+  idempotent است. مهاجرت‌های قدیمی (کف بازه‌ی ۱ ثانیه، فرمت پسوند) حفظ
+  شده‌اند.
+- **متفرقه**: `digest` (خلاصه‌ی روزانه با ارسال پیام‌رسان)، `selftest`
+  (چک‌های سبک اتصال/پروفایل/ارائه‌دهنده) و `suggest_detail_selectors`.
+
+ساده‌سازی‌های آگاهانه‌ی این گام: حالت شبکه‌ی AI (`ai_net`) اعتبارسنجی و
+ذخیره می‌شود ولی HTTP همیشه مستقیم است (ترانسپورت DoH/worker پورت نشده)؛
+زمان تهران ثابت UTC+3:30 فرض می‌شود؛ اسکن اکسپلورر هر tick یک صفحه‌ی
+عمومی می‌خواند و امتیازدهی‌اش ساده است.
+
+تست‌ها: `test/stage8.test.mjs` (۲۰ تست): واحدهای preset/کلید/بودجه‌ی
+reasoning/پارس دسته/dedup/agent/صف تست + HTTP سرتاسری روی دایرکتوری داده‌ی
+موقت (preset و mistral، CRUD کلید، نامزد/رأی/rerank/stats، select، وضعیت
+همه‌ی رانرها، قوانین ar و digest، تسک‌ها و auto-jobها، procurement،
+import/approve اکسپلورر با ساخت پروفایل و idempotency، catprompt/selagent
+prompt، selftest).
+
+## باقی‌مانده — نقشه‌ی کل تبدیل (۸ گام؛ هر ۸ گام انجام شده)
 
 بک‌اند PHP حدود ۴۰۶ نقطه‌ی dispatch و ~۱٬۸۷۰ تابع دارد؛ UI حدود ۲۰۵
 اندپوینت fetch را صدا می‌زند. گام ۲ سطح «لود اولیه‌ی صفحه» را پوشش داد؛
@@ -276,14 +361,16 @@ build ماتریس (mismatch/missing)، manual sync کامل تا ساخت/به�
 6. ~~**همگام‌سازی ووکامرس** و **موتورهای ماتریس سینک**~~ ✅ انجام شده
    (بالا را ببین).
 7. ~~**باسلام و اعلان‌ها**: سفارش‌ها، گفتگوها، عملیات کاتالوگ، پیام‌رسان‌ها
-   (بله/روبیکا/تلگرام)، retire و واچ‌داگ stall~~ ✅ انجام شده (بالا را ببین؛
-   پاسخ خودکار گفتگو در گام ۸ می‌ماند).
-8. **AI و قابلیت‌های جانبی**: تست روزانه‌ی مدل‌ها و انتخاب خودکار،
-   دسته‌بندی AI، catlearn/catfix، گزارش‌ها و digest، پرفروش‌ترین‌های
-   باسلام، Third-Party Shop Explorer، واجد شرایط سفارش، فروشگاه مستقل —
-   و در پایان پورت `?selftest=1` به ماژول تست Node و حذف پروکسی گذار.
+   (بله/روبیکا/تلگرام)، retire و واچ‌داگ stall~~ ✅ انجام شده (بالا را ببین؛ پاسخ خودکار گفتگو در گام ۸ انجام شد).
+8. ~~**AI و قابلیت‌های جانبی**: تست روزانه‌ی مدل‌ها و انتخاب خودکار،
+   دسته‌بندی AI، catlearn/catfix، dedup/agent/selagent/recon، گزارش‌ها و
+   digest، پاسخ خودکار، تسک‌ها/auto-job، Third-Party Shop Explorer و
+   procurement ساده‌شده~~ ✅ انجام شده (بالا را ببین).
+   باقی مانده‌ی آگاهانه: WebPush، ترانسپورت شبکه‌ی AI (DoH/worker)،
+   اتصال خرید مجاز procurement، اکولایز سلول‌های ماتریس و حذف پروکسی گذار.
 
-> برآورد مرحله: با این قدم‌بندی، **۱ گام** تا برابری کامل مانده است.
+> برآورد مرحله: هر ۸ گام نقشه انجام شده است؛ باقی‌مانده‌ها موارد
+> ساده‌شده/معوقِ صریحِ بالا هستند (نه اندپوینت‌های جاافتاده‌ی اصلی).
 > اگر ترتیب اولویت عوض شود (مثلاً اول باسلام/پیام‌رسان‌ها و بعد استخراج)
 > تعداد گام‌ها فرق می‌کند، ولی حجم کل کار — حدود صدها اندپوینت — ثابت
 > می‌ماند؛ معیار هر گام همان تست‌های برابری و پاسخ صریح 501 برای
