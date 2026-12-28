@@ -1,0 +1,23 @@
+{
+  "name": "Scraper4 — Node.js (UI port v10.778)",
+  "type": "node",
+  "repo_url": "https://github.com/fazilatma/new",
+  "branch": "arena/5c1ba61d-new",
+  "subfolder": "scraper4-node",
+  "deploy_path": "",
+  "port": "8000",
+  "install_cmd": "npm ci --include=dev --no-audit --no-fund",
+  "build_cmd": "",
+  "start_cmd": "node server.mjs",
+  "env": {
+    "NODE_ENV": "production",
+    "PORT": "8000",
+    "HOST": "0.0.0.0",
+    "TZ": "Asia/Tehran",
+    "S4_PHP_ORIGIN": ""
+  },
+  "auto_start": true,
+  "is_daemon": true,
+  "preserve_configs": true,
+  "auto_update": false
+}

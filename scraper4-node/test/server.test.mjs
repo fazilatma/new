@@ -1,0 +1,74 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createServer } from '../server.mjs';
+
+let server;
+let base;
+
+before(async () => {
+  server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+test('GET /?ping=1 answers boot-ok like the PHP router', async () => {
+  const res = await fetch(`${base}/?ping=1`);
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.match(text, /^boot-ok \| scraper4 v10\.778-node/);
+});
+
+test('GET /healthz reports node port status', async () => {
+  const res = await fetch(`${base}/healthz`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.service, 'scraper4-node');
+  assert.equal(body.legacyVersion, '10.778');
+});
+
+test('GET / serves the preserved UI', async () => {
+  const res = await fetch(`${base}/`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/html/);
+  const html = await res.text();
+  assert.match(html.slice(0, 300), /<!DOCTYPE html>\s*<!--[^>]*-->\s*<html lang="fa" dir="rtl">/);
+  assert.match(html.slice(0, 2000), /<title>اسکرپر ووکامرس/);
+  assert.doesNotMatch(html.slice(0, 2000), /خودآزمون|\. '<meta/);
+  assert.match(html, /تنظیمات عمومی/);
+  assert.match(html, /S4_LOADED_VERSION='10\.778'/);
+});
+
+test('theme cookie recolours the served UI', async () => {
+  const plainRes = await fetch(`${base}/`);
+  const plain = await plainRes.text();
+  const themedRes = await fetch(`${base}/`, { headers: { cookie: 'scraper_theme=royal' } });
+  const themed = await themedRes.text();
+  assert.notEqual(themed, plain);
+});
+
+test('compat endpoint: pagination', async () => {
+  const res = await fetch(`${base}/api/compat/pagination?current=https://t.test/shop~page~2&base=https://t.test/shop~page~2&page=3&kind=path_pattern&value=~page~{page}`);
+  const body = await res.json();
+  assert.equal(body.url, 'https://t.test/shop~page~3');
+});
+
+test('un-migrated endpoints answer explicit 501, not fake success', async () => {
+  const res = await fetch(`${base}/?action=some_legacy_action`);
+  assert.equal(res.status, 501);
+  const body = await res.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.error, 'endpoint_not_migrated_yet');
+});
+
+test('path traversal is blocked', async () => {
+  const res = await fetch(`${base}/../server.mjs`);
+  assert.ok([403, 404, 501].includes(res.status), `unexpected status ${res.status}`);
+  const text = await res.text();
+  assert.doesNotMatch(text, /createHttpServer/);
+});
