@@ -1,2 +1,23 @@
 node_modules/
 *.log
+
+# Legacy-parity runtime data files (created next to server.mjs by default,
+# or inside S4_DATA_DIR).  These are user state, never source.
+connections.json
+profiles.json
+profiles.json.bak
+profiles_deleted.json
+.profile_summary_cache.json
+.cron_visual_pulse.json
+.scraper4-auto-update.json
+.settings-menu-clicks.json
+.node-feedback-state.json
+sync_matrix.json
+sync_matrix_checkpoint.json
+sync_matrix_progress.json
+sync_matrix_result.json
+sync_matrix_fix_progress.json
+remote_map.json
+woo_queue.json
+bsl_queue.json
+*.tmp.*
