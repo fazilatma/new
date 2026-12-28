@@ -24,13 +24,13 @@ import { profileOrderedProducts, productImageList } from './send.mjs';
 import { extractPriceNum } from './compat/text.mjs';
 import { notifMessengerReady, notifMessengerConfigured, notifMessengerChatId, notifEventOn, notifSend, notifCheckOrders, notifCronPing, notifPrereq } from './notify.mjs';
 import { catLearnLoad, CATLEARN_FILE, catFirstWord, catLearnWordCount, catLearnLookup } from './ai.mjs';
-import { getPhpRuntimeStatus } from './initialHandlers.mjs';
+import { CODE_UPDATE_BRANCH_DEFAULT, getPhpRuntimeStatus } from './initialHandlers.mjs';
 import { saveConnections as saveConnectionsAction } from './connections.mjs';
 import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORTED_ADAPTERS, STANDALONE_ORDERS_FILE } from './storefront.mjs';
 import { wpSiteConfig, wpSiteStatus, wpRestAuthOptions, wpListPlugins, wpInstallFromOrg, wpSetPluginStatus, wpDeletePlugin, wpInstallPluginZip, wpOrgSearch, isValidPluginSlug, sanitizePluginPath, isZipBuffer, wpErrorFa, wpZipErrorFa } from './wpPlugins.mjs';
 import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.794';
+const LEGACY_VERSION = '10.795';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
@@ -596,7 +596,8 @@ async function backupWriteLocal(store, bundle, keep = 20) {
 }
 function ghContentsUrl(repo, path, ref = '') {
   const p = String(path || '').split('/').map((s) => encodeURIComponent(s)).join('/');
-  const base = `https://api.github.com/repos/${repo}/contents/${p}`;
+  const apiBase = String(process.env.S4_GITHUB_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
+  const base = `${apiBase}/repos/${repo}/contents/${p}`;
   return ref ? `${base}?ref=${encodeURIComponent(ref)}` : base;
 }
 async function backupPushGithub(cfg, bundle, name) {
@@ -641,6 +642,133 @@ async function backupRun(store, cfgIn = null) {
   await backupLog(store, res);
   return res;
 }
+// ------------------------------------------------------------ periodic branch sync (v10.795)
+// Two self-throttled jobs driven by the server scheduler tick
+// (server.mjs extractTick) and force-runnable via ?branch_sync_run=1:
+//  (a) profiles-seed.json refresh — latest profile CONFIGS (never
+//      products, never secrets) PUT to the code branch every 6h
+//      when changed, so a wiped store self-heals with current
+//      settings (v10.794 seed bootstrap reads exactly this file).
+//  (b) full backup bundle push per backupCfg.auto/auto_every_h
+//      (existing backupRun machinery, backups/ path on cfg.branch).
+// Both no-op safely when no GitHub token/repo is configured.
+
+const BRANCH_SEED_INTERVAL_SEC = 6 * 3600;
+const BRANCH_SEED_PATH = 'scraper4-node/profiles-seed.json';
+let branchSyncRunning = false;
+
+function gitBlobSha1(content) {
+  const buf = Buffer.from(String(content ?? ''), 'utf8');
+  return createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
+}
+
+/**
+ * Branch the seed belongs on = the branch the app deploys from.
+ * vc.pinned_branch wins; an explicitly configured vc.branch is
+ * respected; the factory-default legacy FIXED_UPDATE_BRANCH falls
+ * back to CODE_UPDATE_BRANCH_DEFAULT (the current code branch).
+ */
+function seedBranchOf(vc, cfg) {
+  const pinned = String(vc?.pinned_branch || '').trim();
+  if (pinned) return pinned;
+  const b = String(vc?.branch || '').trim();
+  if (b && b !== FIXED_UPDATE_BRANCH) return b;
+  return String(CODE_UPDATE_BRANCH_DEFAULT || b || cfg?.branch || '');
+}
+
+function seedProfileClean(prof) {
+  const clean = { ...prof };
+  delete clean.products;
+  delete clean.productsOrder;
+  for (const kk of Object.keys(clean)) {
+    if (kk.startsWith('_extract')) { delete clean[kk]; continue; }
+    if (['updatedAt', 'updated_at', 'settingsUpdatedAt', 'settings_updated_at', 'lastUpdate', 'last_update'].includes(kk)) delete clean[kk];
+  }
+  clean.products = [];
+  clean.productsOrder = [];
+  return clean;
+}
+
+async function seedRefreshPush(store, { repo, token, branch }) {
+  const profiles = await store.loadProfiles().catch(() => ({}));
+  const seed = {};
+  for (const [k, prof] of Object.entries(isObj(profiles) ? profiles : {})) {
+    if (!isObj(prof)) continue;
+    seed[k] = seedProfileClean(prof);
+  }
+  const count = Object.keys(seed).length;
+  if (!count) return { ok: true, skipped: 'no_profiles' };
+  const content = JSON.stringify(seed, null, 1) + '\n';
+  const sha = gitBlobSha1(content);
+  const url = ghContentsUrl(repo, BRANCH_SEED_PATH);
+  const cur = await ghRequest(`${url}?ref=${encodeURIComponent(branch || 'main')}`, { token });
+  if (cur.json && cur.json.sha === sha) {
+    return { ok: true, skipped: 'unchanged', sha, profiles: count };
+  }
+  const body = {
+    message: `auto-seed: refresh profiles-seed.json (${count} profiles, ${tehranFmt(nowSec(), 'Ymd_His')})`,
+    content: Buffer.from(content, 'utf8').toString('base64'),
+  };
+  if (branch) body.branch = branch;
+  if (cur.json && cur.json.sha) body.sha = cur.json.sha;
+  const r = await ghRequest(url, { method: 'PUT', token, body });
+  if (!r.ok) {
+    return { ok: false, error: String(r.json?.message || r.error || `HTTP ${r.code}`), sha };
+  }
+  return {
+    ok: true, pushed: true, sha: String(r.json?.content?.sha || sha),
+    profiles: count, html_url: String(r.json?.content?.html_url || ''),
+  };
+}
+
+export async function branchSyncTick(store, { force = false } = {}) {
+  if (branchSyncRunning) return { ok: true, skipped: 'already_running' };
+  branchSyncRunning = true;
+  try {
+    const cfg = await backupCfg(store);
+    const vc = await vcLoad(store).catch(() => ({}));
+    const repo = String(vc.repo || cfg.repo || '');
+    const token = String(vc.github_token || cfg.token || '');
+    const codeBranch = seedBranchOf(vc, cfg);
+    const now = nowSec();
+    const out = { ok: true, at: now, force: Boolean(force) };
+    const disk = (await store.readJsonRaw(BACKUP_CFG_FILE).catch(() => null)) || {};
+    // (a) seed refresh — every 6h when changed (or forced)
+    const seedLast = toInt(disk.seed_last_at);
+    if (!repo || !token) {
+      out.seed = { skipped: 'no_github_config' };
+    } else if (!force && seedLast && now - seedLast < BRANCH_SEED_INTERVAL_SEC) {
+      out.seed = { skipped: 'not_due', next_at: seedLast + BRANCH_SEED_INTERVAL_SEC };
+    } else {
+      out.seed = await seedRefreshPush(store, { repo, token, branch: codeBranch })
+        .catch((e) => ({ ok: false, error: String(e?.message || e) }));
+      if (out.seed && out.seed.ok !== false) {
+        const fresh = (await store.readJsonRaw(BACKUP_CFG_FILE).catch(() => null)) || {};
+        fresh.seed_last_at = now;
+        if (out.seed.sha) fresh.seed_sha = String(out.seed.sha);
+        await backupSaveCfgDisk(store, fresh).catch(() => {});
+        await backupLog(store, { branch_seed: out.seed }).catch(() => {});
+      }
+    }
+    // (b) full bundle backup — per backupCfg.auto / auto_every_h (or forced)
+    const everySec = Math.max(1, toInt(cfg.auto_every_h, 24) || 24) * 3600;
+    const lastRun = toInt(cfg.last_run);
+    if (!force && !cfg.auto) {
+      out.backup = { skipped: 'auto_disabled' };
+    } else if (!force && lastRun && now - lastRun < everySec) {
+      out.backup = { skipped: 'not_due', next_at: lastRun + everySec };
+    } else {
+      out.backup = await backupRun(store, cfg).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    }
+    out.ok = out.seed?.ok !== false && out.backup?.ok !== false;
+    return out;
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  } finally {
+    branchSyncRunning = false;
+  }
+}
+
 async function backupMergeSlice(store, name, sliceJson) {
   let slice;
   try { slice = JSON.parse(sliceJson); } catch { return sliceJson; }
@@ -2821,6 +2949,28 @@ async function handleBackupStatus(store, res) {
     if (await exists(store, f)) dataFiles.push(f);
   }
   const codeFiles = await backupCodeFiles(store);
+  const diskCfg = (await store.readJsonRaw(BACKUP_CFG_FILE).catch(() => null)) || {};
+  const seedEverySec = BRANCH_SEED_INTERVAL_SEC;
+  const bundleEverySec = Math.max(1, toInt(cfg.auto_every_h, 24) || 24) * 3600;
+  const seedLastAt = toInt(diskCfg.seed_last_at);
+  const bundleLastRun = toInt(cfg.last_run);
+  const branchSync = {
+    configured: Boolean(String(cfg.repo || '') !== '' && String(cfg.token || '') !== ''),
+    repo: String(cfg.repo || ''),
+    code_branch: seedBranchOf(vc, cfg),
+    seed: {
+      every_sec: seedEverySec,
+      last_at: seedLastAt,
+      sha: String(diskCfg.seed_sha || ''),
+      next_at: seedLastAt ? seedLastAt + seedEverySec : 0,
+    },
+    bundle: {
+      auto: Boolean(cfg.auto),
+      every_sec: bundleEverySec,
+      last_run: bundleLastRun,
+      next_at: cfg.auto && bundleLastRun ? bundleLastRun + bundleEverySec : 0,
+    },
+  };
   return sendJson(res, {
     ok: true,
     cfg: {
@@ -2828,6 +2978,7 @@ async function handleBackupStatus(store, res) {
       token: maskToken(cfg.token),
       vc: { repo: vc.repo, branch: vc.branch, has_token: String(vc.github_token || '') !== '' },
     },
+    branch_sync: branchSync,
     local,
     log: logAll.slice(-12).reverse(),
     data_files: dataFiles,

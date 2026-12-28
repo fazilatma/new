@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.794).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.795).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -61,7 +61,7 @@ import { createSendService } from './src/send.mjs';
 import { createNotifier } from './src/notify.mjs';
 import { handleSyncGet, handleSyncPost } from './src/syncHandlers.mjs';
 import { createAiService, handleAiGet, handleAiPost } from './src/aiRun.mjs';
-import { handleAdminGet, handleAdminPost, phpRuntimeApply } from './src/settingsAdmin.mjs';
+import { branchSyncTick, handleAdminGet, handleAdminPost, phpRuntimeApply } from './src/settingsAdmin.mjs';
 import { handleStandaloneGet, handleStandalonePost, standaloneActive } from './src/storefront.mjs';
 import { applyCompression } from './src/httpCompress.mjs';
 import {
@@ -87,7 +87,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.794';
+export const LEGACY_VERSION = '10.795';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
@@ -337,6 +337,11 @@ async function handleStage2Get(store, q, res, extract) {
     // called this endpoint since stage 9 but no route answered it).
     const bbs = await import('./src/basalam.mjs');
     sendJson(res, 200, await bbs.bbsStatus(store));
+    return true;
+  }
+  if (q.has('branch_sync_run')) {
+    // v10.795: force one periodic-sync pass now (seed + bundle).
+    sendJson(res, 200, await branchSyncTick(store, { force: true }));
     return true;
   }
   if (q.has('ops_feedback')) {
@@ -797,6 +802,10 @@ export function createServer(options = {}) {
     import('./src/basalam.mjs')
       .then((m) => m.bbsTick(store, {}, 'cron'))
       .catch(() => {});
+    // v10.795: periodic branch sync — full backup bundle per
+    // backupCfg.auto/auto_every_h + profiles-seed.json refresh on
+    // the code branch (self-throttled; no-op without a GitHub token).
+    branchSyncTick(store).catch(() => {});
   };
   const extractTimer = setInterval(extractTick, extractSchedulerMs);
   extractTimer.unref?.();
