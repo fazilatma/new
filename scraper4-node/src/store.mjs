@@ -268,7 +268,14 @@ export class DataStore {
     };
     const main = await this.readJsonRaw('profiles.json');
     const mainMap = this.normalizeProfilesMap(main);
-    if (Object.keys(mainMap).length) return strip(mainMap);
+    if (Object.keys(mainMap).length) {
+      // v10.794 seed bootstrap: on a wiped/fresh store (empty, or
+      // only the managed best-sellers profile) merge the shipped
+      // profiles-seed.json once. No-op on any store with real
+      // profiles — see seedProfilesOnce().
+      const seededMain = await this.seedProfilesOnce(mainMap).catch(() => null);
+      return strip(seededMain && Object.keys(seededMain).length ? seededMain : mainMap);
+    }
     // Recovery path 1 (simplified port): a valid .bak next to a missing/corrupt main file.
     const backup = await this.readJsonRaw('profiles.json.bak');
     const backupMap = this.normalizeProfilesMap(backup);
@@ -279,6 +286,8 @@ export class DataStore {
     // dir restores itself instead of showing zero profiles forever.
     const healed = await this.healProfilesFromBackups().catch(() => null);
     if (healed && Object.keys(healed).length) return strip(healed);
+    const seeded = await this.seedProfilesOnce({}).catch(() => null);
+    if (seeded && Object.keys(seeded).length) return strip(seeded);
     return {};
   }
 
@@ -289,6 +298,51 @@ export class DataStore {
    * profiles.json + profiles.json.bak from it and return the map.
    * Checked at most once per 30s so fresh installs stay cheap.
    */
+  /**
+   * v10.794 one-time bootstrap: merge the repo-shipped
+   * profiles-seed.json (recovered profile configs) into an empty
+   * store — or one holding only the managed basalam best-sellers
+   * profile — so a fresh/wiped deploy self-populates profiles
+   * without a manual backup upload. Runs once per data dir
+   * (in-memory flag + .profiles-seeded.json marker), never merges
+   * into a store with real profiles, never resurrects tombstones.
+   */
+  async seedProfilesOnce(currentMap) {
+    if (this._seedDone) return null;
+    this._seedDone = true;
+    const base = isPlainObject(currentMap) ? currentMap : {};
+    let managedKey = '';
+    try { managedKey = profileKey('https://basalam.com/s/products?sort=sales&s4_profile=best-sellers'); } catch { managedKey = ''; }
+    if (Object.keys(base).some((k) => k !== managedKey)) return null;
+    try {
+      const marker = await this.readJsonRaw('.profiles-seeded.json').catch(() => null);
+      if (isPlainObject(marker) && marker.seeded === true) return null;
+    } catch { /* ignore */ }
+    let raw = null;
+    try { raw = JSON.parse(await readFile(this.filePath('profiles-seed.json'), 'utf8')); } catch { return null; }
+    const seedMap = this.normalizeProfilesMap(raw);
+    if (!Object.keys(seedMap).length) return null;
+    const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles().catch(() => null));
+    const merged = { ...base };
+    let added = 0;
+    for (const [k, v] of Object.entries(seedMap)) {
+      if (Object.prototype.hasOwnProperty.call(merged, k)) continue;
+      if (Object.prototype.hasOwnProperty.call(deleted, k)) continue;
+      merged[k] = v;
+      added++;
+    }
+    const stamp = Math.floor(Date.now() / 1000);
+    if (!added) {
+      await this.writeJson('.profiles-seeded.json', { seeded: true, at: stamp, added: 0 }).catch(() => null);
+      return null;
+    }
+    await this.writeJson('profiles.json', merged).catch(() => null);
+    await copyFile(this.filePath('profiles.json'), this.filePath('profiles.json.bak')).catch(() => {});
+    await this.writeJson('.profiles-seeded.json', { seeded: true, at: stamp, added }).catch(() => null);
+    try { console.error(`[store] profiles.json seeded from profiles-seed.json (+${added} profiles)`); } catch { /* ignore */ }
+    return merged;
+  }
+
   async healProfilesFromBackups() {
     const nowMs = Date.now();
     if (this._healCheckedAt && nowMs - this._healCheckedAt < 30000) return null;

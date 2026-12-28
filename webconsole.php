@@ -1216,7 +1216,7 @@ function proj_perform_deploy(array $p, ?string &$commitOut = null): array {
         'order_notes.json', 'chat_threads.json', 'autoreply_rules.json', 'autoreply_state.json', 'autoreply_log.json',
         'auto_jobs.json', 'push_subscriptions.json', 'settings_github_queue.json',
         '.s4-user-access.json', '.s4-storefront-bridge.php', '.s4_private/',
-        '_backups/', '.versioncheck.json', '.backup-config.json', '.backup-log.json',
+        '_backups/', '.profiles-seeded.json', '.versioncheck.json', '.backup-config.json', '.backup-log.json',
         '.profile_summary_cache.json', '.cron_visual_pulse.json', '.scraper4-auto-update.json',
         '.settings-menu-clicks.json', '.node-feedback-state.json', '.notif_state.json',
         '.third-party-shop-explorer.json', '.third-party-shop-explorer-cache.json',

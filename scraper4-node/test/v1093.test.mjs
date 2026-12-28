@@ -315,7 +315,7 @@ test('v10.793: ops_feedback reports real counts and cron state', async () => {
   assert.ok(r.json.profiles_count >= 1, `profiles_count=${r.json.profiles_count}`);
   assert.equal(r.json.profiles_corrupt, false);
   assert.equal(typeof r.json.cron.stale, 'boolean');
-  assert.equal(r.json.version, '10.793');
+  assert.equal(r.json.version, '10.794');
 });
 
 test('v10.793: torob date_added stays at created_ts (no per-save drift)', async () => {
@@ -350,4 +350,61 @@ test('v10.793: webconsole.php anti-wipe guards present (both deploy branches)', 
   assert.ok(php.includes('pre-deploy scraper state snapshot'), 'pre-deploy snapshot taken');
   assert.ok(php.includes('restored from pre-deploy snapshot'), 'post-deploy verify restores profiles.json');
   assert.ok(php.includes('$isScraperProject'), 'scraper project detection');
+});
+
+// ------------------------------------------------------------ v10.794 seed bootstrap
+
+test('v10.794: profiles seed bootstraps an empty store (one-time, with marker)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-seed-'));
+  try {
+    await writeFile(join(dir, 'profiles-seed.json'), JSON.stringify({
+      'example.com_shop': { name: 'سید', url: 'https://example.com/shop', products: [], productsOrder: [] },
+    }));
+    const st = storeMod.createStore(dir);
+    const loaded = await st.loadProfiles();
+    assert.deepEqual(Object.keys(loaded), ['example.com_shop']);
+    const main = JSON.parse(await readFile(join(dir, 'profiles.json'), 'utf8'));
+    assert.ok(main['example.com_shop'], 'profiles.json written by seed');
+    const marker = JSON.parse(await readFile(join(dir, '.profiles-seeded.json'), 'utf8'));
+    assert.equal(marker.seeded, true);
+    assert.equal(marker.added, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('v10.794: seed merges into a managed-only store but never into real profiles', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-seed2-'));
+  try {
+    const managedKey = profileKey('https://basalam.com/s/products?sort=sales&s4_profile=best-sellers');
+    await writeFile(join(dir, 'profiles.json'), JSON.stringify({
+      [managedKey]: { name: 'پرفروش‌ترین‌های باسلام', url: 'https://basalam.com/s/products?sort=sales&s4_profile=best-sellers' },
+    }));
+    await writeFile(join(dir, 'profiles-seed.json'), JSON.stringify({
+      'example.com_shop': { name: 'سید', url: 'https://example.com/shop' },
+      [managedKey]: { name: 'seed version must not overwrite', url: 'https://basalam.com/' },
+    }));
+    const st = storeMod.createStore(dir);
+    const loaded = await st.loadProfiles();
+    assert.ok(loaded['example.com_shop'], 'seed profile merged');
+    assert.equal(loaded[managedKey].name, 'پرفروش‌ترین‌های باسلام', 'existing managed profile untouched');
+
+    // A store with real profiles must never be seeded into.
+    const dir2 = await mkdtemp(join(tmpdir(), 's4-seed3-'));
+    try {
+      await writeFile(join(dir2, 'profiles.json'), JSON.stringify({
+        'shop.ir_main': { name: 'اصلی', url: 'https://shop.ir/' },
+      }));
+      await writeFile(join(dir2, 'profiles-seed.json'), JSON.stringify({
+        'example.com_shop': { name: 'سید', url: 'https://example.com/shop' },
+      }));
+      const st2 = storeMod.createStore(dir2);
+      const loaded2 = await st2.loadProfiles();
+      assert.deepEqual(Object.keys(loaded2), ['shop.ir_main']);
+    } finally {
+      await rm(dir2, { recursive: true, force: true });
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

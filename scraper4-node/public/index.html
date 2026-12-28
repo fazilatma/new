@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.793</span>
+        onclick="toggleSettingsPanel()">v10.794</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.793</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.794</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -13252,7 +13252,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.793';
+const S4_LOADED_VERSION='10.794';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13325,6 +13325,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.794', t:'🌱 بارگذاری خودکار پروفایل‌ها بعد از پاک‌شدن داده‌ها (seed) + اسنپ‌شاپ روی apix', items:[
+    '🌱 فایل profiles-seed.json با تنظیمات بازیابی‌شدهٔ هر ۱۱ پروفایل همراه اپ منتشر می‌شود. اگر روی سرور profiles.json خالی یا حذف‌شده باشد (مثل بعد از پاک‌شدن ۲۸ دسامبر)، اپ در اولین بارخوانی خودش پروفایل‌ها را از seed پر می‌کند — بدون نیاز به آپلود دستی باندل. این کار فقط یک‌بار انجام می‌شود (نشانهٔ .profiles-seeded.json)، روی پروفایل‌های واقعیِ موجود هرگز چیزی اضافه نمی‌کند و پروفایل‌های حذف‌شده را هم زنده نمی‌کند.',
+    '🛍️ پروفایل‌های اسنپ‌شاپ در seed با موتور apix و حالت صفحات خودکار تنظیم شدند، سلکتورهای مردهٔ jina حذف شدند و آدرس «لوازم آشپزخانه» که اشتباهی کپیِ کفش زنانه بود اصلاح شد. سکرت‌ها (کلید ووکامرس، پسورد وردپرس، توکن باسلام و کلیدهای AI) در seed نیستند و بعد از بارگذاری باید در تنظیمات وارد شوند.'
+  ]},
   {v:'10.793', t:'🛡️ ضدپاک‌شدن داده‌ها + موتور رسمی اسنپ‌شاپ (apix) + رفع گیر صف', items:[
     '🛡️ علت دومین پاک‌شدن پروفایل‌ها (۲۸ دسامبر) بسته شد: دیپلوی «ریست کامل» در WebConsole فایل‌های دادهٔ اسکرپر را حذف می‌کرد؛ حالا لیست حفاظت در هر دو حالت دیپلوی فعال است، قبل از هر دیپلوی از profiles.json و فایل‌های داده اسنپ‌شات timestamp‌دار گرفته و بعد از دیپلوی بررسی می‌شود که profiles.json سر جایش هست؛ و خود اپ هم اگر profiles.json و بک‌آپش پاک شوند، از اسنپ‌شات‌های داخل _backups خودترمیم می‌شود. ⚠️ تا این نسخه روی سرور نصب نشده، آپدیت خودکار پروژه را در WebConsole خاموش نگه دارید و «حفظ تنظیمات» را همیشه روشن بگذارید.',
     '🛍️ فست‌پث API رسمی اسنپ‌شاپ (apix.snappshop.ir) اضافه شد: دسته‌بندی، جستجو و صفحهٔ محصول مستقیم از API خوانده می‌شوند (توکن مهمان + قیمت و ورییشن واقعی) — دیگر خبری از «Empty» جینا یا پوستهٔ جاوااسکریپتی نیست. پروفایل‌های اسنپ‌شاپ با هر موتوری (حتی jina) خودکار از apix می‌خوانند. توجه: apix فقط از آی‌پی ایران پاسخ می‌دهد؛ روی سرور خارجی باید پروکسی ایران تنظیم شود.',
@@ -24925,7 +24929,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.793';
+  const cur='10.794';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'
