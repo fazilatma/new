@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.800';
+export const APP_VERSION = '10.801';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -857,6 +857,7 @@ export class ExtractService {
     if (phase === 'list' && !pr._extract_resume_from) {
       pr._extract_resume_from = extractResumeStartPage(pr);
     }
+    delete pr._extract_auto_blocked; // v10.801: manual resume unparks the checkpoint
     pr._extract_list_incomplete = phase === 'list';
     pr._extract_resume_phase = phase === 'detail' ? 'detail' : 'list';
     const saved = await this.store.saveOneProfile(profileKey, pr);
@@ -865,6 +866,8 @@ export class ExtractService {
       await this.updateQueueRow(resumeQueueId, (e) => {
         delete e.stopped_by_user;
         delete e.paused_by;
+        delete e.auto_resume_blocked;
+        delete e.auto_resume_blocked_at;
         e.resume_requested_at = this.now();
         return e;
       });
@@ -1390,7 +1393,11 @@ export class ExtractService {
       };
 
       // Budgets.
-      const pagePauseMs = Math.max(0, Math.min(5000, parseInt(cn.extract_page_pause_ms ?? 80, 10) || 0));
+      // v10.801: apix rate-limits bursts — floor the pause for the
+      // snappshop engine so parallel profiles do not trip 429s.
+      const pagePauseMs = Math.max(0, Math.min(5000, extractEngine === 'snappshop_api'
+        ? Math.max(300, parseInt(cn.extract_page_pause_ms ?? 80, 10) || 0)
+        : (parseInt(cn.extract_page_pause_ms ?? 80, 10) || 0)));
       let listDeadline = 0;
       let listResume = false;
       let startPage = 1;
@@ -1569,7 +1576,7 @@ export class ExtractService {
           if (savedNext !== '') pageUrl = savedNext;
         }
 
-        const res = await fetchHtmlForEngine(pageUrl, 20, extractEngine, selectors, cn);
+        let res = await fetchHtmlForEngine(pageUrl, 20, extractEngine, selectors, cn);
         if (extractEngine === 'basalam_api' && Object.prototype.hasOwnProperty.call(res, 'basalam_next_url')) {
           nextUrl = String(res.basalam_next_url ?? '').trim() || null;
         }
@@ -1577,6 +1584,21 @@ export class ExtractService {
         const finUrl = String(res.url ?? '');
         const finNote = (finUrl !== '' && finUrl.replace(/\/+$/, '') !== String(pageUrl).replace(/\/+$/, '')) ? `  ← نهایی: ${finUrl}` : '';
         const logs = [`📄 صفحه ${page}: ${res.ok ? '✓' : '✗'} (HTTP ${parseInt(res.code ?? 0, 10) || 0}) — ${pageUrl}${finNote}`];
+
+        // v10.801: ride out rate-limit bursts (429/403) on the same
+        // page with sleeps — do not count them as strikes toward a
+        // pause (the old loop paused after 2 strikes, auto-resumed
+        // seconds later, and hammered the limiter forever).
+        for (let rlAttempt = 1; rlAttempt <= 3
+          && (parseInt(res.code ?? 0, 10) === 429 || parseInt(res.code ?? 0, 10) === 403); rlAttempt++) {
+          const waitMs = Math.min(15000, 1500 * (2 ** (rlAttempt - 1)) + Math.floor(Math.random() * 500));
+          logs.push(`⏳ صفحهٔ ${page} با HTTP ${parseInt(res.code, 10)} رد شد — ${Math.round(waitMs / 100) / 10}ث صبر و تلاش مجدد (${rlAttempt}/۳)`);
+          await sleep(waitMs);
+          res = await fetchHtmlForEngine(pageUrl, 20, extractEngine, selectors, cn);
+          if (extractEngine === 'basalam_api' && Object.prototype.hasOwnProperty.call(res, 'basalam_next_url')) {
+            nextUrl = String(res.basalam_next_url ?? '').trim() || null;
+          }
+        }
 
         if (!res.ok) {
           logs.push(`❌ خطا: ${cpSlice(String(res.error ?? 'HTTP error'), 0, 80)}`);
@@ -2990,6 +3012,14 @@ export class ExtractService {
         continue;
       }
       const rSig = extractResumeSig(fresh);
+      // v10.801: a checkpoint parked after repeated zero-progress
+      // resumes stays parked (same signature) until a manual resume
+      // clears the flag in resumePrepare.
+      const blockedMeta = isPlainObject(fresh._extract_auto_blocked) ? fresh._extract_auto_blocked : null;
+      if (blockedMeta && String(blockedMeta.sig ?? '') === rSig) {
+        skipped.push({ key: rk, queue_id: rqId, reason: 'parked_no_progress', tries: parseInt(blockedMeta.tries ?? 0, 10) || 0 });
+        continue;
+      }
       const rMeta = isPlainObject(fresh._extract_resume_meta) ? fresh._extract_resume_meta : {};
       let rTries = parseInt(rMeta.tries ?? 0, 10) || 0;
       const rPrevAt = parseInt(rMeta.at ?? 0, 10) || 0;
@@ -2998,8 +3028,27 @@ export class ExtractService {
       } else {
         rTries = 0;
       }
+      if (rTries >= 8) {
+        // Park: this exact checkpoint produced no progress across
+        // many resumes — stop the work-a-bit/stop-again churn and
+        // surface a clear, manual-action-needed state instead.
+        if (rqId) {
+          await this.updateQueueRow(rqId, (e) => {
+            e.auto_resume_blocked = true;
+            e.auto_resume_blocked_at = now;
+            e.error = 'چندین ادامهٔ خودکار بدون پیشرفت (همان checkpoint) — متوقف شد تا دستی بررسی شود؛ با «ادامه» از صف دوباره می‌شود';
+            return e;
+          });
+        }
+        fresh._extract_auto_blocked = { sig: rSig, at: now, tries: rTries, ver: APP_VERSION };
+        await this.store.saveOneProfile(rk, fresh);
+        skipped.push({ key: rk, queue_id: rqId, reason: 'parked_no_progress', tries: rTries });
+        continue;
+      }
       if (rTries >= tryLimit) {
-        const backoff = Math.min(900, 30 * (2 ** Math.min(5, Math.max(0, rTries - tryLimit))));
+        // v10.801: stronger backoff (was 30s doubling to 15min —
+        // three snappshop profiles re-tripping 429 every minute).
+        const backoff = Math.min(1800, 60 * (2 ** Math.min(5, Math.max(0, rTries - tryLimit + 1))));
         if (now - rPrevAt < backoff) {
           skipped.push({ key: rk, queue_id: rqId, reason: 'backoff', retry_after: backoff - (now - rPrevAt) });
           continue;
@@ -3033,6 +3082,7 @@ export class ExtractService {
     const now = this.now();
     const results = [];
     let stateDirty = false;
+    const queueForPeriodic = ((await this.readQueue().catch(() => ({ entries: [] }))).entries || []);
     for (const [key, profile] of Object.entries(profiles)) {
       if (!isPlainObject(profile)) continue;
       const syncCfg = isPlainObject(profile.syncConfig) ? profile.syncConfig : {};
@@ -3052,6 +3102,21 @@ export class ExtractService {
       if (interval > 0 && now - lastRun < interval) {
         results.push({ profile_key: key, status: 'not_due', remaining: interval - (now - lastRun) });
         continue;
+      }
+      // v10.801: never fresh-start over an existing resumable
+      // checkpoint — auto-resume (already run this tick) owns it.
+      // Parked checkpoints are exempt: the circuit breaker below
+      // throttles their repeated periodic failures.
+      {
+        const cpRow = queueForPeriodic.find((e) => e && e.profile_key === key && queueRowIsActive(e) && !e.auto_resume_blocked);
+        const profBlocked = isPlainObject(profile._extract_auto_blocked);
+        const hasCheckpoint = (Boolean(cpRow)
+          || Boolean(profile._extract_resume_needed || profile._extract_list_incomplete
+            || ['list', 'detail', 'stopped'].includes(String(profile._extract_stage ?? '')))) && !profBlocked;
+        if (hasCheckpoint) {
+          results.push({ profile_key: key, status: 'checkpoint_active', queue_id: cpRow?.id ?? '' });
+          continue;
+        }
       }
       state[syncKey] = { ...(isPlainObject(state[syncKey]) ? state[syncKey] : {}), lastRun: now, status: 'running_extract' };
       stateDirty = true;

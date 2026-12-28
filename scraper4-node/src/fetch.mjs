@@ -1255,7 +1255,9 @@ async function snappshopApiRequest(method, path, bodyObj, timeoutSec = 25) {
   });
   let token = await snappshopGuestToken(timeoutSec);
   let r = await doFetch(token);
-  if (r.code === 401) {
+  // v10.801: 403/429 can also be token-bound on apix — one fresh
+  // guest token retry before surfacing the failure upstream.
+  if (r.code === 401 || r.code === 403 || r.code === 429) {
     token = await snappshopGuestToken(timeoutSec, true);
     r = await doFetch(token);
   }
