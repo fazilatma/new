@@ -27,7 +27,7 @@ export function sleep(ms) {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, Math.max(0, ms)));
 }
 
-const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+export const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 function decodeBody(buffer, contentType) {
   const buf = Buffer.from(buffer);

@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 
 import { extractPriceNum, normalizeText } from './compat/text.mjs';
-import { sleep } from './fetch.mjs';
+import { sleep, CHROME_UA } from './fetch.mjs';
 import { destAdjustPrice, profileFinalPrice } from './engines.mjs';
 import { effectiveStock, remoteMapLoad, remoteMapStore } from './woo.mjs';
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
@@ -932,7 +932,7 @@ async function bbsSearchPage(offset, size, partition = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
-    const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+    const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json', 'Accept-Language': 'fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7', 'User-Agent': CHROME_UA } });
     const raw = await res.text();
     let body = null;
     try { body = JSON.parse(raw); } catch { body = null; }
@@ -985,41 +985,174 @@ export async function bbsMergeProducts(store, mapped) {
 }
 
 /**
- * Full collector run for the managed profile (used by runExtract):
- * discovers up to maxPages search pages (auto → 200 pages cap 50/page
- * like PHP queue semantics simplified), maps + merges into the profile.
+ * Full collector run for the managed profile (used by runExtract).
+ * v10.803: resumable sweep like the PHP engine — starts from the
+ * persisted offset/partition, merges page-by-page, retries failed
+ * pages with backoff, and advances global -> categories -> price
+ * bands when a partition window exhausts (previously it restarted
+ * at offset 0 every run and broke on the first failed page, so the
+ * catalog never grew past the first few pages). maxPages: explicit
+ * page budget per run; 0 = auto (up to 400 pages per run).
  */
+// ------------------------------------------------------------ v10.803
+// Partition sweep (port of the PHP tick's partition/price-band
+// machine): global window -> per-category windows -> Rial price
+// bands (mid-split when a band still caps). Global bands are only
+// used as a fallback when no categories are known yet (PHP parity).
+const BBS_PRICE_BANDS = [
+  [1, 500000], [500001, 1000000], [1000001, 2000000], [2000001, 3500000],
+  [3500001, 5000000], [5000001, 8000000], [8000001, 15000000],
+  [15000001, 30000000], [30000001, 80000000], [80000001, 250000000],
+  [250000001, 0],
+];
+
+function bbsNormPartition(p) {
+  const o = isPlainObject(p) ? p : {};
+  return {
+    category_id: Math.max(0, parseInt(o.category_id ?? 0, 10) || 0),
+    keyword: String(o.keyword ?? ''),
+    min_price: Math.max(0, parseInt(o.min_price ?? 0, 10) || 0),
+    max_price: Math.max(0, parseInt(o.max_price ?? 0, 10) || 0),
+  };
+}
+
+function bbsRowCategoryId(row) {
+  const c = isPlainObject(row?.category) ? row.category : null;
+  const id = parseInt(c?.id ?? row?.category_id ?? row?.cat_id ?? 0, 10) || 0;
+  return id > 0 ? id : 0;
+}
+
+function bbsCollectCategories(state, rows) {
+  if (!Array.isArray(state.partition_categories)) state.partition_categories = [];
+  for (const row of rows) {
+    const cid = bbsRowCategoryId(row);
+    if (cid > 0 && !state.partition_categories.includes(cid)) state.partition_categories.push(cid);
+  }
+}
+
+/**
+ * Advance to the next partition after the current window exhausted.
+ * `capped` = the 10k window cut us off (more items exist beyond).
+ * Returns 'next' (state.partition/offset updated) or 'done' (full
+ * cycle finished; state rewound to the global partition).
+ */
+function bbsAdvancePartition(state, capped) {
+  if (!Array.isArray(state.partition_categories)) state.partition_categories = [];
+  if (!Array.isArray(state.price_subqueue)) state.price_subqueue = [];
+  const cur = bbsNormPartition(state.partition);
+  const hasBand = cur.min_price > 0 || cur.max_price > 0;
+  if (capped && !hasBand && (cur.category_id > 0 || state.partition_categories.length === 0)) {
+    for (const [lo, hi] of BBS_PRICE_BANDS) {
+      state.price_subqueue.push({
+        category_id: cur.category_id, keyword: cur.keyword, min_price: lo, max_price: hi,
+      });
+    }
+  } else if (capped && hasBand && cur.max_price > cur.min_price && (cur.max_price - cur.min_price) >= 1000) {
+    const mid = Math.floor((cur.min_price + cur.max_price) / 2);
+    state.price_subqueue.unshift({
+      category_id: cur.category_id, keyword: cur.keyword, min_price: mid + 1, max_price: cur.max_price,
+    });
+    state.price_subqueue.unshift({
+      category_id: cur.category_id, keyword: cur.keyword, min_price: cur.min_price, max_price: mid,
+    });
+  }
+  if (state.price_subqueue.length) {
+    state.partition = bbsNormPartition(state.price_subqueue.shift());
+    state.offset = 0;
+    return 'next';
+  }
+  const pi = parseInt(state.partition_index ?? -1, 10);
+  let idx = Number.isFinite(pi) ? pi : -1;
+  idx++;
+  if (idx < state.partition_categories.length) {
+    state.partition_index = idx;
+    state.partition = {
+      category_id: state.partition_categories[idx], keyword: '', min_price: 0, max_price: 0,
+    };
+    state.offset = 0;
+    return 'next';
+  }
+  state.partition_index = -1;
+  state.partition = bbsNormPartition(null);
+  state.price_subqueue = [];
+  state.offset = 0;
+  return 'done';
+}
+
 export async function bbsExtract(store, cn, profile, { maxPages = 5, log = null } = {}) {
   const size = 50;
   const autoMode = !(maxPages > 0);
-  const pageCap = autoMode ? 200 : Math.max(1, maxPages);
+  const pageCap = autoMode ? 400 : Math.max(1, maxPages);
+  const customDelays = Array.isArray(cn?.bbs_retry_delays_ms) && cn.bbs_retry_delays_ms.length > 0;
+  const retryDelays = customDelays ? cn.bbs_retry_delays_ms : [1500, 3000, 6000];
   const products = {};
-  let pages = 0;
-  let offset = 0;
   const seenIds = new Set();
+  let pages = 0;
+  const state = await bbsLoadState(store);
+  state.partition = bbsNormPartition(state.partition);
+  if (!Array.isArray(state.partition_categories)) state.partition_categories = [];
+  if (!Array.isArray(state.price_subqueue)) state.price_subqueue = [];
+  if (!Number.isFinite(parseInt(state.partition_index ?? -1, 10))) state.partition_index = -1;
+  let offset = Math.max(0, parseInt(state.offset ?? 0, 10) || 0);
+  const saveState = async () => { try { await bbsSaveState(store, state); } catch { /* ignore */ } };
   for (let page = 0; page < pageCap; page++) {
-    const r = await bbsSearchPage(offset, size, {});
+    if (offset >= 10000) offset = Math.max(0, 10000 - size);
+    if (offset + size > 10000) offset = Math.max(0, 10000 - size);
+    let r = null;
+    let attempt = 0;
+    for (;;) {
+      r = await bbsSearchPage(offset, size, state.partition);
+      const retryable = !r.ok && (r.code === 429 || r.code === 0 || r.code >= 500);
+      if (!retryable || attempt >= retryDelays.length) break;
+      const base = parseInt(retryDelays[Math.min(attempt, retryDelays.length - 1)], 10) || 0;
+      const wait = r.code === 429 ? (customDelays ? base * 2 : Math.max(base * 2, 3000)) : base;
+      if (log) log(`⏳ صفحهٔ پرفروش‌ها از offset ${offset} با HTTP ${r.code} رد شد — ${Math.round(wait / 100) / 10}ث صبر و تلاش مجدد`);
+      if (wait > 0) await sleep(wait);
+      attempt++;
+    }
     if (!r.ok) {
-      if (r.code === 404 && offset >= 9900) break;
-      if (pages === 0) return { ok: false, error: r.error || 'خطای دریافت پرفروش‌ها', products: {} };
+      state.offset = offset;
+      state.last_error = r.error || 'خطای دریافت پرفروش‌ها';
+      await saveState();
+      if (pages === 0) return { ok: false, error: state.last_error, products: {} };
       break;
     }
     const rows = bbsRowsOf(r.body);
+    bbsCollectCategories(state, rows);
+    const mappedPage = [];
     let fresh = 0;
     for (const row of rows) {
       const mapped = bbsMapSearchRow(row);
       if (!mapped || seenIds.has(mapped.basalam_product_id)) continue;
       seenIds.add(mapped.basalam_product_id);
       products[mapped.key] = mapped;
+      mappedPage.push(mapped);
       fresh++;
+    }
+    if (mappedPage.length) {
+      try { await bbsMergeProducts(store, mappedPage); } catch { /* caller merge is the backstop */ }
     }
     pages++;
     if (log) log(`📄 صفحهٔ پرفروش‌ها ${page + 1}: +${fresh} محصول (کل: ${Object.keys(products).length})`);
     offset += rows.length;
     const total = parseInt(r.body?.meta?.count ?? r.body?.count ?? 0, 10) || 0;
-    if (!rows.length || (total > 0 && offset >= total) || offset >= 9999) break;
-    if (fresh === 0 && rows.length > 0 && page > 2) break;
+    const exhausted = !rows.length || (total > 0 && offset >= total) || offset >= 9999;
+    state.offset = offset;
+    state.last_error = '';
+    if (exhausted) {
+      const capped = total >= 9999 || offset >= 9999;
+      const adv = bbsAdvancePartition(state, capped);
+      state.offset = 0;
+      offset = 0;
+      await saveState();
+      if (adv === 'done') break;
+      continue;
+    }
+    await saveState();
+    if (page + 1 < pageCap) await sleep(250);
   }
+  state.offset = offset;
+  await saveState();
   return { ok: true, products, pages };
 }
 
@@ -1059,7 +1192,7 @@ export async function bbsTick(store, cn, source = 'cron', force = false) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 10000);
       try {
-        const res = await fetch(`https://services.basalam.com/web/v1/order-processing/orders-calculate-stats?product_id=${id}&resource_count=number-of-sales-per-product`, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+        const res = await fetch(`https://services.basalam.com/web/v1/order-processing/orders-calculate-stats?product_id=${id}&resource_count=number-of-sales-per-product`, { signal: ctrl.signal, headers: { Accept: 'application/json', 'Accept-Language': 'fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7', 'User-Agent': CHROME_UA } });
         const body = await res.json().catch(() => null);
         const exact = parseInt(body?.data ?? body?.count ?? body?.sales ?? NaN, 10);
         if (res.ok && Number.isFinite(exact)) {
@@ -1081,7 +1214,11 @@ export async function bbsTick(store, cn, source = 'cron', force = false) {
   let offset = Math.max(0, parseInt(state.offset ?? 0, 10) || 0);
   if (offset >= 10000) offset = Math.max(0, 10000 - size);
   if (offset + size > 10000) offset = Math.max(0, 10000 - size);
-  const r = await bbsSearchPage(offset, size, state.partition || {});
+  state.partition = bbsNormPartition(state.partition);
+  if (!Array.isArray(state.partition_categories)) state.partition_categories = [];
+  if (!Array.isArray(state.price_subqueue)) state.price_subqueue = [];
+  if (!Number.isFinite(parseInt(state.partition_index ?? -1, 10))) state.partition_index = -1;
+  const r = await bbsSearchPage(offset, size, state.partition);
   if (!r.ok) {
     if (r.code === 429) state.backoff_until = now + 300;
     state.last_error = r.error || 'Best-seller discovery failed';
@@ -1092,6 +1229,7 @@ export async function bbsTick(store, cn, source = 'cron', force = false) {
   const rows = bbsRowsOf(r.body);
   const fresh = [];
   const mapped = [];
+  if (!Array.isArray(state.partition_categories)) state.partition_categories = [];
   const known = isPlainObject(state.known_ids) ? state.known_ids : {};
   let newThisPage = 0;
   for (const row of rows) {
@@ -1101,6 +1239,7 @@ export async function bbsTick(store, cn, source = 'cron', force = false) {
     mapped.push(m);
     if (!known[String(m.basalam_product_id)]) newThisPage++;
     known[String(m.basalam_product_id)] = now;
+    { const cid = bbsRowCategoryId(row); if (cid > 0 && !state.partition_categories.includes(cid)) state.partition_categories.push(cid); }
   }
   state.known_ids = known;
   if (mapped.length) {
@@ -1116,10 +1255,14 @@ export async function bbsTick(store, cn, source = 'cron', force = false) {
   state.verify_queue = [...pending.values()];
   state.pages_scanned = (parseInt(state.pages_scanned ?? 0, 10) || 0) + 1;
   state.products_discovered = (parseInt(state.products_discovered ?? 0, 10) || 0) + newThisPage;
-  state.offset = rows.length ? offset + rows.length : 0;
+  state.offset = offset + rows.length;
   const total = parseInt(r.body?.meta?.count ?? r.body?.count ?? 0, 10) || 0;
   state.reported_total = total;
+  // v10.803: advance through partitions (global -> categories ->
+  // price bands) like PHP instead of rewinding to offset 0 forever.
   if (!rows.length || (total > 0 && state.offset >= total) || state.offset >= 9999) {
+    const capped = total >= 9999 || state.offset >= 9999;
+    bbsAdvancePartition(state, capped);
     state.offset = 0;
   }
   state.last_error = '';
@@ -1151,6 +1294,9 @@ export async function bbsStatus(store) {
     saved_count: parseInt(state.saved_count ?? 0, 10) || 0,
     verify_pending: Array.isArray(state.verify_queue) ? state.verify_queue.length : 0,
     offset: parseInt(state.offset ?? 0, 10) || 0,
+    partition: isPlainObject(state.partition) ? state.partition : {},
+    partition_categories: Array.isArray(state.partition_categories) ? state.partition_categories.length : 0,
+    partition_index: (Number.isFinite(parseInt(state.partition_index ?? -1, 10)) ? parseInt(state.partition_index ?? -1, 10) : -1),
     reported_total: parseInt(state.reported_total ?? 0, 10) || 0,
     last_error: String(state.last_error ?? ''),
     last_action: String(state.last_action ?? ''),
