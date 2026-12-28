@@ -592,3 +592,110 @@ test('v10.785: internal scheduler resumes a checkpointed profile without any pol
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// ------------------------------------------------------------ v10.786
+
+test('v10.786: stale whole-map save cannot delete profiles added since its snapshot (salvage)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-guard-salvage-'));
+  try {
+    const st = createStore(dir);
+    await st.saveProfilesGuarded({
+      aaa: { url: 'https://a.example/', updated_at: 100, products: [] },
+      bbb: { url: 'https://b.example/', updated_at: 100, products: [] },
+    });
+    // A writer holding a stale snapshot (missing bbb, older aaa) saves
+    // with the legacy allowDelete flag — bbb must survive regardless.
+    const res = await st.saveProfilesGuarded({
+      aaa: { url: 'https://a.example/', updated_at: 90, products: [['p1', { key: 'p1', title: 'stale product' }]] },
+    }, { allowDelete: true });
+    assert.equal(res.ok, true);
+    const after = await st.loadProfiles();
+    assert.ok(after.bbb, 'bbb must survive a stale snapshot save');
+    // On-disk aaa (stamp 100) is newer than the stale copy (90) -> kept.
+    assert.equal(after.aaa.updated_at, 100);
+    assert.equal(after.aaa.products.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('v10.786: newer incoming profile wins the freshness merge', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-guard-fresh-'));
+  try {
+    const st = createStore(dir);
+    await st.saveProfilesGuarded({
+      aaa: { url: 'https://a.example/', updated_at: 100, products: [] },
+    });
+    const res = await st.saveProfilesGuarded({
+      aaa: { url: 'https://a.example/', updated_at: 200, products: [['p1', { key: 'p1', title: 'fresh product' }]] },
+    });
+    assert.equal(res.ok, true);
+    const after = await st.loadProfiles();
+    assert.equal(after.aaa.updated_at, 200);
+    assert.equal(after.aaa.products.length, 1);
+    assert.equal(after.aaa.products[0][1].title, 'fresh product');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('v10.786: empty overwrite refused; tombstoned profile is not resurrected by stale saves', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-guard-tomb-'));
+  try {
+    const st = createStore(dir);
+    await st.saveProfilesGuarded({
+      keep: { url: 'https://keep.example/', updated_at: 100, products: [] },
+      gone: { url: 'https://gone.example/', updated_at: 100, products: [] },
+    });
+    // Explicit delete (tombstone-first, like the delete_profile endpoint):
+    await st.markProfileDeleted('gone', 'https://gone.example/');
+    const delRes = await st.saveProfilesGuarded({
+      keep: { url: 'https://keep.example/', updated_at: 100, products: [] },
+    }, { deletedKeys: ['gone'] });
+    assert.equal(delRes.ok, true);
+    let after = await st.loadProfiles();
+    assert.ok(after.keep);
+    assert.equal(after.gone, undefined);
+    // A stale snapshot still containing 'gone' must not resurrect it:
+    const res2 = await st.saveProfilesGuarded({
+      keep: { url: 'https://keep.example/', updated_at: 100, products: [] },
+      gone: { url: 'https://gone.example/', updated_at: 100, products: [] },
+    }, { allowDelete: true });
+    assert.equal(res2.ok, true);
+    after = await st.loadProfiles();
+    assert.equal(after.gone, undefined);
+    // Empty overwrite refused even with the legacy allowDelete flag:
+    const res3 = await st.saveProfilesGuarded({}, { allowDelete: true });
+    assert.equal(res3.ok, false);
+    assert.equal(res3.error, 'empty_overwrite_refused');
+    after = await st.loadProfiles();
+    assert.ok(after.keep);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('v10.786: saveOneProfile inside withProfilesWriteLock does not deadlock', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-guard-lock-'));
+  try {
+    const st = createStore(dir);
+    const work = st.withProfilesWriteLock(async () => {
+      const r = await st.saveOneProfile('lk1', { url: 'https://lk.example/', updated_at: 5, products: [] });
+      assert.equal(r.ok, true);
+      return st.saveProfilesGuarded({
+        lk1: { url: 'https://lk.example/', updated_at: 6, products: [] },
+        lk2: { url: 'https://lk2.example/', updated_at: 6, products: [] },
+      });
+    });
+    const res = await Promise.race([
+      work,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('deadlock suspected')), 5000)),
+    ]);
+    assert.equal(res.ok, true);
+    const after = await st.loadProfiles();
+    assert.ok(after.lk1);
+    assert.ok(after.lk2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

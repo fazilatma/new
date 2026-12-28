@@ -867,7 +867,7 @@ export async function bbsEnsureManagedProfile(store) {
     updatedAt: now,
     settingsUpdatedAt: now,
   };
-  await store.withLock('profiles.json', async () => {
+  await store.withProfilesWriteLock( async () => {
     const all = await store.loadProfiles();
     if (!isPlainObject(all[key]) && !(await store.isProfileDeleted(key))) {
       all[key] = profile;
@@ -954,7 +954,7 @@ async function bbsMergeProducts(store, mapped) {
   const key = basalamBestSellersProfileKey();
   let saved = 0;
   let catalogCount = 0;
-  await store.withLock('profiles.json', async () => {
+  await store.withProfilesWriteLock( async () => {
     const profiles = await store.loadProfiles();
     const prof = isPlainObject(profiles[key]) ? profiles[key] : null;
     if (!prof) return;

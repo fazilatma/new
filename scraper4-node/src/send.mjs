@@ -1122,7 +1122,7 @@ export function createSendService(store, extractService, deps = {}) {
 
     async profileRetirePendingWrite(profileKey, items) {
       if (!profileKey) return;
-      await store.withLock('profiles.json', async () => {
+      await store.withProfilesWriteLock( async () => {
         const profiles = await store.loadProfiles();
         const prof = profiles[profileKey];
         if (!isPlainObject(prof)) return;

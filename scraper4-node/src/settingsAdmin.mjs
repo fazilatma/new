@@ -29,7 +29,7 @@ import { saveConnections as saveConnectionsAction } from './connections.mjs';
 import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORTED_ADAPTERS, STANDALONE_ORDERS_FILE } from './storefront.mjs';
 import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.785';
+const LEGACY_VERSION = '10.786';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
@@ -694,6 +694,7 @@ async function backupRestoreBundle(store, bundle, only = [], sections = []) {
       }
       const wr = await store.writeJson('profiles.json', decoded).catch((e) => ({ ok: false, error: String(e?.message || e) }));
       if (wr && wr.ok !== false) {
+        await store.refreshProfileSummaryCache(store.normalizeProfilesMap(decoded)).catch(() => {});
         profileCount = Object.keys(decoded).length;
         profileTombstonesCleared = 0;
         done.push(safe);

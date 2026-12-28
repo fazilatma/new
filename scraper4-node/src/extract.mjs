@@ -43,13 +43,13 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.785';
+export const APP_VERSION = '10.786';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
 const WORKER_QUEUE_FILE = 'worker_queue.json';
 const STOP_FILE = 'extract_stop_signal.json';
-// Auto page mode (profile pages = 0 / unset, v10.785+): effectively
+// Auto page mode (profile pages = 0 / unset, v10.786+): effectively
 // unlimited. The list loop still ends at natural stops — API-reported
 // total pages, missing Basalam cursor, HTTP 404/410, empty-page streak,
 // or the list time budget (with checkpoint resume).
@@ -532,7 +532,7 @@ export class ExtractService {
     }
   }
 
-  /** Lift a stale stop-all signal (v10.785). Explicit user starts call
+  /** Lift a stale stop-all signal (v10.786). Explicit user starts call
    *  this so an old global stop cannot silently cancel every fresh run;
    *  per-row stop flags (stopped_by_user / stop_requested) are untouched. */
   async clearGlobalStopSignal() {
@@ -587,7 +587,7 @@ export class ExtractService {
   /** Apply profile meta fields (never products/order/updatedAt). */
   async applyProfileMeta(pk, meta) {
     if (!pk || !isPlainObject(meta) || !Object.keys(meta).length) return;
-    await this.store.withLock('profiles.json', async () => {
+    await this.store.withProfilesWriteLock( async () => {
       const profiles = await this.store.loadProfiles();
       const one = profiles[pk];
       if (!isPlainObject(one)) return;
@@ -613,7 +613,7 @@ export class ExtractService {
   /** Port of extractCheckpoint(). */
   async extractCheckpoint(pkFinal, allProducts, extra = {}) {
     if (!pkFinal) return;
-    await this.store.withLock('profiles.json', async () => {
+    await this.store.withProfilesWriteLock( async () => {
       const profilesNow = await this.store.loadProfiles();
       const one = profilesNow[pkFinal];
       if (!isPlainObject(one)) return;
@@ -2333,7 +2333,7 @@ export class ExtractService {
       let finalPrevValidCount = Object.keys(prevMap).length;
       let removedItemsF = removedItemsF0;
       let removedCountFinal = removedCountF;
-      await store.withLock('profiles.json', async () => {
+      await store.withProfilesWriteLock( async () => {
         const profilesNow = await store.loadProfiles();
         const profileOnDisk = isPlainObject(profilesNow[pkFinal]) ? profilesNow[pkFinal] : profile;
         const diskValidNow = extractCountValidProducts(Array.isArray(profileOnDisk.products) ? profileOnDisk.products : []);
@@ -2587,7 +2587,7 @@ export class ExtractService {
         // timeout, so this means the runner is stuck). Force-release the
         // slot + pump flag so the checkpoint pause/resume below can act —
         // otherwise `alreadyActive` blocks resumption forever and the
-        // serial pump stays frozen for every other profile too (v10.785).
+        // serial pump stays frozen for every other profile too (v10.786).
         try { console.error(`[extract] force-releasing wedged run queue=${qid} profile=${row.profile_key ?? ''} after ${idle}s without beat`); } catch { /* ignore */ }
         if (this.running && this.running.queueId === qid) this.running = null;
         this._pumping = false;

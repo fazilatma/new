@@ -253,7 +253,7 @@ export async function handleSaveProfile(store, fields) {
   }
 
   // Write under lock: reload, re-resolve key, autosave shrinkage guard, merge.
-  const outcome = await store.withLock('profiles.json', async () => {
+  const outcome = await store.withProfilesWriteLock( async () => {
     let profiles = store.stripDeletedProfiles(await store.loadProfiles());
     key = resolveKey(profiles);
     existingProfile = isPlainObject(profiles[key]) ? profiles[key] : existingProfile;
@@ -445,7 +445,7 @@ export async function handleDuplicateProfile(store, fields) {
   const incProds = !has(fields, 'include_products') || !off(fields.include_products);
   const returnFull = !has(fields, 'return_full') || !off(fields.return_full);
 
-  const outcome = await store.withLock('profiles.json', async () => {
+  const outcome = await store.withProfilesWriteLock( async () => {
     const profiles = store.stripDeletedProfiles(await store.loadProfiles());
     const deletedMap = store.deletedProfileKeySet(await store.loadDeletedProfiles());
     const tombstoned = new Set(Object.keys(deletedMap));
@@ -498,7 +498,7 @@ export async function handleDeleteProfile(store, fields) {
     return { status: 200, payload: { ok: false, error: 'No URL or key' } };
   }
 
-  const outcome = await store.withLock('profiles.json', async () => {
+  const outcome = await store.withProfilesWriteLock( async () => {
     const profiles = await store.loadProfiles();
     let key = '';
     if (keyIn !== '' && Object.prototype.hasOwnProperty.call(profiles, keyIn)) {

@@ -9,8 +9,11 @@
 
 import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { normalizeInputUrl, profileKey } from './compat/urls.mjs';
+
+const profilesWriteContext = new AsyncLocalStorage();
 
 export const COMPACT_FILES = new Set([
   '.s4-user-access.json',
@@ -77,6 +80,14 @@ export class DataStore {
     const run = previous.then(fn, fn);
     this._queues.set(key, run.then(() => {}, () => {}));
     return run;
+  }
+
+  /** profiles.json write lock, re-entrant via AsyncLocalStorage: code
+   *  already holding it (endpoints, extract checkpoints) can call
+   *  saveProfilesGuarded/saveOneProfile without deadlocking (v10.786). */
+  withProfilesWriteLock(fn) {
+    if (profilesWriteContext.getStore()) return fn();
+    return this.withLock('profiles.json', () => profilesWriteContext.run(true, fn));
   }
 
   async readJson(name, fallback) {
@@ -309,41 +320,60 @@ export class DataStore {
    * any on-disk profiles missing from the incoming map (salvage).
    * Returns {ok} — ok:false mirrors the PHP `false` return.
    */
-  async saveProfilesGuarded(profiles, { allowDelete = false } = {}) {
-    let next = isPlainObject(profiles) ? { ...profiles } : {};
-    if (!allowDelete) {
+  async saveProfilesGuarded(profiles, { allowDelete = false, deletedKeys = null } = {}) {
+    // v10.786 hardening: the guards below ALWAYS run. `allowDelete` is
+    // accepted for call-site compatibility but no longer disables them.
+    // In the long-running Node server, writers holding a stale whole-map
+    // snapshot (long extract/AI runs) used to wipe profiles changed
+    // since their load. Deletions are explicit only now: tombstones
+    // (markProfileDeleted) or the deletedKeys option. Absence from a
+    // snapshot is never treated as a deletion.
+    void allowDelete;
+    const explicitDeleted = new Set(
+      (Array.isArray(deletedKeys) ? deletedKeys : []).map((k) => String(k ?? '')).filter((k) => k !== ''),
+    );
+    return this.withProfilesWriteLock(async () => {
       const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles());
       this._deletedCache = deleted;
-      next = this.stripDeletedProfiles(next, deleted);
-    }
-    if (!allowDelete) {
-      const onDiskRaw = await this.readJsonRaw('profiles.json');
-      const onDiskMap = this.normalizeProfilesMap(onDiskRaw);
-      if (Object.keys(onDiskMap).length) {
-        const deleted = this.deletedProfileKeySet(await this.loadDeletedProfiles());
-        const onDisk = this.stripDeletedProfiles(onDiskMap, deleted);
-        if (!Object.keys(next).length && Object.keys(onDisk).length) {
-          return { ok: false, error: 'empty_overwrite_refused' };
-        }
-        if (Object.keys(onDisk).length > Object.keys(next).length && Object.keys(next).length > 0) {
-          for (const [key, value] of Object.entries(onDisk)) {
-            if (!Object.prototype.hasOwnProperty.call(next, key)) next[key] = value;
-          }
+      const isGone = (k) => deleted[k] !== undefined || explicitDeleted.has(k);
+      let next = isPlainObject(profiles) ? { ...profiles } : {};
+      for (const k of Object.keys(next)) if (isGone(k)) delete next[k];
+      const onDiskMap = this.normalizeProfilesMap(await this.readJsonRaw('profiles.json'));
+      const onDisk = {};
+      for (const [k, v] of Object.entries(onDiskMap)) {
+        if (!isGone(k)) onDisk[k] = v;
+      }
+      if (!Object.keys(next).length && Object.keys(onDisk).length) {
+        return { ok: false, error: 'empty_overwrite_refused' };
+      }
+      // Salvage: on-disk profiles missing from the incoming snapshot survive.
+      for (const [k, v] of Object.entries(onDisk)) {
+        if (!Object.prototype.hasOwnProperty.call(next, k)) next[k] = v;
+      }
+      // Freshness: when both sides have the profile, keep the newer stamp
+      // (updated_at / updatedAt); ties keep the incoming copy.
+      const stampOf = (p) => (isPlainObject(p)
+        ? Math.max(parseInt(p.updated_at, 10) || 0, parseInt(p.updatedAt, 10) || 0)
+        : 0);
+      for (const k of Object.keys(next)) {
+        const diskProfile = onDisk[k];
+        if (isPlainObject(diskProfile) && stampOf(diskProfile) > stampOf(next[k])) {
+          next[k] = diskProfile;
         }
       }
-    }
-    const res = await this.writeJson('profiles.json', next);
-    if (res.ok) {
-      try { await this.refreshProfileSummaryCache(next); } catch { /* best effort */ }
-    }
-    return res;
+      const res = await this.writeJson('profiles.json', next);
+      if (res.ok) {
+        try { await this.refreshProfileSummaryCache(next); } catch { /* best effort */ }
+      }
+      return res;
+    });
   }
 
   /** Port of saveOneProfileAtomic(). */
   async saveOneProfile(key, profile) {
     if (!key) return { ok: false, error: 'empty_key' };
     if (await this.isProfileDeleted(key)) return { ok: false, error: 'tombstoned' };
-    return this.withLock('profiles.json', async () => {
+    return this.withProfilesWriteLock(async () => {
       if (await this.isProfileDeleted(key)) return { ok: false, error: 'tombstoned' };
       const all = await this.loadProfiles();
       all[key] = profile;

@@ -57,7 +57,7 @@ import { parseHtml, queryAllCss, queryFirstCss, queryInside, queryInsideFirst, t
 import { notifPrereq } from './notify.mjs';
 import { extractPrice } from './compat/text.mjs';
 
-export const LEGACY_VERSION = '10.785.0';
+export const LEGACY_VERSION = '10.786.0';
 const DEDUP_PROGRESS_FILE = 'dedup_progress.json';
 const DEDUP_RESULT_FILE = 'dedup_result.json';
 const DEDUP_STOP_FILE = 'dedup_stop.json';
@@ -912,7 +912,7 @@ async function aicontentRun(svc, opts = {}) {
     }
   }
   // persist profiles (products are objects referenced in profile; save all)
-  try { await svc.store.saveProfiles(profiles); } catch { /* ignore */ }
+  try { await svc.store.saveProfilesGuarded(profiles); } catch { /* ignore */ }
   await svc.store.writeJson(AICONTENT_ITEMS_FILE, detailItems).catch(() => {});
   const stopped = await svc.stopRequested(AICONTENT_STOP_FILE);
   progress.running = false; progress.done = true; progress.stopped = stopped;
@@ -3042,7 +3042,7 @@ async function photoFixRun(svc, cn, opts = {}, cp = null) {
       fixed++;
     }
   }
-  try { await svc.store.saveProfiles(profiles); } catch { /* ignore */ }
+  try { await svc.store.saveProfilesGuarded(profiles); } catch { /* ignore */ }
   const stopped = await svc.stopRequested(PHOTOFIX_STOP_FILE);
   progress.running = false; progress.done = true; progress.stopped = stopped;
   progress.scanned = scanned; progress.missing = missing; progress.matched = matched;
@@ -3764,7 +3764,7 @@ async function explorerApproveBulk(svc, vendorIds) {
     });
   }
   if (created > 0) {
-    try { await svc.store.saveProfiles(profiles); }
+    try { await svc.store.saveProfilesGuarded(profiles); }
     catch { return { ok: false, error: 'profile_write_failed', results }; }
   }
   explorerAssignMissingCodes(d, await allProfiles(svc).catch(() => profiles), ownIds);

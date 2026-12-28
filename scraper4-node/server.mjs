@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.785).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.786).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -87,7 +87,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.785';
+export const LEGACY_VERSION = '10.786';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
@@ -756,7 +756,7 @@ export function createServer(options = {}) {
   server.notifierService = notifier;
   server.aiService = ai;
   server.store = store;
-  // Internal extract scheduler (v10.785): the Node server must keep
+  // Internal extract scheduler (v10.786): the Node server must keep
   // paused/stalled extractions moving without a browser tab polling or
   // an external cron hitting ?cron_run. autoResume('cron') resumes
   // checkpointed profiles and force-releases wedged runs; periodic
@@ -781,7 +781,7 @@ if (isMain) {
   const host = process.env.HOST || '0.0.0.0';
   const dataDir = process.env.S4_DATA_DIR || HERE;
   const server = createServer({ dataDir });
-  // One-time v10.785 migration: legacy default pages=10 -> unlimited (0).
+  // One-time v10.786 migration: legacy default pages=10 -> unlimited (0).
   await server.store.migrateLegacyDefaultPagesOnce().catch((err) => {
     console.error('pages migration failed:', err?.message || err);
   });
