@@ -199,5 +199,5 @@ test('v10.801 static guards: apix 403/429 token retry, pause floor, park + check
   assert.ok(extractSrc.includes('parked_no_progress'), 'park logic present');
   assert.ok(extractSrc.includes('checkpoint_active'), 'periodic checkpoint skip present');
   assert.ok(extractSrc.includes('_extract_auto_blocked'), 'park flag wired');
-  assert.match(html, /\{v:'10\.804'/);
+  assert.match(html, /\{v:'10\.805'/);
 });

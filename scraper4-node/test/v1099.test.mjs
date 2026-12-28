@@ -179,5 +179,5 @@ test('v10.799 static guards: stream_stop route + stop button + no abort-on-close
   assert.ok(listSeg.includes('persistStreamDetached'), 'detached persist wired');
   assert.match(srvSrc, /stream_stop/);
   assert.ok(html.includes("stream_stop=1&url="), 'stop button sends stream_stop');
-  assert.match(html, /\{v:'10\.804'/);
+  assert.match(html, /\{v:'10\.805'/);
 });

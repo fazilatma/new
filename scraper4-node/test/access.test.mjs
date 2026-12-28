@@ -329,7 +329,7 @@ test('procurement capabilities: members allowed, anonymous gets 401', async () =
   memberCookie = login.cookiePair;
   const caps = await req('/?procurement_eligibility_api=capabilities', { cookie: memberCookie });
   assert.equal(caps.status, 200);
-  assert.equal(caps.json.version, '10.804');
+  assert.equal(caps.json.version, '10.805');
   assert.equal(caps.json.research_action, 'research');
   assert.equal(caps.json.default_basalam_commission_pct, 15);
 });

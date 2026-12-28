@@ -1272,7 +1272,7 @@ function snapBookkeepFailure(code, isPdp, edgeIp, isLastPop) {
   const st = SNAP_APIX_STATE;
   const key = edgeIp || 'default_dns';
   const now = Date.now();
-  if (code === 429) {
+  if (code === 429 || code === 425) {
     st.popCooldown.set(key, now + 150000);
     st.total429++;
     st.gapBoostUntil = now + 300000;
@@ -1387,7 +1387,7 @@ async function snappshopGuestToken(timeoutSec = 20, force = false) {
           return tok;
         }
       }
-      if (r.code === 429) snapBookkeepFailure(429, false, edgeIp, false);
+      if (r.code === 429 || r.code === 425) snapBookkeepFailure(r.code, false, edgeIp, false);
       lastErr = r.error || `HTTP ${r.code}`;
     }
     throw new Error(lastErr || 'snappshop guest token failed');
@@ -1430,7 +1430,7 @@ async function snappshopApiRequest(method, path, bodyObj, timeoutSec = 25) {
     let r = await doFetch(token);
     // v10.801: 403/429 can also be token-bound on apix — one fresh
     // guest token retry before surfacing the failure upstream.
-    if (r.code === 401 || r.code === 403 || r.code === 429) {
+    if (r.code === 401 || r.code === 403 || r.code === 429 || r.code === 425) {
       token = await snappshopGuestToken(timeoutSec, true);
       r = await doFetch(token);
     }
@@ -1470,10 +1470,10 @@ async function snappshopApiRequest(method, path, bodyObj, timeoutSec = 25) {
     }
     snapBookkeepFailure(r.code, isPdp, edgeIp, isLastPop);
     if (r.code === 404 || r.code === 400 || r.code === 422) return r;
-    // 429 (PLP+PDP) / 403 / 5xx / network: immediate failover to the
+    // 429/425 (PLP+PDP) / 403 / 5xx / network: immediate failover to the
     // next healthy edge — no sleep (PHP parity); the per-edge
     // cooldown + PDP streak silence govern subsequent calls.
-    if (r.code === 429 || r.code === 403 || r.code === 0 || r.code >= 500) continue;
+    if (r.code === 429 || r.code === 425 || r.code === 403 || r.code === 0 || r.code >= 500) continue;
     return r;
   }
   return last || { ok: false, code: 0, url: '', text: '', error: 'snappshop_api_no_attempt' };

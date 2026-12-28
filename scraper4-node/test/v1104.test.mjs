@@ -166,5 +166,5 @@ test('v10.804 static guards', async () => {
   assert.ok(storeSrc.includes('_lastWriteError'), 'write error recording present');
   assert.ok(serverSrc.includes("join(hereDir, 'profiles-seed.json')"), 'seed copied into managed data dirs at boot');
   assert.ok(extractSrc.includes('void this.writeProgress'), 'BBS heartbeat present');
-  assert.match(html, /\{v:'10\.804'/);
+  assert.match(html, /\{v:'10\.805'/);
 });

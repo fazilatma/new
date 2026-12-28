@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.804</span>
+        onclick="toggleSettingsPanel()">v10.805</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.804</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.805</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -13276,7 +13276,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.804';
+const S4_LOADED_VERSION='10.805';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13349,6 +13349,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.805', t:'🔁 خطای 425 اپیکس هم مثل 429 مدیریت می‌شود: failover لبه، cooldown و retry روی همان صفحه', items:[
+    '🔁 HTTP 425 (Too Early) یکی از سیگنال‌های محدودیت CDN صوتون است و در نسخهٔ PHP transient شناخته می‌شود (تلاش مجدد بعد از ۱۰ ثانیه، در برابر ۳۰ ثانیه برای 429)، ولی Node آن را خطای قطعی می‌دانست: نه چرخش بین لبه‌ها، نه cooldown، نه تلاش مجدد روی همان صفحه — در نتیجه دو صفحهٔ 425 پشت سرهم اجرا را زودهنگام می‌بست و ردیف با خطای 425 تمام می‌شد. حالا 425 دقیقاً مثل 429 رفتار می‌کند (cooldown ‏۱۵۰ ثانیه‌ای هر لبه + failover فوری روی لبهٔ بعدی + gap boost + سکوت PDP بعد از تکرار)، در مسیر توکن مهمان هم روی لبه‌ها می‌چرخد، و حلقهٔ استخراج روی همان صفحه با صبر پلکانی دوباره تلاش می‌کند (408 هم به همین retry اضافه شد).'
+  ]},
   {v:'10.804', t:'💾 اصلاح ماندگاری دیتا: پوشهٔ دادهٔ قابل‌نوشتن خودکار، نمایان شدن خطای نوشتن و بازیابی پروفایل‌های پاک‌شده از seed', items:[
     '💾 روی سرور زنده مشخص شد profiles_count از ۱۱ به ۱ رسیده و کالکتور باسلام هم روی offset 9998 قفل شده بود: فایل‌های state کنار کد زندگی می‌کنند، پس یا deploy آن‌ها را پاک می‌کند یا پوشهٔ کد read-only است و همهٔ نوشتن‌ها بی‌صدا fail می‌شوند. حالا پوشهٔ دیتا هنگام بالا آمدن با probe نوشتنی انتخاب می‌شود (به ترتیب S4_DATA_DIR، پوشهٔ اپ، ~/.scraper4-data، /var/tmp، tmp) و اگر از پوشهٔ اپ رد شد، فایل‌های state یک‌بار خودکار به جای جدید کپی می‌شوند. خطای نوشتن دیگر silent نیست: در runtime_health و ops_feedback فیلدهای data_dir/data_source/data_writable/last_write_error را می‌بینید. فایل seed پروفایل‌ها هنگام مهاجرت به پوشهٔ دیتای جدید کپی می‌شود (قبلاً در دیتای managed وجود نداشت و seeder بی‌صدا عبور می‌کرد)، و اگر پروفایل‌ها با deploy پاک شده باشند ولی marker باشد، کانفیگ‌های گمشدهٔ seed (به‌جز tombstoneها) خودکار برمی‌گردند. کالکتور باسلام هم هنگام retry هر صفحه heartbeat می‌فرستد تا watchdog وسط تلاش مجدد صف را pause نکند.'
   ]},
@@ -24985,7 +24988,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.804';
+  const cur='10.805';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'

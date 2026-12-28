@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.804';
+export const APP_VERSION = '10.805';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -1597,12 +1597,12 @@ export class ExtractService {
         const finNote = (finUrl !== '' && finUrl.replace(/\/+$/, '') !== String(pageUrl).replace(/\/+$/, '')) ? `  ← نهایی: ${finUrl}` : '';
         const logs = [`📄 صفحه ${page}: ${res.ok ? '✓' : '✗'} (HTTP ${parseInt(res.code ?? 0, 10) || 0}) — ${pageUrl}${finNote}`];
 
-        // v10.801: ride out rate-limit bursts (429/403) on the same
+        // v10.801: ride out rate-limit bursts (429/403/425/408) on the same
         // page with sleeps — do not count them as strikes toward a
         // pause (the old loop paused after 2 strikes, auto-resumed
         // seconds later, and hammered the limiter forever).
         for (let rlAttempt = 1; rlAttempt <= 3
-          && (parseInt(res.code ?? 0, 10) === 429 || parseInt(res.code ?? 0, 10) === 403); rlAttempt++) {
+          && (parseInt(res.code ?? 0, 10) === 429 || parseInt(res.code ?? 0, 10) === 403 || parseInt(res.code ?? 0, 10) === 425 || parseInt(res.code ?? 0, 10) === 408); rlAttempt++) {
           const waitMs = Math.min(15000, 1500 * (2 ** (rlAttempt - 1)) + Math.floor(Math.random() * 500));
           logs.push(`⏳ صفحهٔ ${page} با HTTP ${parseInt(res.code, 10)} رد شد — ${Math.round(waitMs / 100) / 10}ث صبر و تلاش مجدد (${rlAttempt}/۳)`);
           await sleep(waitMs);
