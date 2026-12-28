@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.798</span>
+        onclick="toggleSettingsPanel()">v10.799</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.798</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.799</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -12957,15 +12957,15 @@ function start(useSel=false){
   es.onerror=()=>{
       if(running){
           if(!streamCompleted){
-              log('⏸ اتصال پیش از پایان آخرین صفحه قطع شد — نتایج قبلی در تب نتایج دست‌نخورده ماند','err');
-              showToast('⏸ استخراج پیش از آخرین صفحه قطع شد — نتایج قبلی دست‌نخورده ماند',true);
+              log('⏸ اتصال قطع شد — استخراج روی سرور ادامه می‌یابد و نتیجه در پروفایل ذخیره می‌شود','err');
+              showToast('⏸ اتصال قطع شد؛ استخراج روی سرور ادامه دارد و نتیجه ذخیره می‌شود',true);
           }
           finish();
       }
   };
 }
 
-function stop(){if(es)es.close();log('⏹ متوقف شد — نتایج قبلی دست‌نخورده باقی ماند','err');showToast('⏹ استخراج متوقف شد — نتایج قبلی دست‌نخورده ماند');finish();}
+function stop(){try{fetch('?stream_stop=1&url='+encodeURIComponent(($('url')&&$('url').value.trim())||''),{keepalive:true}).catch(()=>{});}catch(e){}if(es)es.close();log('⏹ متوقف شد — نتایج قبلی دست‌نخورده باقی ماند','err');showToast('⏹ استخراج متوقف شد — نتایج قبلی دست‌نخورده ماند');finish();}
 function finish(){updateSpeedCard(products.size,0);extractSpeedStartMs=0;running=false;if(es){es.close();es=null;}$('startBtn').classList.remove('hidden');$('startManualBtn').classList.remove('hidden');$('stopBtn').classList.add('hidden');rvRebuildVisible();showLiveComparison();fxBusy($('status'),false);}
 
 function startDetailExtraction(){
@@ -13258,7 +13258,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.798';
+const S4_LOADED_VERSION='10.799';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13331,6 +13331,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.799', t:'🔌 استخراج استریم دیگر با قطع اتصال مرورگر نمی‌میرد (ادامه روی سرور + ذخیرهٔ خودکار نتیجه)', items:[
+    '🔌 بله، اتصال SSE در نود.js می‌تواند نامحدود باز بماند؛ توقف سریع استخراج‌ها از خود SSE نبود، از کد ما بود: مسیر استریم مرورگر (دکمهٔ ▶) استخراج را داخل همان درخواست HTTP اجرا می‌کرد و به‌محض بسته‌شدن سوکت، اجرا را رها می‌کرد. از این نسخه استریم فقط «پنجرهٔ مشاهده» است: اگر اتصال وسط کار قطع شود استخراج روی سرور ادامه می‌یابد و نتیجه (با گارد جلوگیری از کوچک‌شدن کاذب) در پروفایل ذخیره می‌شود. دکمهٔ توقف حالا سیگنال صریح stream_stop می‌فرستد تا اجرا واقعاً متوقف شود. اصلاح سقف صفحات اسنپ‌شاپ (v10.797) هم به مسیر استریم رسید.'
+  ]},
   {v:'10.798', t:'🖱️ رفع گیر «تنظیمات پروفایل ذخیره نشد؛ استخراج شروع نشد» برای پروفایل‌های اسنپ‌شاپ', items:[
     '🖱️ منوی «موتور استخراج» در فرم ادمین گزینهٔ Snappshop API را نداشت؛ موقع باز شدن پروفایل اسنپ‌شاپ موتور پروفایل بی‌صدا به CSS selectors برمی‌گشت و ذخیرهٔ خودکار هم روی پروفایل‌هایی که مهر زمانی نداشتند رد می‌شد، پس دکمهٔ شروع استخراج با پیام «تنظیمات پروفایل ذخیره نشد» متوقف می‌شد. گزینهٔ 🟣 Snappshop API به هر دو منوی موتور اضافه شد؛ پروفایل‌های seed/importشده مهر زمانی می‌گیرند تا ذخیرهٔ خودکار کار کند؛ اگر ذخیرهٔ پیش از شروع ممکن نباشد ولی فرم دست‌نخورده باشد استخراج مستقیم با تنظیمات ذخیره‌شدهٔ سرور شروع می‌شود؛ و سرور هم هنگام ذخیره اجازه نمی‌دهد موتور API پروفایل (اسنپ‌شاپ/دیجی‌کالا/باسلام) توسط فرم قدیمی به selectors تنزل کند.'
   ]},
@@ -24949,7 +24952,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.798';
+  const cur='10.799';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'

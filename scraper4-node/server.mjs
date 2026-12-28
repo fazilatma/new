@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.798).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.799).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -87,7 +87,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.798';
+export const LEGACY_VERSION = '10.799';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
@@ -384,6 +384,10 @@ async function handleStage2Get(store, q, res, extract) {
 // Stage-4/5 GET endpoints: SSE streams, extract pollers, queue admin,
 // stop/resume and the test_selector probe.  Returns true when handled.
 async function handleExtractGet(extract, q, res) {
+  if (q.has('stream_stop')) {
+    sendJson(res, 200, await extract.handleStreamStop(q));
+    return true;
+  }
   if (q.has('stream')) {
     await extract.handleListStream(res, q);
     return true;

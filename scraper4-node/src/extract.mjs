@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.798';
+export const APP_VERSION = '10.799';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -392,6 +392,7 @@ export function makeSseWriter(res) {
 export class ExtractService {
   constructor(store) {
     this.afterExtractHook = null;
+    this._streamStopKeys = new Set(); // v10.799 explicit stop signals for detached stream runs
     this.store = store;
     this.jobs = [];
     this.running = null; // compat mirror of the first runningMap slot {queueId, profileKey, startedAt, beatAt}
@@ -3570,6 +3571,16 @@ export class ExtractService {
 
   // -- SSE: ?stream=1 --------------------------------------------------------------
 
+  /** v10.799: explicit stop for a detached ?stream=1 run (stop button). */
+  async handleStreamStop(query) {
+    const url = normalizeInputUrl(String(query.get('url') ?? ''));
+    if (url) {
+      if (!this._streamStopKeys) this._streamStopKeys = new Set();
+      this._streamStopKeys.add(url);
+    }
+    return { ok: true, url };
+  }
+
   async handleListStream(res, query) {
     const sse = makeSseWriter(res);
     try {
@@ -3601,8 +3612,66 @@ export class ExtractService {
       const emptyLimit = isEmallsUrl(url) ? 5 : 3;
       let stoppedEarly = false;
 
+      // v10.799: the SSE connection is only a window into the run.
+      // A dropped browser connection no longer aborts extraction —
+      // the loop continues in the background and persists its
+      // result into the profile server-side. Only an explicit
+      // ?stream_stop=1 (the stop button) aborts the loop.
+      let streamErrored = false;
+      let maxSnapItemsPerPageS = 0;
+      const streamPkEarly = await (async () => {
+        try {
+          const profs = this.store.stripDeletedProfiles(await this.store.loadProfiles());
+          const pkIn2 = String(query.get('profile_key') ?? '').trim();
+          if (pkIn2 && Object.prototype.hasOwnProperty.call(profs, pkIn2)) return pkIn2;
+          return this.store.profileResolveKey(url, profs) || (url.includes('://') ? profileKey(url) : pkIn2);
+        } catch { return ''; }
+      })();
+      const persistStreamDetached = async () => {
+        try {
+          if (!streamPkEarly || !Object.keys(allProducts).length) return false;
+          const profilesNow = this.store.stripDeletedProfiles(await this.store.loadProfiles());
+          const existing = isPlainObject(profilesNow[streamPkEarly]) ? profilesNow[streamPkEarly] : null;
+          if (!existing) return false;
+          const prevRows = Array.isArray(existing.products) ? existing.products : [];
+          const shrink = extractShouldBlockShrinkage(
+            extractCountValidProducts(prevRows),
+            extractCountValidProducts(allProducts),
+            {
+              stopped_early: stoppedEarly || streamErrored,
+              had_errors: streamErrored,
+              stage: (stoppedEarly || streamErrored) ? 'stream_detached_persist' : 'stream_complete',
+            },
+          );
+          if (shrink.blocked) return false;
+          const prevByKey = {};
+          for (const e of prevRows) {
+            if (Array.isArray(e) && e.length >= 2 && typeof e[0] === 'string') prevByKey[e[0]] = e[1];
+            else if (isPlainObject(e)) prevByKey[String(e.key ?? '')] = e;
+          }
+          const pairs = [];
+          const orderOut = [];
+          for (const [k, p] of Object.entries(allProducts)) {
+            const prev = prevByKey[k];
+            pairs.push([k, prev && isPlainObject(prev) ? extractMergeDetail(p, prev) : p]);
+            orderOut.push(k);
+          }
+          const stamp = nowSec();
+          profilesNow[streamPkEarly] = {
+            ...existing, products: pairs, productsOrder: orderOut,
+            updatedAt: stamp, settingsUpdatedAt: stamp,
+          };
+          const saved = await this.store.saveProfilesGuarded(profilesNow, { allowDelete: true });
+          return Boolean(saved && saved.ok);
+        } catch { return false; }
+      };
+
       for (let page = 1; page <= maxPages; page++) {
-        if (sse.isClosed()) return;
+        if (this._streamStopKeys && this._streamStopKeys.has(url)) {
+          this._streamStopKeys.delete(url);
+          return;
+        }
+        sse.ping();
         let pageUrl;
         if (page === 1) pageUrl = url;
         else if (pagType === 'next_selector' && nextUrl) pageUrl = nextUrl;
@@ -3624,8 +3693,15 @@ export class ExtractService {
             message: `استخراج در صفحهٔ ${page} ناتمام ماند (${r.error || `HTTP ${parseInt(r.code ?? 0, 10) || 0}`}) — نتایج قبلی دست‌نخورده حفظ شد`,
             interrupted: true, page,
           });
-          sse.send('done', []);
-          return;
+          if (!sse.isClosed()) {
+            sse.send('done', []);
+            return;
+          }
+          // v10.799: client already gone — finish in the background
+          // and persist what was collected instead of discarding it.
+          streamErrored = true;
+          stoppedEarly = true;
+          break;
         }
 
         if (page > 1 && Object.keys(allProducts).length > 0
@@ -3657,10 +3733,22 @@ export class ExtractService {
           } else nextUrl = null;
         }
 
-        const apiTotP = Math.max(parseInt(r.snappshop_total_pages ?? 0, 10) || 0, parseInt(r.digikala_total_pages ?? 0, 10) || 0);
+        const snapTotP = parseInt(r.snappshop_total_pages ?? 0, 10) || 0;
+        const snapItemsP = parseInt(r.snappshop_items_count ?? 0, 10) || 0;
+        if (snapItemsP > maxSnapItemsPerPageS) maxSnapItemsPerPageS = snapItemsP;
+        const snapTotalItemsP = parseInt(r.snappshop_pagination_total ?? 0, 10) || 0;
+        let apiTotP = Math.max(snapTotP, parseInt(r.digikala_total_pages ?? 0, 10) || 0);
+        if (snapTotalItemsP > 0 && maxSnapItemsPerPageS > 0) {
+          apiTotP = Math.max(apiTotP, Math.ceil(snapTotalItemsP / maxSnapItemsPerPageS));
+        }
         if (Object.keys(allProducts).length > 0 && apiTotP > 0 && page >= apiTotP) {
-          reachedLast = true;
-          break;
+          const snapSrcP = snapTotP > 0 || snapTotalItemsP > 0;
+          // v10.799: same capped-total probing as the worker loop —
+          // a fresh page at/past the reported total keeps going.
+          if (!(snapSrcP && newCount > 0 && page < maxPages)) {
+            reachedLast = true;
+            break;
+          }
         }
         emptyStreak = newCount === 0 ? emptyStreak + 1 : 0;
         if (page > 1 && newCount === 0) {
@@ -3677,6 +3765,12 @@ export class ExtractService {
       }
 
       if (!reachedLast || !Object.keys(allProducts).length) {
+        if (sse.isClosed() && Object.keys(allProducts).length > 0) {
+          // v10.799: disconnected mid-run — persist partial results
+          // server-side (shrinkage-guarded) instead of losing them.
+          await persistStreamDetached();
+          return;
+        }
         sse.send('error', {
           message: !Object.keys(allProducts).length
             ? 'هیچ محصولی استخراج نشد — نتایج قبلی دست‌نخورده حفظ شد'
@@ -3689,13 +3783,16 @@ export class ExtractService {
 
       // Missing image/price refetch pass.
       let failCount = 0;
-      if (FETCH_MISSING_IMAGES) {
+      if (FETCH_MISSING_IMAGES && !streamErrored) {
         const need = Object.entries(allProducts).filter(([, p]) => (!p.image || !p.price) && p.link);
         const total = need.length;
         if (total > 0) sse.send('fetch_info', { msg: `دریافت تصاویر/قیمت‌های مفقود: ${total} محصول...` });
         let i = 0;
         for (const [key, p] of need) {
-          if (sse.isClosed()) return;
+          if (this._streamStopKeys && this._streamStopKeys.has(url)) {
+            this._streamStopKeys.delete(url);
+            return;
+          }
           i++;
           sse.send('missing_start', { current: i, total, key });
           let fetched = false;
@@ -3759,6 +3856,12 @@ export class ExtractService {
         }
       }
 
+      if (sse.isClosed()) {
+        // v10.799: nobody is listening — save the result server-side
+        // instead of streaming it into the void.
+        await persistStreamDetached();
+        return;
+      }
       sse.send('complete', { total: Object.keys(allProducts).length, products: Object.values(allProducts) });
       sse.send('done', []);
     } finally {
