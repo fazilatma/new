@@ -105,7 +105,7 @@ function bootOf(text) {
 test('inactive storefront: root is the scraper page and sf_auth is gate-blocked', async () => {
   const root = await req('/');
   assert.equal(root.status, 200);
-  assert.match(root.text, /S4_LOADED_VERSION='10\.781'/);
+  assert.match(root.text, /S4_LOADED_VERSION='10\.782'/);
 
   // Inactive: sf_auth is not routed at all; in bootstrap (access-disabled)
   // mode the unknown action falls through to the generic 501 dispatcher.
@@ -130,11 +130,11 @@ test('enabled storefront: root is the vitrine, /admin is the scraper page', asyn
 
   const admin = await req('/admin');
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.781'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.782'/);
 
   const legacy = await req('/index.html');
   assert.equal(legacy.status, 200);
-  assert.match(legacy.text, /S4_LOADED_VERSION='10\.781'/);
+  assert.match(legacy.text, /S4_LOADED_VERSION='10\.782'/);
 
   const detailId = boot.products[0].id;
   const detail = await req('/?product=' + encodeURIComponent(detailId));
@@ -324,7 +324,7 @@ test('staff login through the storefront form redirects to /admin', async () => 
 
   const admin = await req('/admin', { cookie: staffCookie });
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.781'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.782'/);
 
   const anonAdmin = await req('/admin');
   assert.equal(anonAdmin.status, 200);
