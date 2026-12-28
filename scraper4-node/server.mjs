@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.787).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.788).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -87,7 +87,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.787';
+export const LEGACY_VERSION = '10.788';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
@@ -678,7 +678,7 @@ export function createServer(options = {}) {
           return sendJson(res, result.status, result.payload);
         }
         // Task Manager: extraction pool size (PHP top-level
-        // isset($_POST['tasks_extract_concurrency']) check, v10.787).
+        // isset($_POST['tasks_extract_concurrency']) check, v10.788).
         if (fields.tasks_extract_concurrency !== undefined) {
           const n = Math.max(1, Math.min(8, parseInt(fields.tasks_extract_concurrency, 10) || 3));
           const cnNow = await store.loadConnections();
@@ -772,7 +772,7 @@ export function createServer(options = {}) {
   server.notifierService = notifier;
   server.aiService = ai;
   server.store = store;
-  // Internal extract scheduler (v10.787): the Node server must keep
+  // Internal extract scheduler (v10.788): the Node server must keep
   // paused/stalled extractions moving without a browser tab polling or
   // an external cron hitting ?cron_run. autoResume('cron') resumes
   // checkpointed profiles and force-releases wedged runs; periodic
@@ -797,10 +797,35 @@ if (isMain) {
   const host = process.env.HOST || '0.0.0.0';
   const dataDir = process.env.S4_DATA_DIR || HERE;
   const server = createServer({ dataDir });
-  // One-time v10.787 migration: legacy default pages=10 -> unlimited (0).
+  // One-time v10.788 migration: legacy default pages=10 -> unlimited (0).
   await server.store.migrateLegacyDefaultPagesOnce().catch((err) => {
     console.error('pages migration failed:', err?.message || err);
   });
+  // Single-instance guard (v10.788): in-process locks cannot stop a
+  // second node process on the same data dir from clobbering JSON state
+  // (profiles/connections). Refuse to start while a live peer owns the
+  // dir; brief waits cover graceful-restart overlap.
+  let instanceLock = null;
+  let instanceLockBlocked = false;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const lockRes = await server.store.acquireInstanceLock().catch((err) => ({ ok: false, error: String(err?.message || err) }));
+    if (lockRes.ok) { instanceLock = lockRes; break; }
+    if (lockRes.error !== 'instance_lock_held') {
+      console.error(`instance lock unavailable (${lockRes.error}); continuing without it`);
+      break;
+    }
+    instanceLockBlocked = true;
+    if (attempt === 0) console.error('another scraper4-node instance holds this data dir; waiting for it to exit…');
+    await new Promise((r2) => setTimeout(r2, 250));
+  }
+  if (!instanceLock && instanceLockBlocked) {
+    console.error('FATAL: another live scraper4-node instance owns this data dir (server-instance.lock.json). Stop it first — two instances on one data dir corrupt profiles/connections.');
+    process.exit(1);
+  }
+  if (instanceLock) {
+    const releaseInstanceLock = () => { try { unlinkSync(instanceLock.path); } catch { /* ignore */ } };
+    process.on('exit', releaseInstanceLock);
+  }
   server.listen(port, host, () => {
     console.log(`scraper4-node v${LEGACY_VERSION} listening on http://${host}:${port}/ (node ${process.version})`);
     console.log(`data dir: ${dataDir}`);

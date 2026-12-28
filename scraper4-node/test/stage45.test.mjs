@@ -784,3 +784,46 @@ test('v10.787: tasks_extract_concurrency drives parallel backend extracts (and s
     await new Promise((r) => dshop.close(r));
   }
 });
+
+// ------------------------------------------------------------ v10.788
+
+test('v10.788: profiles.json.bak rotates on guarded save and recovery uses it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-bak-'));
+  try {
+    const st = createStore(dir);
+    await st.saveProfilesGuarded({
+      aaa: { url: 'https://a.example/', updated_at: 100, products: [] },
+    });
+    // Main file disappears (deploy mishap, disk hiccup...): recovery
+    // must come from the freshly rotated .bak, never an ancient one.
+    await rm(join(dir, 'profiles.json'));
+    const loaded = await st.loadProfiles();
+    assert.ok(loaded.aaa);
+    assert.equal(loaded.aaa.url, 'https://a.example/');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('v10.788: instance lock refuses a second live holder and takes over stale locks', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 's4-instlock-'));
+  try {
+    const st = createStore(dir);
+    const first = await st.acquireInstanceLock();
+    assert.equal(first.ok, true);
+    const second = await st.acquireInstanceLock();
+    assert.equal(second.ok, false);
+    assert.equal(second.error, 'instance_lock_held');
+    await first.release();
+    const third = await st.acquireInstanceLock();
+    assert.equal(third.ok, true);
+    await third.release();
+    // Stale lock left by a dead process is taken over:
+    await st.writeJson('server-instance.lock.json', { pid: 99999999, started_at: 1 });
+    const fourth = await st.acquireInstanceLock();
+    assert.equal(fourth.ok, true);
+    await fourth.release();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

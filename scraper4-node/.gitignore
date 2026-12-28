@@ -9,6 +9,7 @@ connections.json
 .s4_private/
 profiles.json
 profiles.json.bak
+server-instance.lock.json
 profiles_deleted.json
 storefront_customers.json
 standalone_orders.json

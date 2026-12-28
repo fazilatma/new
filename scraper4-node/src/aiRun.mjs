@@ -57,7 +57,7 @@ import { parseHtml, queryAllCss, queryFirstCss, queryInside, queryInsideFirst, t
 import { notifPrereq } from './notify.mjs';
 import { extractPrice } from './compat/text.mjs';
 
-export const LEGACY_VERSION = '10.787.0';
+export const LEGACY_VERSION = '10.788.0';
 const DEDUP_PROGRESS_FILE = 'dedup_progress.json';
 const DEDUP_RESULT_FILE = 'dedup_result.json';
 const DEDUP_STOP_FILE = 'dedup_stop.json';
@@ -4432,10 +4432,12 @@ export async function handleAiGet(svc, notifier, q, res) {
       return sendJson(res, { ok: true, cleared: key });
     }
     if (has(q, 'tasks_auto_resume_toggle')) {
-      const cn = await store.loadConnections().catch(() => ({}));
       const on = truthy(getParam(q, null, 'on')) || truthy(getParam(q, null, 'enabled'));
-      cn.auto_resume_all_cron = !!on;
-      await store.saveConnections(cn).catch(() => {});
+      await store.withLock('connections.json', async () => {
+        const cn = await store.loadConnections().catch(() => ({}));
+        cn.auto_resume_all_cron = !!on;
+        await store.saveConnections(cn).catch(() => {});
+      });
       return sendJson(res, { ok: true, auto_resume_all_enabled: !!on });
     }
     if (has(q, 'tasks_resume')) {
@@ -5038,7 +5040,6 @@ export async function handleAiPost(svc, notifier, q, fields, res) {
       return sendJson(res, { ok: true, providers: Object.keys(merged).length });
     }
     if (has(q, 'ai_daily_config_save')) {
-      const cn = await store.loadConnections().catch(() => ({}));
       const raw = String(getParam(q, fields, 'json') || getParam(q, fields, 'data') || '');
       // simplified: store the posted daily-test config under ai daily config keys
       const cfg = {
@@ -5047,8 +5048,11 @@ export async function handleAiPost(svc, notifier, q, fields, res) {
         per_provider: clampInt(getParam(q, fields, 'per_provider') || 50, 1, 500, 50),
       };
       if (raw) { try { Object.assign(cfg, JSON.parse(raw) || {}); } catch { /* ignore */ } }
-      cn.ai_daily_test = cfg;
-      await store.saveConnections(cn).catch(() => {});
+      await store.withLock('connections.json', async () => {
+        const cn = await store.loadConnections().catch(() => ({}));
+        cn.ai_daily_test = cfg;
+        await store.saveConnections(cn).catch(() => {});
+      });
       return sendJson(res, { ok: true, cfg });
     }
     if (has(q, 'ai_vote')) {
@@ -5229,15 +5233,19 @@ export async function handleAiPost(svc, notifier, q, fields, res) {
       return sendJson(res, { ok: true, started });
     }
     if (has(q, 'dedup_save_cfg')) {
-      const cn = await store.loadConnections().catch(() => ({}));
       const cfgPatch = {};
       for (const k of ['min_title_len', 'max_title_len', 'price_tolerance_pct', 'same_price_only', 'keep_newest', 'min_similarity']) {
         const v = getParam(q, fields, k);
         if (v !== '') cfgPatch[k] = v;
       }
-      cn.dedup = { ...(isObj(cn.dedup) ? cn.dedup : {}), ...cfgPatch };
-      await store.saveConnections(cn).catch(() => {});
-      return sendJson(res, { ok: true, cfg: dedupCfg(cn) });
+      let cnSaved = {};
+      await store.withLock('connections.json', async () => {
+        const cn = await store.loadConnections().catch(() => ({}));
+        cn.dedup = { ...(isObj(cn.dedup) ? cn.dedup : {}), ...cfgPatch };
+        await store.saveConnections(cn).catch(() => {});
+        cnSaved = cn;
+      });
+      return sendJson(res, { ok: true, cfg: dedupCfg(cnSaved) });
     }
     // --- procurement / explorer POST (key-style)
     if (has(q, 'procurement_api')) {

@@ -21,7 +21,7 @@ import { collectOosRetireItems, mergeRetireItems, profileOrderedProducts } from 
 import { bslChatMsg, bslParcelMsg } from './notify.mjs';
 
 const NOTES_FILE = 'order_notes.json';
-const LEGACY_VERSION = '10.787';
+const LEGACY_VERSION = '10.788';
 
 function nowSec() { return Math.floor(Date.now() / 1000); }
 function cpSlice(s, n) { return [...String(s ?? '')].slice(0, n).join(''); }
@@ -701,24 +701,26 @@ export async function handleSyncGet(svc, notifier, store, q, res) {
     return sendJson(res, 200, { ok: true, routes, ...routes });
   }
   if (has('bsl_chat_routes_save')) {
-    const c = await cn();
-    for (const ch of ['telegram', 'baleh', 'rubika']) {
-      const cfg = isPlainObject(c[ch]) ? { ...c[ch] } : {};
-      const ids = isPlainObject(cfg.chat_ids) ? { ...cfg.chat_ids } : {};
-      const general = q.get(`${ch}_chat_id`) || q.get(`${ch}_general_chat_id`);
-      if (general !== null && general !== '') cfg.chat_id = general;
-      const conv = q.get(`${ch}_conversations_chat_id`) || q.get(`${ch}_conversation_chat_id`);
-      if (conv) ids.conversations = conv;
-      const ord = q.get(`${ch}_orders_chat_id`);
-      if (ord) ids.orders = ord;
-      const vis = q.get(`${ch}_visits_chat_id`);
-      if (vis) ids.visits = vis;
-      const allSame = q.get(`${ch}_all_same`);
-      if (allSame !== null && allSame !== '') cfg.all_same = allSame === '1' || allSame === 'true';
-      cfg.chat_ids = ids;
-      c[ch] = cfg;
-    }
-    await store.writeJson('connections.json', c);
+    await store.withLock('connections.json', async () => {
+      const c = await cn();
+      for (const ch of ['telegram', 'baleh', 'rubika']) {
+        const cfg = isPlainObject(c[ch]) ? { ...c[ch] } : {};
+        const ids = isPlainObject(cfg.chat_ids) ? { ...cfg.chat_ids } : {};
+        const general = q.get(`${ch}_chat_id`) || q.get(`${ch}_general_chat_id`);
+        if (general !== null && general !== '') cfg.chat_id = general;
+        const conv = q.get(`${ch}_conversations_chat_id`) || q.get(`${ch}_conversation_chat_id`);
+        if (conv) ids.conversations = conv;
+        const ord = q.get(`${ch}_orders_chat_id`);
+        if (ord) ids.orders = ord;
+        const vis = q.get(`${ch}_visits_chat_id`);
+        if (vis) ids.visits = vis;
+        const allSame = q.get(`${ch}_all_same`);
+        if (allSame !== null && allSame !== '') cfg.all_same = allSame === '1' || allSame === 'true';
+        cfg.chat_ids = ids;
+        c[ch] = cfg;
+      }
+      await store.writeJson('connections.json', c);
+    });
     return sendJson(res, 200, { ok: true, msg: 'مسیرهای اعلان ذخیره شد' });
   }
   if (false && has('bsl_chat_response_stats')) {

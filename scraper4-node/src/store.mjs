@@ -7,7 +7,7 @@
 // either implementation is readable by the other, and so the WebConsole
 // `preserve_configs` protection keeps working unchanged.
 
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -88,6 +88,43 @@ export class DataStore {
   withProfilesWriteLock(fn) {
     if (profilesWriteContext.getStore()) return fn();
     return this.withLock('profiles.json', () => profilesWriteContext.run(true, fn));
+  }
+
+  /** Single-instance lock file (v10.788): payload {pid, started_at}.
+   *  Returns {ok:true, path, release()} or {ok:false, error, peer_pid?}.
+   *  A lock whose owner pid is dead is stale and taken over. The JSON
+   *  file locks elsewhere are in-process only; this stops a second node
+   *  process on the same data dir from silently clobbering state. */
+  async acquireInstanceLock() {
+    const path = this.filePath('server-instance.lock.json');
+    const payload = JSON.stringify({ pid: process.pid, started_at: Math.floor(Date.now() / 1000) });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await writeFile(path, payload, { flag: 'wx' });
+        return {
+          ok: true,
+          path,
+          release: async () => { try { await unlink(path); } catch { /* ignore */ } },
+        };
+      } catch (err) {
+        if (err?.code !== 'EEXIST') {
+          return { ok: false, path, error: String(err?.message || err) };
+        }
+        let pid = 0;
+        try { pid = parseInt(JSON.parse(await readFile(path, 'utf8'))?.pid, 10) || 0; } catch { pid = 0; }
+        let alive = false;
+        if (pid > 0) {
+          if (pid === process.pid) alive = true;
+          else {
+            try { process.kill(pid, 0); alive = true; }
+            catch (e) { alive = e?.code === 'EPERM'; }
+          }
+        }
+        if (alive) return { ok: false, path, error: 'instance_lock_held', peer_pid: pid };
+        try { await unlink(path); } catch { /* ignore */ }
+      }
+    }
+    return { ok: false, path, error: 'instance_lock_held' };
   }
 
   async readJson(name, fallback) {
@@ -363,6 +400,11 @@ export class DataStore {
       }
       const res = await this.writeJson('profiles.json', next);
       if (res.ok) {
+        // v10.788: keep profiles.json.bak current on every guarded save
+        // so the loadProfiles recovery fallback is at most one save old
+        // (previously nothing in the Node port wrote .bak and recovery
+        // resurrected an ancient PHP-era file, cementing data loss).
+        await copyFile(this.filePath('profiles.json'), this.filePath('profiles.json.bak')).catch(() => {});
         try { await this.refreshProfileSummaryCache(next); } catch { /* best effort */ }
       }
       return res;

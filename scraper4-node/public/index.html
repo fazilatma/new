@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.787</span>
+        onclick="toggleSettingsPanel()">v10.788</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1859,7 +1859,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.787</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.788</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -13123,7 +13123,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.787';
+const S4_LOADED_VERSION='10.788';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13196,6 +13196,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.788', t:'🛡️ قفل تک‌اینستنس و پشتیبان تازهٔ پروفایل‌ها (.bak)', items:[
+    'لایه‌های باقی‌ماندهٔ پاک‌شدن اطلاعات بسته شد: سرور حالا قفل تک‌اینستنس دارد — اگر نمونهٔ Node دیگری با PID زنده روی همان پوشهٔ داده در حال اجرا باشد، نمونهٔ دوم بعد از چند ثانیه صبر با پیام واضح FATAL متوقف می‌شود تا دو پردازه هم‌زمان فایل‌ها را بازنویسی نکنند.',
+    'فایل profiles.json.bak در هر ذخیرهٔ امن به‌روز می‌شود؛ اگر فایل اصلی پروفایل‌ها به هر دلیلی نباشد/خراب شود، بازیابی حداکثر یک ذخیره عقب‌تر انجام می‌شود نه نسخهٔ باستانی.',
+    'ذخیره‌های connections.json در عملیات‌های AI و مسیرهای اعلان هم زیر قفل گرفتند و قبل از نوشتن دوباره خوانده می‌شوند تا تغییرات هم‌زمان تنظیمات برنگردد.'
+  ]},
   {v:'10.787', t:'⚡ استخراج‌های بک‌اند موازی شدند (تنظیم هم‌زمانی تسک منیجر)', items:[
     'تنظیم «استخراج همزمان» در سربرگ تسک منیجر (۱ تا ۸، پیش‌فرض ۳) که در نسخهٔ Node بی‌اثر بود و همهٔ استخراج‌ها سری انجام می‌شدند، حالا واقعاً اعمال می‌شود: تا آن تعداد پروفایل مختلف هم‌زمان استخراج می‌شوند (هر پروفایل حداکثر یک اجرای هم‌زمان دارد).',
     'ذخیرهٔ POST مربوط به این تنظیم (tasks_extract_concurrency) هم پیاده‌سازی شد و وضعیت worker و صف، تعداد هم‌زمانی و در حال اجرا را نشان می‌دهند؛ با عدد ۱ رفتار قبلی (کاملاً سری) برمی‌گردد.'
@@ -24764,7 +24769,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.787';
+  const cur='10.788';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'
