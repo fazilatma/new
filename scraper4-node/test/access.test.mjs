@@ -135,7 +135,7 @@ test('enabling access issues a session cookie for the bootstrap admin', async ()
 });
 
 test('gate: anonymous main load is the login page; other paths are 401', async () => {
-  const main = await req('/');
+  const main = await req('/admin');
   assert.equal(main.status, 200);
   assert.match(main.text, /ورود به فضای کاری/);
   assert.match(main.text, /s4_access_action/);
@@ -156,7 +156,7 @@ test('gate: anonymous main load is the login page; other paths are 401', async (
   assert.equal(priv.status, 401);
   assert.equal(priv.json.error, 'login_required');
 
-  const adminView = await req('/', { cookie: adminCookie });
+  const adminView = await req('/admin', { cookie: adminCookie });
   assert.equal(adminView.status, 200);
   assert.match(adminView.text, /اسکرپر ووکامرس/);
 });
@@ -200,7 +200,7 @@ test('login issues a session; wrong password is 401', async () => {
 });
 
 test('member shell serves the member workspace and blocks admin endpoints', async () => {
-  const shell = await req('/', { cookie: memberCookie });
+  const shell = await req('/admin', { cookie: memberCookie });
   assert.equal(shell.status, 200);
   assert.match(shell.text, /عضو یک/);
   assert.match(shell.text, new RegExp('S4_LOADED_VERSION="' + LEGACY_VERSION + '"'));
@@ -329,7 +329,7 @@ test('procurement capabilities: members allowed, anonymous gets 401', async () =
   memberCookie = login.cookiePair;
   const caps = await req('/?procurement_eligibility_api=capabilities', { cookie: memberCookie });
   assert.equal(caps.status, 200);
-  assert.equal(caps.json.version, '10.782');
+  assert.equal(caps.json.version, '10.783');
   assert.equal(caps.json.research_action, 'research');
   assert.equal(caps.json.default_basalam_commission_pct, 15);
 });
@@ -343,7 +343,7 @@ test('vendor role gets the deferred workspace page; admin endpoints stay blocked
   const login = await access('login', { username: 'ven1', password: 'vendor-pass' });
   const vendorCookie = login.cookiePair;
 
-  const shell = await req('/', { cookie: vendorCookie });
+  const shell = await req('/admin', { cookie: vendorCookie });
   assert.equal(shell.status, 200);
   assert.match(shell.text, /فضای کاری غرفه‌داران/);
   assert.match(shell.text, /هنوز پورت نشده/);

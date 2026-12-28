@@ -29,11 +29,11 @@ test('GET /healthz reports node port status', async () => {
   const body = await res.json();
   assert.equal(body.ok, true);
   assert.equal(body.service, 'scraper4-node');
-  assert.equal(body.legacyVersion, '10.782');
+  assert.equal(body.legacyVersion, '10.783');
 });
 
-test('GET / serves the preserved UI', async () => {
-  const res = await fetch(`${base}/`);
+test('GET /admin serves the preserved UI; GET / is the vitrine', async () => {
+  const res = await fetch(`${base}/admin`);
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /text\/html/);
   const html = await res.text();
@@ -42,12 +42,17 @@ test('GET / serves the preserved UI', async () => {
   assert.doesNotMatch(html.slice(0, 2000), /خودآزمون|\. '<meta/);
   assert.match(html, /تنظیمات عمومی/);
   assert.match(html, new RegExp("S4_LOADED_VERSION='" + LEGACY_VERSION + "'"));
+
+  const rootRes = await fetch(`${base}/`);
+  const rootHtml = await rootRes.text();
+  assert.doesNotMatch(rootHtml, /S4_LOADED_VERSION/);
+  assert.match(rootHtml, /const BOOT =/);
 });
 
 test('theme cookie recolours the served UI', async () => {
-  const plainRes = await fetch(`${base}/`);
+  const plainRes = await fetch(`${base}/admin`);
   const plain = await plainRes.text();
-  const themedRes = await fetch(`${base}/`, { headers: { cookie: 'scraper_theme=royal' } });
+  const themedRes = await fetch(`${base}/admin`, { headers: { cookie: 'scraper_theme=royal' } });
   const themed = await themedRes.text();
   assert.notEqual(themed, plain);
 });

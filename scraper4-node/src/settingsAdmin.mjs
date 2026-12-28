@@ -28,7 +28,7 @@ import { getPhpRuntimeStatus } from './initialHandlers.mjs';
 import { saveConnections as saveConnectionsAction } from './connections.mjs';
 import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORTED_ADAPTERS, STANDALONE_ORDERS_FILE } from './storefront.mjs';
 
-const LEGACY_VERSION = '10.782';
+const LEGACY_VERSION = '10.783';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
@@ -5055,8 +5055,9 @@ async function wpPluginStatus(store) {
       sync_mode: String(woo.sync_mode || 'api'),
     },
     storefront: {
-      enabled: !!ssCfg.enabled,
-      root_active: !!ssCfg.enabled && standaloneCodeEmpty(cn, null),
+      enabled: standaloneCodeEmpty(cn, null),
+      always_on: true,
+      root_active: standaloneCodeEmpty(cn, null),
       shop_title: String(ssCfg.shop_title || ''),
       products_per_page: toInt(ssCfg.products_per_page, 20),
       currency_symbol: String(ssCfg.currency_symbol || 'تومان'),

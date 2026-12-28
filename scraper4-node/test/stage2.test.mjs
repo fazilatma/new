@@ -178,7 +178,7 @@ test('load_profile resolves by URL and reports settings timestamp', async () => 
 });
 
 test('index embeds profile summaries; tombstoned profiles disappear', async () => {
-  const html = await (await fetch(base + '/')).text();
+  const html = await (await fetch(base + '/admin')).text();
   assert.match(html, /"productCount":2/);
   assert.match(html, /Stage2UniqueShopZZ/);
   assert.match(html, /S4_LOADED_SHA='[0-9a-f]{12}'/);
@@ -186,20 +186,20 @@ test('index embeds profile summaries; tombstoned profiles disappear', async () =
   await writeFile(join(dataDir, 'profiles_deleted.json'), JSON.stringify({ [PROFILE_KEY]: { deleted_at: 1 } }));
   const gone = await getJson(`/?load_profile=${encodeURIComponent(PROFILE_URL)}`);
   assert.equal(gone.body.ok, false);
-  const html2 = await (await fetch(base + '/')).text();
+  const html2 = await (await fetch(base + '/admin')).text();
   assert.doesNotMatch(html2, /Stage2UniqueShopZZ/);
 });
 
 test('runtime_health, code_update_status and code_auto_update shapes', async () => {
   const health = await getJson('/?runtime_health=1&_health=123');
   assert.equal(health.body.ok, true);
-  assert.equal(health.body.version, '10.782');
+  assert.equal(health.body.version, '10.783');
   assert.equal(health.body.sapi, 'node');
   assert.equal(typeof health.body.at, 'number');
 
   const status = await getJson('/?code_update_status=1');
   assert.equal(status.body.ok, true);
-  assert.equal(status.body.disk_version, '10.782'); // must equal S4_LOADED_VERSION: no reload loop
+  assert.equal(status.body.disk_version, '10.783'); // must equal S4_LOADED_VERSION: no reload loop
   assert.match(status.body.disk_sha, /^[0-9a-f]{12}$/);
   assert.match(status.body.source, /^fazilatma\/new@/);
   assert.equal(status.body.auto_interval, 120);

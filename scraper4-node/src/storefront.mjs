@@ -2,7 +2,7 @@
 // site root + unified login (staff admin/user + customers) + orders.
 //
 // Port of the PHP standalone-storefront.php contract (v10.778 module):
-//  - active only when connections.standalone_storefront.enabled is truthy
+//  - always active at '/' unless a scraper_code is set (no enable toggle)
 //    AND no scraper code is set (request or stored candidates);
 //  - public actions keep the PHP names/envelope
 //    ({success:true,data:...}): scraper_get_payment_gateways,
@@ -21,7 +21,7 @@ import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const LEGACY_VERSION = '10.782';
+export const LEGACY_VERSION = '10.783';
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const ORDERS_FILE = 'standalone_orders.json';
 const CHAT_FILE = 'standalone_chat.json';
@@ -161,9 +161,12 @@ export function standaloneCodeEmpty(cn, q) {
 }
 
 export async function standaloneActive(store, q) {
+  // The vitrine is ALWAYS on at '/' — there is no activation toggle.
+  // The only gate left is the protective scraper_code: when one is set
+  // (stored or supplied in the request), '/' falls back to the scraper
+  // admin UI; with no code anywhere, the root is the storefront.
   const cn = await store.loadConnections().catch(() => ({}));
-  const cfg = standaloneConfig(cn);
-  return cfg.enabled && standaloneCodeEmpty(cn, q);
+  return standaloneCodeEmpty(cn, q);
 }
 
 function nonceSecret(cfg) {

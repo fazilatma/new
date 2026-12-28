@@ -52,7 +52,7 @@ test('with S4_PHP_ORIGIN, API calls are proxied to the legacy app', async () => 
 });
 
 test('with S4_PHP_ORIGIN, the page load itself is still served by Node', async () => {
-  const res = await fetch(`${base}/`);
+  const res = await fetch(`${base}/admin`);
   assert.equal(res.status, 200);
   const html = await res.text();
   assert.match(html, new RegExp("S4_LOADED_VERSION='" + LEGACY_VERSION + "'"));

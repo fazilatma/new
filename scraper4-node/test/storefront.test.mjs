@@ -102,15 +102,22 @@ function bootOf(text) {
 
 // ---------------------------------------------------------------------------
 
-test('inactive storefront: root is the scraper page and sf_auth is gate-blocked', async () => {
+test('fresh install: root is the vitrine by default (no activation tick)', async () => {
   const root = await req('/');
   assert.equal(root.status, 200);
-  assert.match(root.text, /S4_LOADED_VERSION='10\.782'/);
+  assert.match(root.text, /فروشگاه آنلاین/); // default shop title from stock config
+  assert.doesNotMatch(root.text, /S4_LOADED_VERSION/);
 
-  // Inactive: sf_auth is not routed at all; in bootstrap (access-disabled)
-  // mode the unknown action falls through to the generic 501 dispatcher.
-  const login = await sfPost('/?sf_auth=login', { username: 'x', password: 'y' });
-  assert.equal(login.status, 501);
+  const admin = await req('/admin');
+  assert.equal(admin.status, 200);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.783'/);
+
+  // sf_auth is routed at the root with zero configuration (no enable flag).
+  const reg = await sfPost('/?sf_auth=register', {
+    name: 'مشتری پیش‌فرض', phone: '09120009988', password: 'demo-pass',
+  });
+  assert.equal(reg.status, 200);
+  assert.match(reg.setCookie, /s4_sf_session=/);
 });
 
 test('enabled storefront: root is the vitrine, /admin is the scraper page', async () => {
@@ -130,11 +137,11 @@ test('enabled storefront: root is the vitrine, /admin is the scraper page', asyn
 
   const admin = await req('/admin');
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.782'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.783'/);
 
   const legacy = await req('/index.html');
   assert.equal(legacy.status, 200);
-  assert.match(legacy.text, /S4_LOADED_VERSION='10\.782'/);
+  assert.match(legacy.text, /S4_LOADED_VERSION='10\.783'/);
 
   const detailId = boot.products[0].id;
   const detail = await req('/?product=' + encodeURIComponent(detailId));
@@ -324,7 +331,7 @@ test('staff login through the storefront form redirects to /admin', async () => 
 
   const admin = await req('/admin', { cookie: staffCookie });
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.782'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.783'/);
 
   const anonAdmin = await req('/admin');
   assert.equal(anonAdmin.status, 200);
