@@ -785,9 +785,9 @@ test('v10.787: tasks_extract_concurrency drives parallel backend extracts (and s
   }
 });
 
-// ------------------------------------------------------------ v10.790
+// ------------------------------------------------------------ v10.791
 
-test('v10.790: profiles.json.bak rotates on guarded save and recovery uses it', async () => {
+test('v10.791: profiles.json.bak rotates on guarded save and recovery uses it', async () => {
   const dir = await mkdtemp(join(tmpdir(), 's4-bak-'));
   try {
     const st = createStore(dir);
@@ -805,7 +805,7 @@ test('v10.790: profiles.json.bak rotates on guarded save and recovery uses it', 
   }
 });
 
-test('v10.790: instance lock refuses a second live holder and takes over stale locks', async () => {
+test('v10.791: instance lock refuses a second live holder and takes over stale locks', async () => {
   const dir = await mkdtemp(join(tmpdir(), 's4-instlock-'));
   try {
     const st = createStore(dir);
@@ -828,9 +828,9 @@ test('v10.790: instance lock refuses a second live holder and takes over stale l
   }
 });
 
-// ------------------------------------------------------------ v10.790
+// ------------------------------------------------------------ v10.791
 
-test('v10.790: snappshop profile with default selectors engine actually starts extracting', async () => {
+test('v10.791: snappshop profile with default selectors engine actually starts extracting', async () => {
   await waitExtractIdle(server.extractService);
   const st = createStore(dataDir);
   const profs = await st.loadProfiles();
@@ -874,7 +874,7 @@ test('v10.790: snappshop profile with default selectors engine actually starts e
   }
 });
 
-test('v10.790: admin UI gate exempts platform-auto URLs (snappshop/digikala/basalam)', async () => {
+test('v10.791: admin UI gate exempts platform-auto URLs (snappshop/digikala/basalam)', async () => {
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
   const gateAt = html.indexOf("prof.extractionEngine||'selectors'");
   assert.ok(gateAt > 0, 'backendExtractFor gate found');

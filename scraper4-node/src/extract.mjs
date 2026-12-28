@@ -43,13 +43,13 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.790';
+export const APP_VERSION = '10.791';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
 const WORKER_QUEUE_FILE = 'worker_queue.json';
 const STOP_FILE = 'extract_stop_signal.json';
-// Auto page mode (profile pages = 0 / unset, v10.790+): effectively
+// Auto page mode (profile pages = 0 / unset, v10.791+): effectively
 // unlimited. The list loop still ends at natural stops — API-reported
 // total pages, missing Basalam cursor, HTTP 404/410, empty-page streak,
 // or the list time budget (with checkpoint resume).
@@ -392,7 +392,7 @@ export class ExtractService {
     this.store = store;
     this.jobs = [];
     this.running = null; // compat mirror of the first runningMap slot {queueId, profileKey, startedAt, beatAt}
-    this.runningMap = new Map(); // queueId -> slot: parallel extract slots (v10.790)
+    this.runningMap = new Map(); // queueId -> slot: parallel extract slots (v10.791)
     this._lastCn = null; // last connections snapshot (taskConcurrency cache)
     this._pumping = false;
     this._lastPulseAt = 0;
@@ -417,7 +417,7 @@ export class ExtractService {
     return this.store.withLock(QUEUE_FILE, async () => {
       const cur = await this.readQueue();
       // Merge our own running rows over the disk snapshot so concurrent
-      // poller updates are not lost (all parallel slots, v10.790).
+      // poller updates are not lost (all parallel slots, v10.791).
       if (this.runningMap.size && isPlainObject(cur)) {
         const incomingById = new Map();
         for (const e of queue.entries || []) {
@@ -550,7 +550,7 @@ export class ExtractService {
     }
   }
 
-  /** Lift a stale stop-all signal (v10.790). Explicit user starts call
+  /** Lift a stale stop-all signal (v10.791). Explicit user starts call
    *  this so an old global stop cannot silently cancel every fresh run;
    *  per-row stop flags (stopped_by_user / stop_requested) are untouched. */
   async clearGlobalStopSignal() {
@@ -982,7 +982,7 @@ export class ExtractService {
     // host, like digikala/basalam above): a profile saved with the
     // default 'selectors' engine and no container must still start;
     // 'auto' routes to the platform parsers in parseListByEngine.
-    // (v10.790 — was missing, so snappshop extracts died instantly
+    // (v10.791 — was missing, so snappshop extracts died instantly
     // with 'سلکتورها ذخیره نشده'.)
     if (isSnappshopUrl(url) && extractEngine === 'selectors' && !selectors.container) extractEngine = 'auto';
     const pagType = String(profile.pagType ?? 'query_page');
@@ -1060,7 +1060,7 @@ export class ExtractService {
     let queueId = String(reservedQueueId ?? '').trim();
     if (queueId === '') queueId = `ex_${profileKey}_${this.now()}_${randomBytes(3).toString('hex')}`;
 
-    // Concurrency slots (v10.790, PHP extract_task_concurrency pool):
+    // Concurrency slots (v10.791, PHP extract_task_concurrency pool):
     // up to extract_task_concurrency profiles extract in parallel; the
     // same profile never runs twice at once. Jobs launched by pump()
     // already own a slot (ownSlot) and skip the busy check.
@@ -2691,7 +2691,7 @@ export class ExtractService {
         // timeout, so this means the runner is stuck). Force-release the
         // slot + pump flag so the checkpoint pause/resume below can act —
         // otherwise `alreadyActive` blocks resumption forever and the
-        // serial pump stays frozen for every other profile too (v10.790).
+        // serial pump stays frozen for every other profile too (v10.791).
         try { console.error(`[extract] force-releasing wedged run queue=${qid} profile=${row.profile_key ?? ''} after ${idle}s without beat`); } catch { /* ignore */ }
         this._releaseSlot(qid);
         this.pump();

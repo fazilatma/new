@@ -21,7 +21,7 @@ import { collectOosRetireItems, mergeRetireItems, profileOrderedProducts } from 
 import { bslChatMsg, bslParcelMsg } from './notify.mjs';
 
 const NOTES_FILE = 'order_notes.json';
-const LEGACY_VERSION = '10.790';
+const LEGACY_VERSION = '10.791';
 
 function nowSec() { return Math.floor(Date.now() / 1000); }
 function cpSlice(s, n) { return [...String(s ?? '')].slice(0, n).join(''); }
