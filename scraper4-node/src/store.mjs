@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { normalizeInputUrl, profileKey } from './compat/urls.mjs';
 
 export const COMPACT_FILES = new Set([
+  '.s4-user-access.json',
   'profiles.json',
   'sync_matrix.json',
   'sync_matrix_checkpoint.json',

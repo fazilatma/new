@@ -1,0 +1,1 @@
+<button type="button" class="ftab" id="mTab2" data-tab="2" role="tab" aria-selected="false" aria-controls="memberAttendance" tabindex="-1" onclick="memberTab(2);loadAttendance()"><span class="ftab-i">🕒</span><span>ثبت حضور</span></button>

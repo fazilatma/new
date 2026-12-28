@@ -14,6 +14,10 @@
 //     code-update status watcher shape, runtime health, cron visual
 //     pulse, ops/internal feedback beats (explicitly deferred engines),
 //     sync matrix status, settings-menu click ordering;
+//   * stage 3: the s4-access subsystem (src/access.mjs): file-backed
+//     users/sessions with bcrypt passwords, login page, role gate,
+//     member workspace, attendance/popular member APIs, app-shell
+//     service worker, mutation guard;
 //   * exposes the ported compat helpers under /api/compat/*;
 //   * proxies to a legacy PHP origin when S4_PHP_ORIGIN is set, so the
 //     not-yet-migrated endpoints keep working through the Node front
@@ -42,6 +46,7 @@ import { extractPrice, extractPriceNum, normalizeHtml, normalizeText } from './s
 import { applyThemeToHtml, themeFromCookieHeader } from './src/theme.mjs';
 import { createStore } from './src/store.mjs';
 import { saveConnections } from './src/connections.mjs';
+import { AccessManager, defaultAccessCookieName } from './src/access.mjs';
 import {
   getCodeAutoUpdate,
   getCodeUpdateStatus,
@@ -84,14 +89,37 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(body);
+}
+
+// Static shape of the PHP procurement_eligibility_api=capabilities
+// response (the research actions themselves land in the procurement
+// stage; the member workspace only needs `version` to detect reloads).
+function procurementCapabilities() {
+  return {
+    ok: true,
+    version: LEGACY_VERSION,
+    research_action: 'research',
+    deep_basalam_action: 'deep_basalam',
+    deep_digikala_action: 'deep_digikala',
+    update_all_shops_price_action: 'update_all_shops_price',
+    method: 'POST',
+    fields: ['title', 'sale_price', 'qty', 'commission', 'target_margin_pct', 'inquiry_mode', 'shipping_cost', 'platform', 'exact_title', 'exact_title_around'],
+    platforms: ['all', 'basalam', 'digikala', 'snappshop', 'torob', 'emalls'],
+    default_basalam_commission_pct: 15,
+    recommended_margin_pct: 14,
+    default_order_shipping_cost: 150000,
+    callable: 's4ProcurementResearchItem',
+    storefront_plugin: true,
+  };
 }
 
 function sendText(res, status, text, contentType = 'text/plain; charset=utf-8') {
@@ -297,6 +325,10 @@ async function handleStage2Get(store, q, res) {
     sendJson(res, 200, await getSettingsMenuClicks(store));
     return true;
   }
+  if (q.get('procurement_eligibility_api') === 'capabilities') {
+    sendJson(res, 200, procurementCapabilities());
+    return true;
+  }
   return false;
 }
 
@@ -374,6 +406,47 @@ function proxyRaw(req, res, origin, body) {
 export function createServer(options = {}) {
   const dataDir = options.dataDir || process.env.S4_DATA_DIR || HERE;
   const store = createStore(dataDir);
+  const access = new AccessManager({
+    dataDir,
+    store,
+    cookieName: options.accessCookieName
+      || process.env.S4_ACCESS_COOKIE_NAME
+      || defaultAccessCookieName(import.meta.url),
+  });
+
+  async function gateTerminal(res, decision) {
+    if (decision.kind === 'login') {
+      return sendText(res, 200, await access.renderLoginPage(), 'text/html; charset=utf-8');
+    }
+    if (decision.kind === 'member') {
+      const meta = await diskMeta();
+      const html = await access.renderMemberWorkspace(decision.user, { version: LEGACY_VERSION, sha: meta.sha });
+      return sendText(res, 200, html, 'text/html; charset=utf-8');
+    }
+    if (decision.kind === 'vendor') {
+      return sendText(res, 200, access.renderVendorWorkspaceDeferred(decision.user), 'text/html; charset=utf-8');
+    }
+    if (decision.kind === 'json') {
+      return sendJson(res, decision.status, decision.payload);
+    }
+    return null;
+  }
+
+  async function respondAccessAction(res, action, fields, req) {
+    const out = await access.handleAction(action, fields, req);
+    const headers = out.setCookie ? { 'Set-Cookie': out.setCookie } : {};
+    return sendJson(res, out.status, out.payload, headers);
+  }
+
+  // Returns the gate decision when the request may pass, or null after
+  // sending the terminal gate response (login page / workspace / error).
+  async function respondGate(req, res, method, query, fields) {
+    const decision = await access.evaluateGate({ method, query, fields, req });
+    if (decision.kind === 'pass') return decision;
+    await gateTerminal(res, decision);
+    return null;
+  }
+
   return createHttpServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
@@ -387,13 +460,39 @@ export function createServer(options = {}) {
       if (q.has('ping') && req.method === 'GET') return handlePing(res);
       if (isHealth && req.method === 'GET') return handleHealth(res, dataDir);
 
-      // The preserved UI page load itself (no query string) is served by Node.
-      const isPageLoad = isPagePath && !url.search && req.method === 'GET';
-      if (isPageLoad) return serveIndex(req, res, store);
-
       if (COMPAT_ROUTES[pathname] && req.method === 'GET') {
         return sendJson(res, 200, COMPAT_ROUTES[pathname](q));
       }
+
+      // App-shell service worker (public for the exact ?sw shape, like PHP).
+      if (req.method === 'GET' && q.has('sw') && [...q.keys()].every((k) => ['sw', 'app_v', '_'].includes(k))) {
+        const js = await access.renderServiceWorker(LEGACY_VERSION);
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=UTF-8',
+          'Cache-Control': 'no-cache',
+          'Service-Worker-Allowed': '/',
+        });
+        return res.end(js);
+      }
+
+      // Access actions can also arrive via GET ($_REQUEST in PHP).
+      if (req.method === 'GET' && q.has('s4_access_action')) {
+        return respondAccessAction(res, String(q.get('s4_access_action') || ''), Object.fromEntries(q), req);
+      }
+
+      // Access gate for page-path GETs: login page for anonymous main
+      // loads, member/vendor workspaces for non-admin shells, 401/403
+      // JSON for everything else when access control is enabled.
+      if (req.method === 'GET' && isPagePath) {
+        const decision = await respondGate(req, res, 'GET', q, {});
+        if (!decision) return;
+      }
+
+      // The preserved UI page load (bare, or only reload/cache params
+      // like PHP's isMain shell load) is served by Node.
+      const isPageLoad = isPagePath && req.method === 'GET'
+        && [...q.keys()].every((k) => ['_v', 's4_shell_cache', '_', 's4_admin'].includes(k));
+      if (isPageLoad) return serveIndex(req, res, store);
 
       // Stage-2 GET pollers (page-path query endpoints).
       if (req.method === 'GET' && isPagePath) {
@@ -415,6 +514,13 @@ export function createServer(options = {}) {
         const parsed = parseBodyBuffer(raw, String(req.headers['content-type'] || ''));
         const fields = parsed.fields;
         const action = String(fields.action || '');
+
+        // s4AccessHandle() runs before the access gate in PHP.
+        if (fields.s4_access_action !== undefined) {
+          return respondAccessAction(res, String(fields.s4_access_action || ''), fields, req);
+        }
+        const gateDecision = await respondGate(req, res, 'POST', q, fields);
+        if (!gateDecision) return;
         if (action === 'load_connections') {
           return sendJson(res, 200, { ok: true, connections: await store.loadConnections() });
         }
@@ -426,7 +532,14 @@ export function createServer(options = {}) {
           return sendJson(res, 200, await getSyncMatrixStatus(store));
         }
         if ('settings_menu_click' in fields) {
+          // PHP guards this mutation with s4RequireAuthenticatedMutation().
+          if (!access.authorizeMutation({ access: gateDecision.access, current: gateDecision.current, fields, req })) {
+            return sendJson(res, 403, { ok: false, error: 'unauthorized' });
+          }
           return sendJson(res, 200, await recordSettingsMenuClick(store, fields));
+        }
+        if (String(fields.procurement_eligibility_api || '') === 'capabilities') {
+          return sendJson(res, 200, procurementCapabilities());
         }
         if (action === 'php_runtime_status') {
           return sendJson(res, 200, getPhpRuntimeStatus(LEGACY_VERSION));

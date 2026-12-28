@@ -21,6 +21,9 @@ let store;
 const savedProxyOrigin = process.env.S4_PHP_ORIGIN;
 delete process.env.S4_PHP_ORIGIN;
 delete process.env.S4_GH_BRANCH;
+// Stage 3: settings_menu_click is guarded by s4RequireAuthenticatedMutation;
+// with access control disabled the deploy token is the PHP-parity path.
+process.env.S4_DEPLOY_TOKEN = 'stage2-deploy-token';
 
 before(async () => {
   dataDir = await mkdtemp(join(tmpdir(), 's4-stage2-'));
@@ -226,10 +229,10 @@ test('cron_visual_pulse filters by after cursor and since_ms', async () => {
 });
 
 test('settings menu clicks are recorded and listed', async () => {
-  const first = await postForm({ settings_menu_click: '1', menu_key: 'general', menu_label: 'تنظیمات عمومی' });
+  const first = await postForm({ settings_menu_click: '1', menu_key: 'general', menu_label: 'تنظیمات عمومی', token: 'stage2-deploy-token' });
   assert.equal(first.body.ok, true);
   assert.equal(first.body.count, 1);
-  const second = await postForm({ settings_menu_click: '1', menu_key: 'general', menu_label: 'تنظیمات عمومی' });
+  const second = await postForm({ settings_menu_click: '1', menu_key: 'general', menu_label: 'تنظیمات عمومی', token: 'stage2-deploy-token' });
   assert.equal(second.body.count, 2);
   const list = await getJson('/?settings_menu_clicks=1');
   assert.equal(list.body.ok, true);

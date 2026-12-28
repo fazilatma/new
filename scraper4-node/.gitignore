@@ -4,6 +4,9 @@ node_modules/
 # Legacy-parity runtime data files (created next to server.mjs by default,
 # or inside S4_DATA_DIR).  These are user state, never source.
 connections.json
+.s4-user-access.json
+.s4-storefront-bridge.php
+.s4_private/
 profiles.json
 profiles.json.bak
 profiles_deleted.json
