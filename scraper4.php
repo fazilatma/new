@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.806';
+const APP_VERSION = '10.807';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -57188,6 +57188,13 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"bslShopExistsForSend(\$cn,(int)\$dm[1])")!==false
         &&strpos($selfSrc,"{v:'10." . "806'")!==false
         &&version_compare(APP_VERSION,'10.806','>='));
+    $add('10.807','مسیرهای product-list اسنپ‌شاپ با page_type درست و sort حفظ‌شده به apix می‌روند',
+        (snappshopParseTargetRoute('https://snappshop.ir/product-list/Bge4yD?sort=50aLgW')['page_type']??'')==='product_list'
+        &&(snappshopParseTargetRoute('https://snappshop.ir/product-list/Bge4yD?sort=50aLgW')['slug']??'')==='Bge4yD'
+        &&(snappshopBuildLandingPayload(snappshopParseTargetRoute('https://snappshop.ir/product-list/Bge4yD?sort=50aLgW'))['sort']??'')==='50aLgW'
+        &&strpos($selfSrc,"(product-list|campaign|landing)")!==false
+        &&strpos($selfSrc,"{v:'10." . "807'")!==false
+        &&version_compare(APP_VERSION,'10.807','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -119257,6 +119264,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.807', t:'🛍️ خواندن لینک‌های product-list اسنپ‌شاپ از apix (پرفروش‌ها، کمپین، لندینگ)', items:[
+    'مسیرهای product-list و campaign و landing در پارسر اسنپ‌شاپ به‌صورت لندینگ با page_type متناظر (product_list و…) خوانده می‌شوند؛ لینک پرفروش‌ها پیش‌تر به واکشی HTML می‌افتاد و روی پوسته‌ی Next.js صفر محصول می‌داد.',
+    'پارامتر sort لینک (مثل ?sort=50aLgW) در payload لندینگ پاس داده می‌شود تا ترتیب پرفروش‌ها حفظ شود.'
+  ]},
   {v:'10.806', t:'🎯 رفع خطای «مقصد فعال نیست» در برابر‌سازی سلول‌های جدول Start', items:[
     'برابر‌سازی دستیِ یک سلول، انتخاب صریح همان غرفه است؛ دیگر به تیک‌های تب ارسال گره نمی‌خورد و فقط وجود واقعی غرفه — توکن معتبر و روشن بودن ماژول باسلام — بررسی می‌شود، پس با وجود تیک «غرفهٔ پیش‌فرض» دیگر خطای destination_not_enabled نمی‌آید.',
     'فیلتر تب ارسال سر جایش است و مثل قبل فقط محدودهٔ ماتریس و ارسال چندغرفه‌ای (fan-out) را کنترل می‌کند؛ برای اینکه غرفه در ماتریس ستون بگیرد هنوز باید در تب ارسال تیک بخورد.'

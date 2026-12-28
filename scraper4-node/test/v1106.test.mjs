@@ -94,5 +94,5 @@ test('v10.806 static guards', async () => {
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
   assert.ok(bs.includes('export function bslShopExistsForSend'), 'exists helper exported');
   assert.ok(sa.includes('bslShopExistsForSend(cn, parseInt(destMatch[1]'), 'equalize gate uses exists helper');
-  assert.match(html, /\{v:'10\.806'/);
+  assert.match(html, /\{v:'10\.807'/);
 });

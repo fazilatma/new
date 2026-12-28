@@ -1334,20 +1334,35 @@ export function snappshopParseRoute(url) {
   const q = {};
   for (const [k, v] of parsed.searchParams.entries()) q[k] = v;
   const page = Math.max(1, parseInt(q.page ?? 1, 10) || 1);
+  const sort = String(q.sort ?? '').trim();
   let m;
   if ((m = /^\/product\/(?:snp-)?(\d+)(?:[/?#-]|$)/i.exec(path))) {
     return { ok: true, kind: 'product', product_id: m[1], page: 1, url: target };
   }
-  if ((m = /^\/category\/([^/?#]+)(?:\/([^/?#]+))?$/i.exec(path))) {
+  if ((m = /^\/(?:product-)?category\/([^/?#]+)(?:\/([^/?#]+))?$/i.exec(path))) {
     const slug = decodeURIComponent(m[1]);
     const slug2 = m[2] ? decodeURIComponent(m[2]) : '';
     if (slug2 && (/^\d+$/.test(slug2) || slug2.toLowerCase() === 'page')) {
-      return { ok: true, kind: 'category', slug, slug_2: '', page: /^\d+$/.test(slug2) ? parseInt(slug2, 10) : page, url: target };
+      return { ok: true, kind: 'category', page_type: 'category', slug, slug_2: '', sort, page: /^\d+$/.test(slug2) ? parseInt(slug2, 10) : page, url: target };
     }
-    return { ok: true, kind: slug2 ? 'category_brand' : 'category', slug, slug_2: slug2, page, url: target };
+    return { ok: true, kind: slug2 ? 'category_brand' : 'category', page_type: slug2 ? 'category_brand' : 'category', slug, slug_2: slug2, sort, page, url: target };
   }
-  if (/^\/search$/i.test(path) && String(q.q ?? '').trim() !== '') {
-    return { ok: true, kind: 'search', query: String(q.q).trim(), page, url: target };
+  // v10.807: route kinds the PHP parser already had — vendor/brand landings
+  // and curated lists (best-sellers product-list, campaigns, landings).
+  // Without these they returned snappshop_route_unsupported and extraction
+  // fell through to the empty Next.js shell (zero products).
+  if ((m = /^\/(?:vendor|vendors|seller|sellers)\/([^/?#]+)/i.exec(path))) {
+    return { ok: true, kind: 'landing', page_type: 'vendor', slug: decodeURIComponent(m[1]), slug_2: '', sort, page, url: target };
+  }
+  if ((m = /^\/(?:brand|brands)\/([^/?#]+)/i.exec(path))) {
+    return { ok: true, kind: 'landing', page_type: 'brand', slug: decodeURIComponent(m[1]), slug_2: '', sort, page, url: target };
+  }
+  if ((m = /^\/(product-list|campaign|landing)\/([^/?#]+)/i.exec(path))) {
+    return { ok: true, kind: 'landing', page_type: m[1].toLowerCase().replace('-', '_'), slug: decodeURIComponent(m[2]), slug_2: '', sort, page, url: target };
+  }
+  const searchQuery = String(q.q ?? q.query ?? q.s ?? '').trim();
+  if ((/^\/search$/i.test(path) && searchQuery !== '') || (path === '/' && searchQuery !== '')) {
+    return { ok: true, kind: 'search', query: searchQuery, page, url: target };
   }
   return { ok: false, url: target };
 }
@@ -1780,11 +1795,13 @@ export async function fetchHtmlSnappshopApi(url, timeoutSec = 25) {
         render: 4,
         slug: route.slug,
         exclude_filters: true,
-        page_type: route.kind === 'category_brand' ? 'category_brand' : 'category',
+        page_type: route.page_type || (route.kind === 'category_brand' ? 'category_brand' : 'category'),
         referrer: '',
         skip: route.page - 1,
       };
       if (route.slug_2) bodyObj.slug_2 = route.slug_2;
+      // v10.807: preserve the list's own ordering (e.g. best-sellers ?sort=…).
+      if (route.sort) bodyObj.sort = route.sort;
     }
     const r = await snappshopApiRequest('POST', path, bodyObj, timeoutSec);
     if (!r.ok) return { ...base, code: r.code || 0, error: r.error || `HTTP ${r.code}` };

@@ -130,5 +130,5 @@ test('v10.805 static guards: 425 in apix layer + extractor in-loop retry', async
   assert.ok(fetchSrc.includes('r.code === 425'), 'failover includes 425');
   assert.ok(extractSrc.includes('=== 425'), 'extractor in-loop retry includes 425');
   assert.ok(extractSrc.includes('=== 408'), 'extractor in-loop retry includes 408');
-  assert.match(html, /\{v:'10\.806'/);
+  assert.match(html, /\{v:'10\.807'/);
 });
