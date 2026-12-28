@@ -38,3 +38,4 @@ extract.lock
 cron_last_run.json
 sync_state.json
 *.tmp.*
+pages_unlimited_migration.json
