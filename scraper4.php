@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.807';
+const APP_VERSION = '10.808';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -19658,6 +19658,56 @@ function s4SnappApixDefaultState(): array {
         'last_429_at'        => 0,
         'total_200'          => 0,
         'total_429'          => 0,
+        'products_since_rest' => 0,
+        'rests_done'         => 0,
+        'soft_blocks'        => 0,
+        'last_rest_at'       => 0,
+        'last_soft_block_at' => 0,
+    ];
+}
+
+/* v10.808: مکانیزم استراحت قابل‌تنظیم اسنپ‌شاپ — مسدودی «automated access prohibited»
+   معمولاً پس از حدود ۹۰۰ تا ۱۰۰۰ محصولِ سریع رخ می‌دهد؛ درمان آن استراحت دوره‌ای
+   بر اساس شمار محصول و مکث‌های طولانی روی همان صفحه هنگام مسدودی است. */
+function s4SnapApixCfg(): array {
+    $cn = function_exists('loadConnections') ? loadConnections() : [];
+    $r = is_array($cn['snap_apix'] ?? null) ? $cn['snap_apix'] : [];
+    $num = static function($v, int $def, int $min, int $max): int {
+        if ($v === '' || $v === null || $v === undefined) return $def;
+        return max($min, min($max, (int)$v));
+    };
+    return [
+        'rest_after_products' => $num($r['rest_after_products'] ?? null, 250, 0, 100000),
+        'rest_seconds' => $num($r['rest_seconds'] ?? null, 60, 0, 1800),
+        'softblock_rest_seconds' => $num($r['softblock_rest_seconds'] ?? null, 120, 5, 1800),
+        'softblock_cooldown_seconds' => $num($r['softblock_cooldown_seconds'] ?? null, 300, 30, 3600),
+        'softblock_max_rests' => $num($r['softblock_max_rests'] ?? null, 6, 0, 24),
+    ];
+}
+function s4SnapApixSoftBlock(string $text): bool {
+    return stripos($text, 'automated access prohibited') !== false;
+}
+function s4SnapApixNoteProducts(int $n): void {
+    if ($n <= 0) return;
+    s4SnappApixStateWithLock(static function(array &$st, bool &$dirty) use ($n) {
+        $st['products_since_rest'] = (int)($st['products_since_rest'] ?? 0) + $n;
+        $dirty = true;
+        return $st;
+    });
+}
+function s4SnapApixStateSnapshot(): array {
+    $st = s4SnappApixStateRead();
+    $now = time();
+    $cooled = 0;
+    foreach ((array)($st['pop_cooldown'] ?? []) as $until) { if ((int)$until > $now) $cooled++; }
+    return [
+        'products_since_rest' => (int)($st['products_since_rest'] ?? 0),
+        'rests_done' => (int)($st['rests_done'] ?? 0),
+        'soft_blocks' => (int)($st['soft_blocks'] ?? 0),
+        'last_rest_at' => (int)($st['last_rest_at'] ?? 0),
+        'last_soft_block_at' => (int)($st['last_soft_block_at'] ?? 0),
+        'cooled_edges' => $cooled,
+        'cfg' => s4SnapApixCfg(),
     ];
 }
 
@@ -19841,6 +19891,21 @@ function snappshopApiHttpRequest(string $method, string $endpoint, ?array $jsonB
             $GLOBALS['_s4SnappApixLastTs'] = microtime(true);
             return;
         }
+        /* v10.808: استراحت دوره‌ای بر اساس شمار محصول (فقط PLP) */
+        $snapCfgPace = s4SnapApixCfg();
+        if ($snapCfgPace['rest_after_products'] > 0) {
+            $stCount = s4SnappApixStateRead();
+            if ((int)($stCount['products_since_rest'] ?? 0) >= $snapCfgPace['rest_after_products']) {
+                if ($snapCfgPace['rest_seconds'] > 0) sleep((int)$snapCfgPace['rest_seconds']);
+                s4SnappApixStateWithLock(static function(array &$st, bool &$dirty) {
+                    $st['products_since_rest'] = 0;
+                    $st['rests_done'] = (int)($st['rests_done'] ?? 0) + 1;
+                    $st['last_rest_at'] = time();
+                    $dirty = true;
+                    return $st;
+                });
+            }
+        }
         $prevTs = (float)($GLOBALS['_s4SnappApixLastTs'] ?? 0.0);
         $nowTs = microtime(true);
         if ($prevTs > 0 && ($nowTs - $prevTs) < $gapSec) {
@@ -19990,6 +20055,29 @@ function snappshopApiHttpRequest(string $method, string $endpoint, ?array $jsonB
             $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
             curl_close($ch);
             $rawStr = $raw === false ? '' : (string)$raw;
+            /* v10.808: «automated access prohibited» = مسدودی نرم — کول‌داون بلند لبه،
+               ابطال توکن مهمان و خروج فوری؛ استراحت روی همان صفحه کارِ استخراج‌کننده است. */
+            if ($rawStr !== '' && s4SnapApixSoftBlock($rawStr)) {
+                $snapCfgSb = s4SnapApixCfg();
+                if (!$inSelfTest) {
+                    s4SnappApixStateWithLock(static function(array &$st, bool &$dirty) use ($curPopKey, $snapCfgSb) {
+                        $now = time();
+                        if (!is_array($st['pop_cooldown'] ?? null)) $st['pop_cooldown'] = [];
+                        $st['pop_cooldown'][$curPopKey] = $now + max(30, (int)$snapCfgSb['softblock_cooldown_seconds']);
+                        $st['soft_blocks'] = (int)($st['soft_blocks'] ?? 0) + 1;
+                        $st['last_soft_block_at'] = $now;
+                        $st['guest_token'] = '';
+                        $st['guest_token_exp'] = 0;
+                        $st['guest_token_at'] = 0;
+                        $dirty = true;
+                        return $st;
+                    });
+                }
+                return ['ok' => false, 'code' => $code > 0 ? $code : 403, 'via' => $via, 'api_url' => $apiUrl, 'data' => [],
+                    'snappshop_rate_limited' => false, 'snappshop_soft_block' => true,
+                    'snappshop_cooldown_sec' => (int)$snapCfgSb['softblock_cooldown_seconds'],
+                    'error' => 'snappshop_automated_access_prohibited'];
+            }
             if ($code === 401 && !$did401Refresh && !$inSelfTest && !$isGuestTokenEndpoint) {
                 $did401Refresh = true;
                 $guestToken = s4SnappApixEnsureGuestToken(min(8, $timeout), true);
@@ -20075,6 +20163,7 @@ function snappshopApiHttpRequest(string $method, string $endpoint, ?array $jsonB
         'api_url' => $apiUrl,
         'data' => [],
         'snappshop_rate_limited' => ($finalCode === 429),
+        'snappshop_soft_block' => false,
         'snappshop_cooldown_sec' => $rateLimitedCd,
         'error' => $primaryErr !== '' ? $primaryErr : $lastErr,
     ];
@@ -20157,6 +20246,7 @@ function snappshopProductsFromApiPayload(array $json, string $baseUrl, int $requ
         if ($products && ($sec['section_type'] ?? '') === 'plp') break;
     }
     $apiMeta['raw_rows_count'] = $rawRowsSeen;
+    s4SnapApixNoteProducts($rawRowsSeen > 0 ? $rawRowsSeen : count($products)); // v10.808
     return $products;
 }
 
@@ -20675,6 +20765,7 @@ function fetch_html_snappshop_api(string $url, int $timeout = 25, array $prev = 
             'html' => '',
             'mode' => 'snappshop-apix',
             'snappshop_rate_limited' => !empty($res['snappshop_rate_limited']),
+            'snappshop_soft_block' => !empty($res['snappshop_soft_block']),
             'snappshop_deferred' => !empty($res['snappshop_deferred']),
             'snappshop_cooldown_sec' => (int)($res['snappshop_cooldown_sec'] ?? 0),
         ];
@@ -20693,7 +20784,7 @@ function fetch_html_snappshop_api(string $url, int $timeout = 25, array $prev = 
     $endpoint = ($route['kind'] ?? '') === 'search' ? 'search/v1' : 'landing/v2';
     $payload = snappshopBuildLandingPayload($route);
     $res = snappshopApiHttpRequest('POST', $endpoint, $payload, $timeout);
-    if (empty($res['ok']) && ($route['kind'] ?? '') === 'landing' && in_array($route['page_type'] ?? '', ['product_list', 'campaign', 'landing'], true)) {
+    if (empty($res['ok']) && empty($res['snappshop_soft_block']) && ($route['kind'] ?? '') === 'landing' && in_array($route['page_type'] ?? '', ['product_list', 'campaign', 'landing'], true)) {
         foreach (['product_list', 'campaign', 'landing'] as $altPt) {
             if ($altPt === ($route['page_type'] ?? '')) continue;
             $altRoute = $route;
@@ -20783,7 +20874,7 @@ function fetch_html_snappshop_api(string $url, int $timeout = 25, array $prev = 
                 'snappshop_end_of_pages' => true, 'snappshop_total_pages' => 500,
                 'jina_product_count' => 0, 'source_error' => (string)($prev['error'] ?? '')];
     }
-    return ['ok' => false, 'error' => (string)($res['error'] ?? 'snappshop api failed'), 'code' => $resCode, 'url' => $target, 'html' => '', 'mode' => 'snappshop-apix', 'jina_product_count' => 0];
+    return ['ok' => false, 'error' => (string)($res['error'] ?? 'snappshop api failed'), 'code' => $resCode, 'url' => $target, 'html' => '', 'mode' => 'snappshop-apix', 'snappshop_soft_block' => !empty($res['snappshop_soft_block']), 'snappshop_rate_limited' => !empty($res['snappshop_rate_limited']), 'jina_product_count' => 0];
 }
 
 /* =====================================================================
@@ -21846,7 +21937,7 @@ function fetch_html_snappshop_public_fallback(string $url, int $timeout = 25, ar
         $apiDirect['jina_reader_modes'] = is_array($jr['jina_reader_modes'] ?? null) ? $jr['jina_reader_modes'] : [];
         return $apiDirect;
     }
-    return ['ok' => false, 'error' => trim((string)($last['error'] ?? '')) !== '' ? (string)$last['error'] : (string)($prev['error'] ?? 'Empty'),
+    return ['ok' => false, 'snappshop_soft_block' => !empty($apiDirect['snappshop_soft_block']) || !empty($last['snappshop_soft_block']), 'error' => trim((string)($last['error'] ?? '')) !== '' ? (string)$last['error'] : (string)($prev['error'] ?? 'Empty'),
             'code' => (int)($last['code'] ?? ($prev['code'] ?? 0)), 'url' => $url, 'html' => '',
             'mode' => (string)($last['mode'] ?? 'snappshop-jina-reader'), 'snappshop_public_fallback' => (string)($last['snappshop_public_fallback'] ?? 'jina-reader'),
             'jina_reader' => (string)($last['jina_reader'] ?? ''), 'jina_reader_via' => (string)($last['jina_reader_via'] ?? ''),
@@ -21870,6 +21961,7 @@ function fetch_html(string $url, int $timeout = 25): array {
         if (($__snFastRoute['kind'] ?? '') === 'product') {
             $__snDirectPdp = fetch_html_snappshop_api($url, $timeout, []);
             if (!empty($__snDirectPdp['ok'])) return $__snDirectPdp;
+            if (!empty($__snDirectPdp['snappshop_soft_block'])) return $__snDirectPdp; // v10.808
             /* v10.457: اگر سطل نرخ apix روی 429 است، ارسال درخواست اضافی به snappshop.ir
                (که پشت همان Sotoon CDN است و فقط پوستهٔ خالی customer_production_ir_csr برمی‌گرداند)
                فقط پنجرهٔ لغزندهٔ CDN را ریست می‌کند؛ بلافاصله متادیتای cooldown را برگردان. */
@@ -21962,6 +22054,7 @@ function fetch_html(string $url, int $timeout = 25): array {
             $last['ok'] = false;
             $last['code'] = (int)($__snApi['code'] ?? ($last['code'] ?? 0));
             $last['error'] = trim((string)($__snApi['error'] ?? '')) !== '' ? (string)$__snApi['error'] : 'SnappShop empty JS shell (apix unavailable)';
+            if (!empty($__snApi['snappshop_soft_block'])) { $__snApi['snappshop_empty_shell'] = true; return $__snApi; } // v10.808
             return $last;
         }
         if ($emallsNoProducts) {
@@ -22234,6 +22327,7 @@ function fetch_html_smart(string $url, int $timeout = 25, ?array $rcfg = null): 
                 return $_jr;
             }
             $s['js_shell_detected'] = true;
+            $s['snappshop_soft_block'] = !empty($_jr['snappshop_soft_block']); // v10.808
             $s['jina_error'] = (string)($_jr['error'] ?? '');
             $s['jina_reader'] = (string)($_jr['jina_reader'] ?? '');
             $s['jina_reader_via'] = (string)($_jr['jina_reader_via'] ?? '');
@@ -22258,6 +22352,7 @@ function fetch_html_smart(string $url, int $timeout = 25, ?array $rcfg = null): 
     if (empty($s['ok']) && function_exists('isSnappshopUrl') && isSnappshopUrl($url) && function_exists('fetch_html_snappshop_public_fallback')) {
         $pf = fetch_html_snappshop_public_fallback($url, $timeout, is_array($s) ? $s : []);
         if (!empty($pf['ok'])) return $pf;
+        if (!empty($pf['snappshop_soft_block'])) return $pf; // v10.808
     }
     if (empty($s['ok']) && function_exists('isEmallsUrl') && isEmallsUrl($url)) {
         $r = fetch_html_render($url, $rc);
@@ -22289,6 +22384,7 @@ function fetch_html_smart(string $url, int $timeout = 25, ?array $rcfg = null): 
                 $_jr['jina_js_fallback'] = true;
                 return $_jr;
             }
+            $s['snappshop_soft_block'] = !empty($_jr['snappshop_soft_block']); // v10.808
             $s['jina_error'] = (string)($_jr['error'] ?? '');
             $s['jina_reader'] = (string)($_jr['jina_reader'] ?? '');
             $s['jina_reader_via'] = (string)($_jr['jina_reader_via'] ?? '');
@@ -34992,6 +35088,36 @@ if($_listResume && $page===$_startPage && ($pagType==='next_selector'||$extractE
    سایت‌های SPA (پوستهٔ خالی بدون رندر) هم محصول بدهند. */
 $res=fetch_html_for_engine($pageUrl,20,$extractEngine,$selectors);
 if($extractEngine==='basalam_api'&&array_key_exists('basalam_next_url',$res))$nextUrl=trim((string)$res['basalam_next_url'])?:null;
+/* v10.808: مسدودی خودکار اسنپ‌شاپ — استراحت‌های طولانی روی همان صفحه (بدون سوختنِ
+   ضربات شکست صفحه)؛ در صورت اتمام استراحت‌ها، مسیر page_fetch_error با
+   _pageFailStreak=1 آماده می‌شود تا توقفِ قابل‌ادامه از همین صفحه انجام شود. */
+$_snapRestLogs=[];
+if(!empty($res['snappshop_soft_block'])&&empty($res['ok'])){
+    $_snapCfg=s4SnapApixCfg();
+    $_softRests=0;
+    while(!empty($res['snappshop_soft_block'])&&empty($res['ok'])&&$_softRests<(int)$_snapCfg['softblock_max_rests']){
+        $_softRests++;
+        $_restSec=(int)$_snapCfg['softblock_rest_seconds'];
+        $_snapRestLogs[]='🧊 مسدودی خودکار اسنپ‌شاپ در صفحهٔ '.$page.' — '.$_restSec.'ث استراحت و تلاش مجدد ('.$_softRests.'/'.(int)$_snapCfg['softblock_max_rests'].')';
+        $_leftSec=$_restSec;
+        while($_leftSec>0){
+            $_stepSec=min(5,$_leftSec);
+            sleep($_stepSec);
+            $_leftSec-=$_stepSec;
+            extractLockTouch($queueId);
+            writeProgress(EXTRACT_PROGRESS_FILE,['running'=>true,'done'=>false,'products_saved'=>false,'total'=>$progressPageTarget,'current'=>$page,'started_at'=>$startedAt,'last_progress_ts'=>time(),'queue_id'=>$queueId,'recent_log'=>array_merge(['📄 صفحه '.$page.' — در حال استراحت (مسدودی خودکار اسنپ‌شاپ)'],$_snapRestLogs),'total_log_count'=>$page+1,'extracted'=>count($allProducts),'page'=>$page,'page_ok'=>false,'profile_key'=>$pkFinal]);
+        }
+        $res=fetch_html_for_engine($pageUrl,20,$extractEngine,$selectors);
+        if($extractEngine==='basalam_api'&&array_key_exists('basalam_next_url',$res))$nextUrl=trim((string)$res['basalam_next_url'])?:null;
+        if(!empty($res['ok'])){$_snapRestLogs[]='✅ پس از استراحت، صفحهٔ '.$page.' باز شد';break;}
+        $_snapRestLogs[]='📄 صفحه '.$page.': تلاش پس از استراحت '.$_softRests.' — ✗ (HTTP '.(int)($res['code']??0).')';
+    }
+    if(!empty($res['snappshop_soft_block'])&&empty($res['ok'])){
+        $_snapRestLogs[]='🧊 مسدودی خودکار اسنپ‌شاپ پس از '.$_softRests.' استراحت پابرجاست — توقف امن و ادامه از همین صفحه';
+        $_pageFailStreak=1;
+    }
+}
+
 $totalPages=$page;
 /* v10.177: نشانیِ کامل + کدِ HTTP در لاگ — نشانی‌های بلندِ پارسی ۶۰ کاراکترِ
    اول هیچ‌چیزی نشان نمی‌دادند و دیباگِ صفحه‌بندی کور می‌ماند.
@@ -35001,6 +35127,7 @@ $_finUrl=(string)($res['url']??'');
 $_finNote=($_finUrl!=='' && rtrim($_finUrl,'/')!==rtrim($pageUrl,'/')) ? ('  ← نهایی: '.$_finUrl) : '';
 $logs=['📄 صفحه '.$page.': '.($res['ok']?'✓':'✗').' (HTTP '.(int)($res['code']??0).') — '.$pageUrl.$_finNote];
 unset($_finUrl,$_finNote);
+if(!empty($_snapRestLogs))$logs=array_merge($logs,$_snapRestLogs); // v10.808
 if(!$res['ok']){
 $logs[]='❌ خطا: '.mb_substr($res['error']??'HTTP error',0,80);
 /* v10.280: 404/410 بعد از حداقل یک صفحهٔ موفق، خطای اتصال نیست؛ پاسخ
@@ -51677,6 +51804,24 @@ if (isset($_GET['sync_matrix_feedback']) || (($_POST['action'] ?? '') === 'sync_
 
 /* v10.369: نبض مرورگر برای کران داخلی. مرجع ثابت در JS این endpoint را
    صدا می‌زند؛ خود receiver تنظیم ذخیره‌شده و فاصله را اعمال می‌کند. */
+/* v10.808: تنظیمات استراحت موتور اسنپ‌شاپ (apix) */
+if(isset($_GET['snap_apix_settings'])){
+    header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
+    echo json_encode(['ok'=>true,'cfg'=>s4SnapApixCfg(),'state'=>s4SnapApixStateSnapshot()],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+    exit;
+}
+if(isset($_GET['snap_apix_settings_save'])){
+    header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
+    $cn=loadConnections();
+    $cur=is_array($cn['snap_apix']??null)?$cn['snap_apix']:[];
+    foreach(['rest_after_products','rest_seconds','softblock_rest_seconds','softblock_cooldown_seconds','softblock_max_rests'] as $k){
+        if(isset($_POST[$k])&&$_POST[$k]!=='')$cur[$k]=$_POST[$k];
+    }
+    $cn['snap_apix']=$cur;
+    saveConnections($cn);
+    echo json_encode(['ok'=>true,'cfg'=>s4SnapApixCfg(),'state'=>s4SnapApixStateSnapshot()],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+    exit;
+}
 if(isset($_GET['internal_cron_feedback'])){
     header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
     header('Access-Control-Allow-Origin: *');
@@ -57195,6 +57340,15 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"(product-list|campaign|landing)")!==false
         &&strpos($selfSrc,"{v:'10." . "807'")!==false
         &&version_compare(APP_VERSION,'10.807','>='));
+    $add('10.808','مکانیزم استراحت اسنپ‌شاپ: تشخیص مسدودی خودکار + استراحت بر اساس شمار محصول',
+        function_exists('s4SnapApixCfg')&&function_exists('s4SnapApixSoftBlock')
+        &&s4SnapApixSoftBlock('automated access prohibited')===true
+        &&(s4SnapApixCfg()['rest_after_products']??-1)>=0
+        &&strpos($selfSrc,"'snappshop_soft_block'")!==false
+        &&strpos($selfSrc,'id="snapApixSmenu"')!==false
+        &&strpos($selfSrc,"snap_apix_settings_save")!==false
+        &&strpos($selfSrc,"{v:'10." . "808'")!==false
+        &&version_compare(APP_VERSION,'10.808','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -107307,6 +107461,22 @@ html[data-skin="gloss"] .progress-bar{
 </div>
 </div>
 
+<!-- v10.808: Snappshop apix rest settings -->
+<div class="smenu" id="snapApixSmenu">
+<div class="smenu-hdr" style="background:linear-gradient(90deg,#7c2d12,#0f172a)" onclick="toggleSmenu(this);snapApixLoad(true)"><h3>🧊 استراحت موتور اسنپ‌شاپ (apix)</h3><span class="cst off" id="snapApixStatus">—</span><span class="arrow">▼</span></div>
+<div class="smenu-body">
+<div style="font-size:10.5px;color:#94a3b8;line-height:1.9;margin-bottom:8px">اسنپ‌شاپ پس از حدود ۹۰۰ تا ۱۰۰۰ محصولِ سریع، با خطای «automated access prohibited» جریان API را می‌بندد. این تنظیمات بین صفحات استراحت می‌کند و هنگام مسدودی پس از مکث طولانی روی همان صفحه ادامه می‌دهد؛ توکن مهمان هم تازه می‌شود و ادامه از همان صفحه انجام می‌شود، نه از صفر.</div>
+<label class="clbl">استراحت پس از هر محصول (۰ = خاموش)<input id="snapRestAfter" type="number" min="0" max="100000" step="10" dir="ltr" style="max-width:110px"></label>
+<label class="clbl">مدت استراحت دوره‌ای (ثانیه)<input id="snapRestSec" type="number" min="0" max="1800" step="5" dir="ltr" style="max-width:110px"></label>
+<label class="clbl">استراحت هنگام مسدودی خودکار (ثانیه)<input id="snapSoftRestSec" type="number" min="5" max="1800" step="5" dir="ltr" style="max-width:110px"></label>
+<label class="clbl">کول‌داون لبه هنگام مسدودی (ثانیه)<input id="snapSoftCdSec" type="number" min="30" max="3600" step="10" dir="ltr" style="max-width:110px"></label>
+<label class="clbl">تلاش دوباره پس از استراحت برای هر صفحه<input id="snapSoftMaxRests" type="number" min="0" max="24" step="1" dir="ltr" style="max-width:110px"></label>
+<div class="cact" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button type="button" class="btn btn-green" onclick="snapApixSave()">💾 ذخیره تنظیمات اسنپ‌شاپ</button><button type="button" class="btn btn-gray" onclick="snapApixLoad(true)">↻ تازه‌سازی وضعیت</button></div>
+<div id="snapApixMsg" class="tpe-note"></div>
+<div id="snapApixState" style="font-size:10.5px;line-height:1.9;color:#cbd5e1"></div>
+</div>
+</div>
+
 <!-- v10.699: optional local users, persistent login and role workspaces -->
 <div class="smenu" id="userAccessSmenu">
 <div class="smenu-hdr" style="background:linear-gradient(90deg,#be123c,#0f172a)" onclick="toggleSmenu(this);s4uaLoad()"><h3>🔐 دسترسی کاربران و فضای کاری</h3><span class="cst off" id="s4uaBadge">غیرفعال</span><span class="arrow">▼</span></div>
@@ -112659,6 +112829,41 @@ function phpRuntimeRender(d){
   const managed=u.managed_settings||{},managedKeys=Object.keys(managed);if(managedKeys.length)html+='<div style="margin-top:5px;color:#fde68a">تنظیمات نوشته‌شده'+(u.cache_ttl?' (کش تا '+esc(String(u.cache_ttl))+' ثانیه)':'')+': '+managedKeys.map(k=>esc(k)+'='+esc(managed[k])).join(' · ')+'</div>';
   if((d.provider_actions||[]).length)html+='<div class="alert alert-warn" style="margin-top:7px"><b>نیازمند اقدام هاست:</b><br>'+d.provider_actions.map(x=>'• '+esc(x)).join('<br>')+'</div>';
   box.innerHTML=html;if(badge){const good=(ex.missing_required||[]).length===0&&!!fn.exec;badge.textContent=good?'آماده':'نیازمند تنظیم';badge.className='cst '+(good?'on':'off');}
+}
+function snapApixFill(d){
+  const cfg=(d&&d.cfg)||{};
+  const st=(d&&d.state)||{};
+  const set=(id,v)=>{const el=$(id);if(el)el.value=v;};
+  set('snapRestAfter',cfg.rest_after_products??250);
+  set('snapRestSec',cfg.rest_seconds??60);
+  set('snapSoftRestSec',cfg.softblock_rest_seconds??120);
+  set('snapSoftCdSec',cfg.softblock_cooldown_seconds??300);
+  set('snapSoftMaxRests',cfg.softblock_max_rests??6);
+  const box=$('snapApixState');
+  if(box){
+    const t=(s)=>s?new Date(s*1000).toLocaleString('fa-IR'):'—';
+    box.innerHTML='محصول از آخرین استراحت: <b>'+(st.products_since_rest??0)+'</b><br>استراحت‌های انجام‌شده: <b>'+(st.rests_done??0)+'</b> · آخرین استراحت: '+t(st.last_rest_at)+'<br>مسدودی‌های خودکار: <b>'+(st.soft_blocks??0)+'</b> · آخرین مسدودی: '+t(st.last_soft_block_at)+'<br>لبه‌های در کول‌داون: <b>'+(st.cooled_edges??0)+'</b>';
+  }
+  const pill=$('snapApixStatus');
+  if(pill)pill.textContent='استراحت هر '+(cfg.rest_after_products??250)+' محصول'+(st.soft_blocks?(' · '+st.soft_blocks+' مسدودی'):'');
+}
+function snapApixLoad(force){
+  fetch('?snap_apix_settings=1&_='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(d=>{if(d&&d.ok)snapApixFill(d);}).catch(()=>{});
+}
+function snapApixSave(){
+  const msg=$('snapApixMsg');
+  const val=(id)=>{const el=$(id);return el?el.value:'';};
+  const fd=new FormData();
+  fd.append('rest_after_products',val('snapRestAfter'));
+  fd.append('rest_seconds',val('snapRestSec'));
+  fd.append('softblock_rest_seconds',val('snapSoftRestSec'));
+  fd.append('softblock_cooldown_seconds',val('snapSoftCdSec'));
+  fd.append('softblock_max_rests',val('snapSoftMaxRests'));
+  if(msg)msg.textContent='⏳ در حال ذخیره…';
+  fetch('?snap_apix_settings_save=1&_='+Date.now(),{method:'POST',body:fd,cache:'no-store'}).then(r=>r.json()).then(d=>{
+    if(d&&d.ok){snapApixFill(d);if(msg)msg.textContent='✅ ذخیره شد — از استخراج بعدی اعمال می‌شود.';}
+    else if(msg)msg.textContent='❌ خطا در ذخیره: '+((d&&d.error)||'نامشخص');
+  }).catch(e=>{if(msg)msg.textContent='❌ خطای شبکه: '+e;});
 }
 function phpRuntimeLoad(force){if(window._phpRuntimeLoaded&&!force)return;const box=$('phpRuntimeResult');if(box)box.innerHTML='<span style="color:#facc15">⏳ در حال بررسی PHP…</span>';fetch('?php_runtime_status=1&_='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(d=>{window._phpRuntimeLoaded=true;phpRuntimeRender(d);}).catch(e=>{if(box)box.innerHTML='<div class="alert alert-error">خطا در خواندن تنظیمات PHP</div>';});}
 function phpRuntimeApply(){
@@ -119264,6 +119469,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.808', t:'🧊 استراحت خودکار موتور اسنپ‌شاپ هنگام «automated access prohibited»', items:[
+    'مسدودی نرم اسنپ‌شاپ (متن automated access prohibited) حالا شناسایی می‌شود: لبهٔ CDN کول‌داون بلند می‌گیرد، توکن مهمان باطل و تازه می‌شود و استخراج روی همان صفحه با مکث‌های طولانی ادامه می‌دهد؛ اگر مسدودی پابرجا ماند، توقف امنِ قابل‌ادامه از همان صفحه انجام می‌شود و محصولات جمع‌شده به‌عنوان نتیجهٔ نهایی نصفه ذخیره نمی‌شوند.',
+    'زیرمنوی «🧊 استراحت موتور اسنپ‌شاپ (apix)» در منوی همبرگری: استراحت دوره‌ای پس از هر N محصول (پیش‌فرض ۲۵۰ محصول / ۶۰ ثانیه)، مدت استراحت هنگام مسدودی، کول‌داون لبه و سقف تلاش مجدد — همه قابل تنظیم و با وضعیت زنده (شمار محصول از آخرین استراحت، تعداد استراحت‌ها و مسدودی‌ها).'
+  ]},
   {v:'10.807', t:'🛍️ خواندن لینک‌های product-list اسنپ‌شاپ از apix (پرفروش‌ها، کمپین، لندینگ)', items:[
     'مسیرهای product-list و campaign و landing در پارسر اسنپ‌شاپ به‌صورت لندینگ با page_type متناظر (product_list و…) خوانده می‌شوند؛ لینک پرفروش‌ها پیش‌تر به واکشی HTML می‌افتاد و روی پوسته‌ی Next.js صفر محصول می‌داد.',
     'پارامتر sort لینک (مثل ?sort=50aLgW) در payload لندینگ پاس داده می‌شود تا ترتیب پرفروش‌ها حفظ شود.'

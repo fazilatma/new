@@ -8,7 +8,7 @@ import { inflateSync, deflateSync } from 'node:zlib';
 import { existsSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { fetchHtml, fetchHtmlRenderHealth, fetchHtmlSmart, renderCfg } from './fetch.mjs';
+import { fetchHtml, fetchHtmlRenderHealth, fetchHtmlSmart, renderCfg, snapApixNormalizeCfg, snapApixSetConfig, snapApixStateSnapshot } from './fetch.mjs';
 import { normalizeInputUrl } from './compat/urls.mjs';
 import { buildPageUrlCustom } from './compat/pagination.mjs';
 import { parseHtml, queryAllCss } from './dom.mjs';
@@ -30,7 +30,7 @@ import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORT
 import { wpSiteConfig, wpSiteStatus, wpRestAuthOptions, wpListPlugins, wpInstallFromOrg, wpSetPluginStatus, wpDeletePlugin, wpInstallPluginZip, wpOrgSearch, isValidPluginSlug, sanitizePluginPath, isZipBuffer, wpErrorFa, wpZipErrorFa } from './wpPlugins.mjs';
 import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.807';
+const LEGACY_VERSION = '10.808';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
@@ -3329,6 +3329,28 @@ async function handleStartEqualize(store, fields, res, ctx) {
 }
 
 // ------------------------------------------------------------ dispatch
+async function handleSnapApixSettingsGet(store, res) {
+  const cn = await store.loadConnections().catch(() => ({}));
+  const cfg = snapApixNormalizeCfg(cn?.snap_apix);
+  snapApixSetConfig(cfg);
+  return sendJson(res, { ok: true, cfg, state: snapApixStateSnapshot() });
+}
+
+async function handleSnapApixSettingsSave(store, fields, res) {
+  const loaded = await store.loadConnections().catch(() => ({}));
+  const cur = loaded && typeof loaded === 'object' && !Array.isArray(loaded) ? loaded : {};
+  const next = { ...(cur.snap_apix && typeof cur.snap_apix === 'object' && !Array.isArray(cur.snap_apix) ? cur.snap_apix : {}) };
+  let touched = false;
+  for (const k of ['rest_after_products', 'rest_seconds', 'softblock_rest_seconds', 'softblock_cooldown_seconds', 'softblock_max_rests']) {
+    if (fields && fields[k] !== undefined && fields[k] !== '') { next[k] = fields[k]; touched = true; }
+  }
+  const cfg = snapApixNormalizeCfg(next);
+  cur.snap_apix = cfg;
+  await store.saveConnections(cur);
+  snapApixSetConfig(cfg);
+  return sendJson(res, { ok: true, cfg, state: snapApixStateSnapshot(), touched });
+}
+
 export async function handleAdminGet(store, q, res, req, ctxRef = null) {
   try {
     if (q.has('vc_check')) return await handleVcCheck(store, q, res);
@@ -3337,6 +3359,7 @@ export async function handleAdminGet(store, q, res, req, ctxRef = null) {
     if (q.has('vc_deploy_info')) return await handleVcDeployInfo(store, res);
     if (q.has('vc_settings')) return await handleVcSettings(store, q, null, res);
     if (q.has('code_update_status')) return await handleCodeUpdateStatus(store, res);
+    if (q.has('snap_apix_settings')) return await handleSnapApixSettingsGet(store, res);
     if (q.has('code_update_sync_state')) {
       const meta = await serverFileMeta(store);
       return sendJson(res, { ok: true, version: LEGACY_VERSION, sha: meta.sha.slice(0, 12), branch: String(param(q, null, 'branch') || '') });
@@ -3476,6 +3499,7 @@ export async function handleAdminPost(store, q, fields, files, res, req, ctx) {
   try {
     const action = String(fields?.action || '');
     if (q.has('vc_settings')) return await handleVcSettings(store, q, fields, res);
+    if (q.has('snap_apix_settings_save')) return await handleSnapApixSettingsSave(store, fields || {}, res);
     if (action === 'php_runtime_apply' || fields?.php_runtime_apply !== undefined) {
       const r = await phpRuntimeApply(store, fields || {}, req);
       return sendJson(res, r, toInt(r.http, 200) || 200);

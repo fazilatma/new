@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.807</span>
+        onclick="toggleSettingsPanel()">v10.808</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -978,6 +978,22 @@ html[data-skin="gloss"] .progress-bar{
 <button type="button" class="btn btn-green" id="phpRuntimeApplyBtn" onclick="phpRuntimeApply()">🛠 اعمال تنظیمات امن</button>
 </div>
 <div id="phpRuntimeResult" style="font-size:10.5px;line-height:1.8;color:#cbd5e1"><span style="color:#64748b">برای مشاهدهٔ گزارش، این بخش را باز کنید.</span></div>
+</div>
+</div>
+
+<!-- v10.808: Snappshop apix rest settings -->
+<div class="smenu" id="snapApixSmenu">
+<div class="smenu-hdr" style="background:linear-gradient(90deg,#7c2d12,#0f172a)" onclick="toggleSmenu(this);snapApixLoad(true)"><h3>🧊 استراحت موتور اسنپ‌شاپ (apix)</h3><span class="cst off" id="snapApixStatus">—</span><span class="arrow">▼</span></div>
+<div class="smenu-body">
+<div style="font-size:10.5px;color:#94a3b8;line-height:1.9;margin-bottom:8px">اسنپ‌شاپ پس از حدود ۹۰۰ تا ۱۰۰۰ محصولِ سریع، با خطای «automated access prohibited» جریان API را می‌بندد. این تنظیمات بین صفحات استراحت می‌کند و هنگام مسدودی پس از مکث طولانی روی همان صفحه ادامه می‌دهد؛ توکن مهمان هم تازه می‌شود و ادامه از همان صفحه انجام می‌شود، نه از صفر.</div>
+<label class="clbl">استراحت پس از هر محصول (۰ = خاموش)<input id="snapRestAfter" type="number" min="0" max="100000" step="10" dir="ltr" style="max-width:110px"></label>
+<label class="clbl">مدت استراحت دوره‌ای (ثانیه)<input id="snapRestSec" type="number" min="0" max="1800" step="5" dir="ltr" style="max-width:110px"></label>
+<label class="clbl">استراحت هنگام مسدودی خودکار (ثانیه)<input id="snapSoftRestSec" type="number" min="5" max="1800" step="5" dir="ltr" style="max-width:110px"></label>
+<label class="clbl">کول‌داون لبه هنگام مسدودی (ثانیه)<input id="snapSoftCdSec" type="number" min="30" max="3600" step="10" dir="ltr" style="max-width:110px"></label>
+<label class="clbl">تلاش دوباره پس از استراحت برای هر صفحه<input id="snapSoftMaxRests" type="number" min="0" max="24" step="1" dir="ltr" style="max-width:110px"></label>
+<div class="cact" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button type="button" class="btn btn-green" onclick="snapApixSave()">💾 ذخیره تنظیمات اسنپ‌شاپ</button><button type="button" class="btn btn-gray" onclick="snapApixLoad(true)">↻ تازه‌سازی وضعیت</button></div>
+<div id="snapApixMsg" class="tpe-note"></div>
+<div id="snapApixState" style="font-size:10.5px;line-height:1.9;color:#cbd5e1"></div>
 </div>
 </div>
 
@@ -1859,7 +1875,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.807</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.808</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -6721,6 +6737,41 @@ function phpRuntimeRender(d){
   const managed=u.managed_settings||{},managedKeys=Object.keys(managed);if(managedKeys.length)html+='<div style="margin-top:5px;color:#fde68a">تنظیمات نوشته‌شده'+(u.cache_ttl?' (کش تا '+esc(String(u.cache_ttl))+' ثانیه)':'')+': '+managedKeys.map(k=>esc(k)+'='+esc(managed[k])).join(' · ')+'</div>';
   if((d.provider_actions||[]).length)html+='<div class="alert alert-warn" style="margin-top:7px"><b>نیازمند اقدام هاست:</b><br>'+d.provider_actions.map(x=>'• '+esc(x)).join('<br>')+'</div>';
   box.innerHTML=html;if(badge){const good=(ex.missing_required||[]).length===0&&!!fn.exec;badge.textContent=good?'آماده':'نیازمند تنظیم';badge.className='cst '+(good?'on':'off');}
+}
+function snapApixFill(d){
+  const cfg=(d&&d.cfg)||{};
+  const st=(d&&d.state)||{};
+  const set=(id,v)=>{const el=$(id);if(el)el.value=v;};
+  set('snapRestAfter',cfg.rest_after_products??250);
+  set('snapRestSec',cfg.rest_seconds??60);
+  set('snapSoftRestSec',cfg.softblock_rest_seconds??120);
+  set('snapSoftCdSec',cfg.softblock_cooldown_seconds??300);
+  set('snapSoftMaxRests',cfg.softblock_max_rests??6);
+  const box=$('snapApixState');
+  if(box){
+    const t=(s)=>s?new Date(s*1000).toLocaleString('fa-IR'):'—';
+    box.innerHTML='محصول از آخرین استراحت: <b>'+(st.products_since_rest??0)+'</b><br>استراحت‌های انجام‌شده: <b>'+(st.rests_done??0)+'</b> · آخرین استراحت: '+t(st.last_rest_at)+'<br>مسدودی‌های خودکار: <b>'+(st.soft_blocks??0)+'</b> · آخرین مسدودی: '+t(st.last_soft_block_at)+'<br>لبه‌های در کول‌داون: <b>'+(st.cooled_edges??0)+'</b>';
+  }
+  const pill=$('snapApixStatus');
+  if(pill)pill.textContent='استراحت هر '+(cfg.rest_after_products??250)+' محصول'+(st.soft_blocks?(' · '+st.soft_blocks+' مسدودی'):'');
+}
+function snapApixLoad(force){
+  fetch('?snap_apix_settings=1&_='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(d=>{if(d&&d.ok)snapApixFill(d);}).catch(()=>{});
+}
+function snapApixSave(){
+  const msg=$('snapApixMsg');
+  const val=(id)=>{const el=$(id);return el?el.value:'';};
+  const fd=new FormData();
+  fd.append('rest_after_products',val('snapRestAfter'));
+  fd.append('rest_seconds',val('snapRestSec'));
+  fd.append('softblock_rest_seconds',val('snapSoftRestSec'));
+  fd.append('softblock_cooldown_seconds',val('snapSoftCdSec'));
+  fd.append('softblock_max_rests',val('snapSoftMaxRests'));
+  if(msg)msg.textContent='⏳ در حال ذخیره…';
+  fetch('?snap_apix_settings_save=1&_='+Date.now(),{method:'POST',body:fd,cache:'no-store'}).then(r=>r.json()).then(d=>{
+    if(d&&d.ok){snapApixFill(d);if(msg)msg.textContent='✅ ذخیره شد — از استخراج بعدی اعمال می‌شود.';}
+    else if(msg)msg.textContent='❌ خطا در ذخیره: '+((d&&d.error)||'نامشخص');
+  }).catch(e=>{if(msg)msg.textContent='❌ خطای شبکه: '+e;});
 }
 function phpRuntimeLoad(force){if(window._phpRuntimeLoaded&&!force)return;const box=$('phpRuntimeResult');if(box)box.innerHTML='<span style="color:#facc15">⏳ در حال بررسی PHP…</span>';fetch('?php_runtime_status=1&_='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(d=>{window._phpRuntimeLoaded=true;phpRuntimeRender(d);}).catch(e=>{if(box)box.innerHTML='<div class="alert alert-error">خطا در خواندن تنظیمات PHP</div>';});}
 function phpRuntimeApply(){
@@ -13276,7 +13327,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.807';
+const S4_LOADED_VERSION='10.808';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13349,6 +13400,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.808', t:'🧊 استراحت خودکار موتور اسنپ‌شاپ هنگام «automated access prohibited»', items:[
+'مسدودی نرم اسنپ‌شاپ (متن automated access prohibited) حالا شناسایی می‌شود: لبهٔ CDN کول‌داون بلند می‌گیرد، توکن مهمان باطل و تازه می‌شود و استخراج روی همان صفحه با مکث‌های طولانی ادامه می‌دهد؛ اگر مسدودی پابرجا ماند، توقف امنِ قابل‌ادامه از همان صفحه انجام می‌شود و محصولات جمع‌شده به‌عنوان نتیجهٔ نهایی نصفه ذخیره نمی‌شوند.',
+'زیرمنوی «🧊 استراحت موتور اسنپ‌شاپ (apix)» در منوی همبرگری: استراحت دوره‌ای پس از هر N محصول (پیش‌فرض ۲۵۰ محصول / ۶۰ ثانیه)، مدت استراحت هنگام مسدودی، کول‌داون لبه و سقف تلاش مجدد — همه قابل تنظیم و با وضعیت زنده (شمار محصول از آخرین استراحت، تعداد استراحت‌ها و مسدودی‌ها).'
+]},
 {v:'10.807', t:'🛍️ لینک‌های «پرفروش‌ها» و کمپین اسنپ‌شاپ (product-list) هم از API خوانده می‌شوند', items:[
 'پروفایل پرفروش‌های اسنپ‌شاپ با آدرس /product-list/… هیچ‌چیز استخراج نمی‌کرد چون موتور apix این نوع مسیر را نمی‌شناخت (snappshop_route_unsupported) و روی پوسته‌ی خالی صفحه می‌افتاد؛ حالا مثل دسته‌ها با page_type=product_list از /landing/v2 خوانده می‌شود و پارامتر sort لینک (ترتیب پرفروش‌ها) هم به API پاس داده می‌شود.',
 'مسیرهای campaign و landing و فروشنده/برند و پیشوند product-category هم که در نسخه‌ی PHP بودند و در Node جا افتاده بودند، به پارسر اضافه شدند تا دو نسخه یک رفتار داشته باشند.'
@@ -24995,7 +25050,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.807';
+  const cur='10.808';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'

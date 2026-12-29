@@ -38,12 +38,12 @@ import {
   galleryExtract, galleryImgFromNode, s4ExtractDetailNodeValue,
   s4ParseWeightGrams, variationsExtract,
 } from './detail.mjs';
-import { fetchHtml, fetchHtmlForEngine, sleep } from './fetch.mjs';
+import { fetchHtml, fetchHtmlForEngine, sleep, snapApixNormalizeCfg, snapApixSetConfig } from './fetch.mjs';
 import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from './parsers.mjs';
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.807';
+export const APP_VERSION = '10.808';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -1588,6 +1588,7 @@ export class ExtractService {
           if (savedNext !== '') pageUrl = savedNext;
         }
 
+        try { snapApixSetConfig(snapApixNormalizeCfg(cn?.snap_apix)); } catch { /* ignore */ }
         let res = await fetchHtmlForEngine(pageUrl, 20, extractEngine, selectors, cn);
         if (extractEngine === 'basalam_api' && Object.prototype.hasOwnProperty.call(res, 'basalam_next_url')) {
           nextUrl = String(res.basalam_next_url ?? '').trim() || null;
@@ -1597,11 +1598,56 @@ export class ExtractService {
         const finNote = (finUrl !== '' && finUrl.replace(/\/+$/, '') !== String(pageUrl).replace(/\/+$/, '')) ? `  ← نهایی: ${finUrl}` : '';
         const logs = [`📄 صفحه ${page}: ${res.ok ? '✓' : '✗'} (HTTP ${parseInt(res.code ?? 0, 10) || 0}) — ${pageUrl}${finNote}`];
 
+        // v10.808: automated-access soft block — long same-page rests
+        // (fetch layer already cooled the edge + rotated the guest
+        // token); these rests do not burn page-failure strikes. When
+        // rests exhaust, the generic page_fetch_error path below is
+        // primed (pageFailStreak=1 -> 2) into the resumable pause.
+        // Runs AFTER the page log line above and BEFORE the ride-out
+        // loop, so exhausted rests still fail cleanly on this page.
+        if (res && res.softBlock && !res.ok) {
+          const snapCfg = snapApixNormalizeCfg(cn?.snap_apix);
+          let softRests = 0;
+          while (res && res.softBlock && !res.ok && softRests < snapCfg.softblock_max_rests) {
+            softRests++;
+            const restSec = snapCfg.softblock_rest_seconds;
+            logs.push(`🧊 مسدودی خودکار اسنپ‌شاپ در صفحهٔ ${page} — ${restSec}ث استراحت و تلاش مجدد (${softRests}/${snapCfg.softblock_max_rests})`);
+            let leftSec = restSec;
+            while (leftSec > 0) {
+              const stepSec = Math.min(5, leftSec);
+              await sleep(stepSec * 1000);
+              leftSec -= stepSec;
+              try { await this.lockBeat(queueId, pkFinal); } catch { /* ignore */ }
+              try {
+                await this.writeProgress({
+                  running: true, done: false, products_saved: false, total: progressPageTarget,
+                  current: page, started_at: startedAt, last_progress_ts: this.now(), queue_id: queueId,
+                  recent_log: logs, total_log_count: page,
+                  extracted: Object.keys(allProducts).length, page, page_ok: false,
+                  profile_key: pkFinal,
+                });
+              } catch { /* ignore */ }
+            }
+            res = await fetchHtmlForEngine(pageUrl, 20, extractEngine, selectors, cn);
+            if (extractEngine === 'basalam_api' && Object.prototype.hasOwnProperty.call(res, 'basalam_next_url')) {
+              nextUrl = String(res.basalam_next_url ?? '').trim() || null;
+            }
+            if (res && res.ok) { logs.push(`✅ پس از استراحت، صفحهٔ ${page} باز شد`); break; }
+            logs.push(`📄 صفحه ${page}: تلاش پس از استراحت ${softRests} — ${res.ok ? '✓' : '✗'} (HTTP ${parseInt(res.code ?? 0, 10) || 0})`);
+            logs[0] = String(logs[logs.length - 1]); // keep the head line fresh
+          }
+          if (res && res.softBlock && !res.ok) {
+            logs.push(`🧊 مسدودی خودکار اسنپ‌شاپ پس از ${softRests} استراحت پابرجاست — توقف امن و ادامه از همین صفحه`);
+            pageFailStreak = 1;
+          }
+        }
+
         // v10.801: ride out rate-limit bursts (429/403/425/408) on the same
         // page with sleeps — do not count them as strikes toward a
         // pause (the old loop paused after 2 strikes, auto-resumed
         // seconds later, and hammered the limiter forever).
         for (let rlAttempt = 1; rlAttempt <= 3
+          && !(res && res.softBlock) // v10.808: soft-block already took long rests — short ride-outs would re-ban
           && (parseInt(res.code ?? 0, 10) === 429 || parseInt(res.code ?? 0, 10) === 403 || parseInt(res.code ?? 0, 10) === 425 || parseInt(res.code ?? 0, 10) === 408); rlAttempt++) {
           const waitMs = Math.min(15000, 1500 * (2 ** (rlAttempt - 1)) + Math.floor(Math.random() * 500));
           logs.push(`⏳ صفحهٔ ${page} با HTTP ${parseInt(res.code, 10)} رد شد — ${Math.round(waitMs / 100) / 10}ث صبر و تلاش مجدد (${rlAttempt}/۳)`);

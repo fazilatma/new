@@ -1207,8 +1207,75 @@ export const SNAP_APIX_STATE = {
   pdpCooldownUntil: 0,
   total200: 0,
   total429: 0,
+  productsSinceRest: 0,
+  restsDone: 0,
+  softBlocks: 0,
+  lastRestAt: 0,
+  lastSoftBlockAt: 0,
   gateChain: Promise.resolve(),
 };
+
+// v10.808: configurable rest mechanism. Snappshop answers
+// "automated access prohibited" (403) after roughly 900-1000 rapid
+// products; the cure is pacing by product count + long rests on the
+// same page (extractor), fresh guest token and a long edge cooldown
+// on the soft-block signal. Settings live in cn.snap_apix and are
+// pushed here via snapApixSetConfig() by the extractor/settings.
+export const SNAP_APIX_DEFAULT_CFG = {
+  rest_after_products: 250,
+  rest_seconds: 60,
+  softblock_rest_seconds: 120,
+  softblock_cooldown_seconds: 300,
+  softblock_max_rests: 6,
+};
+export const SNAP_APIX_CFG = { ...SNAP_APIX_DEFAULT_CFG };
+
+function snapCfgNum(v, def, min, max) {
+  if (v === '' || v === null || v === undefined) return def;
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+}
+
+export function snapApixNormalizeCfg(raw) {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    rest_after_products: snapCfgNum(r.rest_after_products, SNAP_APIX_DEFAULT_CFG.rest_after_products, 0, 100000),
+    rest_seconds: snapCfgNum(r.rest_seconds, SNAP_APIX_DEFAULT_CFG.rest_seconds, 0, 1800),
+    softblock_rest_seconds: snapCfgNum(r.softblock_rest_seconds, SNAP_APIX_DEFAULT_CFG.softblock_rest_seconds, 5, 1800),
+    softblock_cooldown_seconds: snapCfgNum(r.softblock_cooldown_seconds, SNAP_APIX_DEFAULT_CFG.softblock_cooldown_seconds, 30, 3600),
+    softblock_max_rests: snapCfgNum(r.softblock_max_rests, SNAP_APIX_DEFAULT_CFG.softblock_max_rests, 0, 24),
+  };
+}
+
+export function snapApixSetConfig(raw) {
+  Object.assign(SNAP_APIX_CFG, snapApixNormalizeCfg(raw));
+  return SNAP_APIX_CFG;
+}
+
+export function snapApixAddProducts(n) {
+  const inc = Math.max(0, parseInt(n, 10) || 0);
+  if (inc > 0) SNAP_APIX_STATE.productsSinceRest += inc;
+}
+
+export function snapApixStateSnapshot() {
+  const st = SNAP_APIX_STATE;
+  const now = Date.now();
+  let cooledEdges = 0;
+  for (const until of st.popCooldown.values()) if (until > now) cooledEdges++;
+  return {
+    products_since_rest: st.productsSinceRest,
+    rests_done: st.restsDone,
+    soft_blocks: st.softBlocks,
+    last_rest_at: st.lastRestAt ? Math.floor(st.lastRestAt / 1000) : 0,
+    last_soft_block_at: st.lastSoftBlockAt ? Math.floor(st.lastSoftBlockAt / 1000) : 0,
+    cooled_edges: cooledEdges,
+    cfg: { ...SNAP_APIX_CFG },
+  };
+}
+
+export function snapIsSoftBlockText(text) {
+  return /automated access prohibited/i.test(String(text ?? ''));
+}
 
 export function snapApixLiveMode() {
   if (process.env.S4_SNAPPSHOP_APIX_LIVE === '1') return true;
@@ -1244,6 +1311,15 @@ function snapPickEdges() {
 function snapReserveSlot(isPdp) {
   const st = SNAP_APIX_STATE;
   const task = async () => {
+    // v10.808: product-count rest (PLP only) — pause briefly after
+    // every N fetched products so the automated-access quota resets.
+    if (!isPdp && SNAP_APIX_CFG.rest_after_products > 0 && st.productsSinceRest >= SNAP_APIX_CFG.rest_after_products) {
+      const restMs = SNAP_APIX_CFG.rest_seconds * 1000;
+      if (restMs > 0) await sleep(restMs);
+      st.productsSinceRest = 0;
+      st.restsDone++;
+      st.lastRestAt = Date.now();
+    }
     const now0 = Date.now();
     if (isPdp && st.pdpCooldownUntil > now0) {
       await sleep(Math.min(95000, st.pdpCooldownUntil - now0));
@@ -1268,10 +1344,22 @@ function snapBookkeepSuccess(isPdp, edgeIp) {
   if (isPdp) { st.pdpStreak = 0; st.pdpCooldownUntil = 0; }
 }
 
-function snapBookkeepFailure(code, isPdp, edgeIp, isLastPop) {
+function snapBookkeepFailure(code, isPdp, edgeIp, isLastPop, softBlock = false) {
   const st = SNAP_APIX_STATE;
   const key = edgeIp || 'default_dns';
   const now = Date.now();
+  if (softBlock) {
+    // v10.808: "automated access prohibited" — long edge cooldown,
+    // hard guest-token invalidation (next attempt mints a fresh one
+    // on another edge); the caller stops hammering immediately.
+    st.popCooldown.set(key, now + Math.max(30, SNAP_APIX_CFG.softblock_cooldown_seconds) * 1000);
+    st.gapBoostUntil = now + 300000;
+    st.softBlocks++;
+    st.lastSoftBlockAt = now;
+    _snapGuestToken = '';
+    _snapGuestTokenAt = 0;
+    return;
+  }
   if (code === 429 || code === 425) {
     st.popCooldown.set(key, now + 150000);
     st.total429++;
@@ -1443,11 +1531,13 @@ async function snappshopApiRequest(method, path, bodyObj, timeoutSec = 25) {
     });
     let token = await snappshopGuestToken(timeoutSec);
     let r = await doFetch(token);
+    if (snapIsSoftBlockText(r.text)) return { ...r, softBlock: true, error: 'snappshop_automated_access_prohibited' };
     // v10.801: 403/429 can also be token-bound on apix — one fresh
     // guest token retry before surfacing the failure upstream.
     if (r.code === 401 || r.code === 403 || r.code === 429 || r.code === 425) {
       token = await snappshopGuestToken(timeoutSec, true);
       r = await doFetch(token);
+      if (snapIsSoftBlockText(r.text)) return { ...r, softBlock: true, error: 'snappshop_automated_access_prohibited' };
     }
     return r;
   }
@@ -1468,6 +1558,10 @@ async function snappshopApiRequest(method, path, bodyObj, timeoutSec = 25) {
       ? await snapHttpsText({ method, path: livePath, headers: headersFor(token), body, timeoutSec, edgeIp })
       : await httpText(`${SNAPPSHOP_APIX_BASE}${livePath}`, { timeoutSec, method, headers: headersFor(token), body });
     last = r;
+    if (snapIsSoftBlockText(r.text)) {
+      snapBookkeepFailure(r.code || 403, isPdp, edgeIp, true, true);
+      return { ...r, ok: false, softBlock: true, error: 'snappshop_automated_access_prohibited' };
+    }
     if (r.code === 401 && !refreshed) {
       refreshed = true;
       try { token = await snappshopGuestToken(timeoutSec, true); } catch { /* keep old token */ }
@@ -1776,7 +1870,7 @@ export async function fetchHtmlSnappshopApi(url, timeoutSec = 25) {
     if (route.kind === 'product') {
       const r = await snappshopApiRequest('GET', `/products/v2/${encodeURIComponent(route.product_id)}`, null, timeoutSec);
       if (r.code === 404) return { ...base, code: 404, error: 'Snappshop API product 404' };
-      if (!r.ok) return { ...base, code: r.code || 0, error: r.error || `HTTP ${r.code}` };
+      if (!r.ok) return { ...base, code: r.code || 0, error: r.error || `HTTP ${r.code}`, ...(r.softBlock ? { softBlock: true } : {}) };
       let j = null;
       try { j = JSON.parse(r.text); } catch { j = null; }
       const data = snapIsObj(j?.data) ? j.data : null;
@@ -1804,12 +1898,13 @@ export async function fetchHtmlSnappshopApi(url, timeoutSec = 25) {
       if (route.sort) bodyObj.sort = route.sort;
     }
     const r = await snappshopApiRequest('POST', path, bodyObj, timeoutSec);
-    if (!r.ok) return { ...base, code: r.code || 0, error: r.error || `HTTP ${r.code}` };
+    if (!r.ok) return { ...base, code: r.code || 0, error: r.error || `HTTP ${r.code}`, ...(r.softBlock ? { softBlock: true } : {}) };
     let j = null;
     try { j = JSON.parse(r.text); } catch { j = null; }
     const section = j ? snappshopPlpSection(j) : null;
     if (!section) return { ...base, code: r.code || 200, error: 'snappshop_no_plp_section' };
     const items = Array.isArray(section.items) ? section.items : [];
+    snapApixAddProducts(items.length);
     const { html, count } = buildSnappshopListHtml(items);
     const pag = snapIsObj(section.pagination) ? section.pagination : {};
     const totalPages = parseInt(pag.total_pages ?? 0, 10) || 0;
@@ -1859,6 +1954,7 @@ export async function fetchHtml(url, timeoutSec = 25) {
       const api = await fetchHtmlSnappshopApi(url, timeoutSec);
       if (api.ok) return api;
       if (parseInt(api.code ?? 0, 10) === 404) return api;
+      if (api.softBlock) return api; // v10.808: resting is the extractor's job — do not fall through to the shell
       // Fall through to a direct web fetch (JS shell; fetchHtmlSmart
       // applies the jina/render fallbacks from there).
     }
@@ -1929,7 +2025,7 @@ export async function fetchHtmlForEngine(url, timeoutSec, engine, sel = {}, cn =
     // still set to jina/selectors) — the direct page is a JS shell
     // and jina returns Empty for snappshop from Iranian servers.
     const api = await fetchHtmlSnappshopApi(url, timeoutSec);
-    if (api.ok || parseInt(api.code ?? 0, 10) === 404) return api;
+    if (api.ok || parseInt(api.code ?? 0, 10) === 404 || api.softBlock) return api;
   }
   if (e === 'jina') return fetchHtmlJinaReader(url, timeoutSec);
   if (!extractionEngineUsesRender(e)) return fetchHtmlSmart(url, timeoutSec, cn);
