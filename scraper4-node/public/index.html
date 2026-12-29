@@ -103,7 +103,7 @@ try{window.addEventListener("storage",function(e){if(e&&e.key===KEY)apply(read()
 .sendq-card{--sq:#38bdf8;position:relative;overflow:hidden;background:linear-gradient(145deg,#111827,#0b1220);border:1px solid #334155;border-radius:14px;padding:12px;margin:8px 0;box-shadow:0 8px 22px #02061755;cursor:pointer;transition:.18s}.sendq-card:hover{border-color:var(--sq);transform:translateY(-1px)}.sendq-card:before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--sq)}.sendq-head{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:9px;align-items:center}.sendq-logo{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:color-mix(in srgb,var(--sq) 18%,#0f172a);border:1px solid color-mix(in srgb,var(--sq) 45%,#334155);font-size:18px}.sendq-name{color:#f8fafc;font-weight:850;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sendq-context{display:flex;gap:5px;flex-wrap:wrap;margin-top:3px}.sendq-chip{padding:2px 6px;border-radius:999px;background:#1e293b;color:#94a3b8;font-size:8.5px}.sendq-status{padding:5px 8px;border-radius:999px;font-size:9px;font-weight:850;white-space:nowrap}.sendq-progress-head{display:flex;justify-content:space-between;gap:8px;margin-top:11px;color:#cbd5e1;font-size:10px}.sendq-track{height:9px;background:#1e293b;border-radius:999px;overflow:hidden;margin-top:5px;border:1px solid #334155}.sendq-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--sq),color-mix(in srgb,var(--sq) 55%,white));transition:width .5s}.sendq-card.is-running .sendq-fill{background:repeating-linear-gradient(115deg,var(--sq) 0 12px,color-mix(in srgb,var(--sq) 55%,white) 12px 24px);animation:pipeFlow 1.2s linear infinite}.sendq-metrics{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin-top:10px}.sendq-metric{background:#0f172a;border:1px solid #273449;border-radius:8px;padding:6px 4px;text-align:center;color:#64748b;font-size:8px}.sendq-metric b{display:block;color:#e2e8f0;font-size:12px;margin-bottom:1px}.sendq-metric-retired{border-color:#be185d;background:#50072455;color:#f9a8d4;box-shadow:inset 0 0 0 1px #f472b622}.sendq-foot{display:flex;align-items:center;gap:6px;margin-top:9px;padding-top:8px;border-top:1px dashed #334155}.sendq-hint{color:#7dd3fc;font-size:9px;font-weight:700;flex:1}.sendq-actions{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}.sendq-actions button{font-size:9px!important;padding:4px 7px!important;border-radius:7px!important}.sendq-reason{margin-top:8px;padding:7px 8px;border-radius:8px;background:#7f1d1d25;color:#fca5a5;font-size:9px;line-height:1.6}@media(max-width:720px){.sendq-card{padding:10px;border-radius:12px}.sendq-head{grid-template-columns:34px minmax(0,1fr);}.sendq-logo{width:34px;height:34px}.sendq-status{grid-column:1/3;justify-self:start}.sendq-metrics{grid-template-columns:repeat(3,1fr)}.sendq-foot{align-items:flex-start;flex-direction:column}.sendq-actions{width:100%;justify-content:stretch}.sendq-actions button{flex:1}.sendq-card:hover{transform:none}}
 .scard{background:#1e293b;border:1px solid #334155;border-radius:8px;padding:8px;margin:4px 0;display:flex;gap:8px;align-items:flex-start;transition:border-color .2s}.scard:hover{border-color:#475569}.scard-img{width:48px;height:48px;border-radius:6px;object-fit:cover;flex-shrink:0;background:#0f172a}.scard-noimg{width:48px;height:48px;border-radius:6px;flex-shrink:0;background:#0f172a;display:flex;align-items:center;justify-content:center;color:#475569;font-size:18px}.scard-body{flex:1;min-width:0;direction:rtl}.scard-title{color:#e2e8f0;font-weight:700;font-size:11px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl}.scard-meta{display:flex;gap:6px;flex-wrap:wrap;font-size:10px;margin-bottom:2px;direction:rtl}
 .scard-meta span{display:inline-flex;align-items:center;gap:2px}.scard-price{color:#4ade80;font-family:monospace;font-size:10px;direction:ltr}.scard-cat{color:#c084fc;font-size:9px}.scard-unit{color:#64748b;font-size:9px}.scard-result{font-size:10px;font-weight:700;margin-top:2px}.scard-ok{color:#4ade80}.scard-up{color:#facc15}.scard-skip{color:#94a3b8}.scard-fail{color:#f87171}.scard-retired{color:#fbbf24}.scard.scard-ok{border-left:3px solid #4ade80}.scard.scard-up{border-left:3px solid #facc15}.scard.scard-skip{border-left:3px solid #94a3b8}.scard.scard-fail{border-left:3px solid #f87171}.scard.scard-retired{border-left:3px solid #fbbf24}.scard-err{color:#f87171;font-size:9px;margin-top:2px;direction:rtl;background:#7f1d1d20;padding:1px 6px;border-radius:3px}.scard-reason{color:#fbbf24;font-size:9px;margin-top:2px;direction:rtl;background:#42200620;padding:1px 6px;border-radius:3px}.scard-rid{color:#60a5fa;font-size:9px;direction:ltr}
-.ssum{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:10px}.ssum .si{background:#0f172a;border:1px solid #334155;border-radius:10px;padding:10px;text-align:center}.ssum .si b{font-size:18px;display:block}.ssum .si span{color:#64748b;font-size:10px}@media(min-width:900px){body{padding:16px;padding-bottom:16px}h1{font-size:22px}.main-tabs{position:static;border-top:none;box-shadow:none;background:#1e293b;border:1px solid #334155;border-radius:12px;margin-bottom:14px;padding:3px}.main-tab{padding:12px;border-radius:8px;flex-direction:row;gap:8px;font-size:13px}.main-tab .t-icon{font-size:16px}.main-tab.active{background:#3b82f6}.main-tab .badge{position:static;margin-right:4px;min-width:auto}.visual-container{grid-template-columns:1fr 320px}.grid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}.btn{padding:10px 16px}.profile-row{flex-wrap:nowrap}}
+.ssum{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:10px}.ssum .si{background:#0f172a;border:1px solid #334155;border-radius:10px;padding:10px;text-align:center}.ssum .si b{font-size:18px;display:block}.ssum .si span{color:#64748b;font-size:10px}@media(min-width:900px){body{padding:16px;padding-bottom:92px}h1{font-size:22px}.main-tabs{position:fixed;bottom:0;left:0;right:0;border-radius:0;margin-bottom:0;padding:6px 10px;padding-bottom:calc(6px + env(safe-area-inset-bottom))}.main-tab{padding:12px;border-radius:8px;flex-direction:row;gap:8px;font-size:13px;justify-content:center}.main-tab .t-icon{font-size:16px}.main-tab.active{background:#3b82f6}.main-tab .badge{position:static;margin-right:4px;min-width:auto}.visual-container{grid-template-columns:1fr 320px}.grid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}.btn{padding:10px 16px}.profile-row{flex-wrap:nowrap}}
 .bsl-modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:100001;display:flex;align-items:center;justify-content:center;padding:10px}.bsl-modal{background:#0f172a;border:1px solid #334155;border-radius:14px;max-width:95vw;max-height:90vh;overflow:hidden;display:flex;flex-direction:column;width:900px}.bsl-modal-head{padding:12px 16px;background:#1e293b;border-bottom:1px solid #334155;display:flex;align-items:center;justify-content:space-between}.bsl-modal-head h2{margin:0;font-size:15px;color:#67e8f9}
 /* =====================================================================
    v9.96: نوارهای فشردهٔ سربرگِ مودال‌ها
@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.811</span>
+        onclick="toggleSettingsPanel()">v10.812</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -1876,7 +1876,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.811</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.812</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -13354,7 +13354,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.811';
+const S4_LOADED_VERSION='10.812';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13427,6 +13427,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.812', t:'📌 نوار تب‌های اصلی در محیط PC هم چسبان به پایین صفحه است', items:[
+'در دسکتاپ (عرض بالای ۹۰۰ پیکسل) نوار «شروع، تنظیمات، نتایج و…» قبلاً داخل جریان صفحه و به‌شکل یک کپسول زیر عنوان هدر بود و با اسکرول ناپدید می‌شد. حالا در PC هم دقیقاً مثل موبایل به پایین صفحه چسبیده است و همیشه در دسترس می‌ماند.',
+'برای اینکه تهِ محتوای صفحه زیر نوار پنهان نشود، فاصلهٔ پایین بدنه در دسکتاپ هم به اندازهٔ ارتفاع نوار (۹۲ پیکسل) تنظیم شد و تب‌های ردیفی دسکتاپ وسط‌چین شدند.'
+]},
 {v:'10.811', t:'🪟 باکس پیشرفت زندهٔ استخراج همیشه هنگام اجرای فعال دیده می‌شود', items:[
 'علت ناپدیدشدن گهگاهی باکس پیشرفت زنده پیدا و رفع شد: باکس فقط وقتی نشان داده می‌شد که استخراج از همین تب شروع شده باشد؛ اجراهای پس‌زمینه (کران، نگهبان، ادامهٔ خودکار یا تب دیگر) و شروع مرحلهٔ دوم پس از پایان مرحلهٔ اول، باکس را نمی‌آوردند و مسیر اعمال پیشرفت هم هرگز باکس پنهان را برنمی‌گرداند.',
 'حالا هر ردیف «در حال اجرا» یا «در صف» در صف استخراج — از هر منبعی — باکس زنده و رصد پیشرفت را خودکار فعال می‌کند و هر گزارشِ در حال اجرا باکس را نشان می‌دهد؛ گذار بین فازها و اجراهای پشت‌سرهم هم بدون ریفرش صفحه دیده می‌شوند.'
@@ -25088,7 +25092,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.811';
+  const cur='10.812';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'
