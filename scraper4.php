@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.808';
+const APP_VERSION = '10.809';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -57349,6 +57349,11 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"snap_apix_settings_save")!==false
         &&strpos($selfSrc,"{v:'10." . "808'")!==false
         &&version_compare(APP_VERSION,'10.808','>='));
+    $add('10.809','عنوان زیرمنوی تنظیمات موتور استخراج اسنپ‌شاپ عمومی شد',
+        strpos($selfSrc,'<h3>تنظیمات موتور استخراج اسنپ‌شاپ</h3>')!==false
+        &&strpos($selfSrc,'id="snapApixSmenu"')!==false
+        &&strpos($selfSrc,"{v:'10." . "809'")!==false
+        &&version_compare(APP_VERSION,'10.809','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -107463,7 +107468,7 @@ html[data-skin="gloss"] .progress-bar{
 
 <!-- v10.808: Snappshop apix rest settings -->
 <div class="smenu" id="snapApixSmenu">
-<div class="smenu-hdr" style="background:linear-gradient(90deg,#7c2d12,#0f172a)" onclick="toggleSmenu(this);snapApixLoad(true)"><h3>🧊 استراحت موتور اسنپ‌شاپ (apix)</h3><span class="cst off" id="snapApixStatus">—</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" style="background:linear-gradient(90deg,#7c2d12,#0f172a)" onclick="toggleSmenu(this);snapApixLoad(true)"><h3>تنظیمات موتور استخراج اسنپ‌شاپ</h3><span class="cst off" id="snapApixStatus">—</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#94a3b8;line-height:1.9;margin-bottom:8px">اسنپ‌شاپ پس از حدود ۹۰۰ تا ۱۰۰۰ محصولِ سریع، با خطای «automated access prohibited» جریان API را می‌بندد. این تنظیمات بین صفحات استراحت می‌کند و هنگام مسدودی پس از مکث طولانی روی همان صفحه ادامه می‌دهد؛ توکن مهمان هم تازه می‌شود و ادامه از همان صفحه انجام می‌شود، نه از صفر.</div>
 <label class="clbl">استراحت پس از هر محصول (۰ = خاموش)<input id="snapRestAfter" type="number" min="0" max="100000" step="10" dir="ltr" style="max-width:110px"></label>
@@ -119469,6 +119474,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.809', t:'⚙️ زیرمنوی «تنظیمات موتور استخراج اسنپ‌شاپ» در منوی همبرگری', items:[
+    'عنوان زیرمنوی تنظیمات موتور استخراج اسنپ‌شاپ عمومی‌تر شد تا در آینده تنظیمات دیگری از موتور استخراج هم به همین بخش اضافه شود؛ تنظیمات استراحت فعلی (استراحت دوره‌ای بر اساس شمار محصول و مکث هنگام مسدودی خودکار) سر جایش است و تغییری نکرده است.'
+  ]},
   {v:'10.808', t:'🧊 استراحت خودکار موتور اسنپ‌شاپ هنگام «automated access prohibited»', items:[
     'مسدودی نرم اسنپ‌شاپ (متن automated access prohibited) حالا شناسایی می‌شود: لبهٔ CDN کول‌داون بلند می‌گیرد، توکن مهمان باطل و تازه می‌شود و استخراج روی همان صفحه با مکث‌های طولانی ادامه می‌دهد؛ اگر مسدودی پابرجا ماند، توقف امنِ قابل‌ادامه از همان صفحه انجام می‌شود و محصولات جمع‌شده به‌عنوان نتیجهٔ نهایی نصفه ذخیره نمی‌شوند.',
     'زیرمنوی «🧊 استراحت موتور اسنپ‌شاپ (apix)» در منوی همبرگری: استراحت دوره‌ای پس از هر N محصول (پیش‌فرض ۲۵۰ محصول / ۶۰ ثانیه)، مدت استراحت هنگام مسدودی، کول‌داون لبه و سقف تلاش مجدد — همه قابل تنظیم و با وضعیت زنده (شمار محصول از آخرین استراحت، تعداد استراحت‌ها و مسدودی‌ها).'
