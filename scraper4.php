@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.810';
+const APP_VERSION = '10.811';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -57369,6 +57369,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,"snap_apix_settings_save")!==false
         &&strpos($selfSrc,"{v:'10." . "810'")!==false
         &&version_compare(APP_VERSION,'10.810','>='));
+    $add('10.811','باکس پیشرفت زندهٔ استخراج خودترمیم: نمایش هنگام اجرای فعال از هر منبع',
+        strpos($selfSrc,'function ensureExtractProgressUi')!==false
+        &&strpos($selfSrc,'function extractPanelSkeleton')!==false
+        &&strpos($selfSrc,"ensureExtractProgressUi();")!==false
+        &&strpos($selfSrc,"{v:'10." . "811'" )!==false
+        &&version_compare(APP_VERSION,'10.811','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -118069,22 +118075,38 @@ function extractLogClear(){
     d.innerHTML='';d.__lastH='';
 }
 
+function extractPanelSkeleton(title){
+    return '<div style="color:#a855f7;font-weight:bold;padding:8px;margin-bottom:4px;background:#2e106530;border-radius:6px">'+esc(title||'⚡ استخراج در حال اجرا — پیشرفت زنده')+'</div>'
+        +'<div id="liveCounters" class="live-cnt"></div>'
+        +'<div style="display:flex;align-items:center;gap:6px;margin:8px 0 4px">'
+        +'<span style="font-size:12px;color:#a5b4fc;font-weight:bold">📜 گزارش زندهٔ اجرا</span><span style="flex:1"></span>'
+        +'<button type="button" class="exl-btn" onclick="extractLogCopy()" title="همهٔ خطوطِ لاگ به حافظه کپی می‌شود">📋 کپی لاگ</button>'
+        +'<button type="button" class="exl-btn" onclick="extractLogClear()" title="فقط نمایشِ این جعبه پاک می‌شود؛ اجرا ادامه دارد">🧹 پاک‌کردن نمایش</button>'
+        +'</div>'
+        +'<div id="extractLog" style="max-height:400px;overflow-y:auto;font-size:11px;color:#e2e8f0;background:#0f172a80;border:1px solid #33415555;border-radius:8px;padding:6px 8px"></div>'
+        +'<div id="extractStats" style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:10px"></div>'
+        +'<div style="text-align:center;margin-top:8px"><button class="btn btn-red" onclick="stopBackendExtract()">⏹ توقف</button></div>';
+}
+/* v10.811: باکس پیشرفت زنده باید برای اجرای پس‌زمینه (کران/نگهبان/تب دیگر/مرحلهٔ بعد)
+   هم خودکار ظاهر شود — قبلاً فقط وقتی همین تب استخراج را شروع می‌کرد دیده می‌شد.
+   این helper بدون جابه‌جایی تب، اسکلت پنل را در صورت نبودن می‌سازد و باکس را نشان می‌دهد. */
+function ensureExtractProgressUi(title){
+    const panel=$('extractProgressPanel');
+    if(panel&&!$('extractLog')){
+        ensureExtractLogStyles();
+        panel.style.display='block';
+        panel.innerHTML=extractPanelSkeleton(title);
+    }
+    if($('extractProgress'))$('extractProgress').classList.remove('hidden');
+}
+
 function openExtractPanel(title){
     switchMainTab('start');
     const panel=$('extractProgressPanel');
     if(panel){
         ensureExtractLogStyles();
         panel.style.display='block';
-        panel.innerHTML='<div style="color:#a855f7;font-weight:bold;padding:8px;margin-bottom:4px;background:#2e106530;border-radius:6px">'+esc(title)+'</div>'
-            +'<div id="liveCounters" class="live-cnt"></div>'
-            +'<div style="display:flex;align-items:center;gap:6px;margin:8px 0 4px">'
-            +'<span style="font-size:12px;color:#a5b4fc;font-weight:bold">📜 گزارش زندهٔ اجرا</span><span style="flex:1"></span>'
-            +'<button type="button" class="exl-btn" onclick="extractLogCopy()" title="همهٔ خطوطِ لاگ به حافظه کپی می‌شود">📋 کپی لاگ</button>'
-            +'<button type="button" class="exl-btn" onclick="extractLogClear()" title="فقط نمایشِ این جعبه پاک می‌شود؛ اجرا ادامه دارد">🧹 پاک‌کردن نمایش</button>'
-            +'</div>'
-            +'<div id="extractLog" style="max-height:400px;overflow-y:auto;font-size:11px;color:#e2e8f0;background:#0f172a80;border:1px solid #33415555;border-radius:8px;padding:6px 8px"></div>'
-            +'<div id="extractStats" style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:10px"></div>'
-            +'<div style="text-align:center;margin-top:8px"><button class="btn btn-red" onclick="stopBackendExtract()">⏹ توقف</button></div>';
+        panel.innerHTML=extractPanelSkeleton(title);
     }
     if($('extractStatusText'))$('extractStatusText').textContent='⚡ در حال استخراج...';
     if($('extractProgressBar')){$('extractProgressBar').style.width='0%';$('extractProgressBar').style.background='linear-gradient(90deg,#7c3aed,#a855f7)';}
@@ -118200,6 +118222,12 @@ function refreshExtractQueue(){
     const entries=d.entries||[];
     const active=entries.some(e=>e.status==='waiting'||e.status==='running'||e.status==='paused');
     exqSetLive(active);
+    /* v10.811: ردیف فعال (در حال اجرا/در صف) از هر منبعی ⇒ باکس زنده + watcher خودترمیم؛
+       قبلاً باکس فقط با شروع دستی از همین تب می‌آمد و پس از done بین فازها برنمی‌گشت. */
+    if(entries.some(e=>e.status==='running'||e.status==='waiting')){
+        ensureExtractProgressUi();
+        if(!extractPollTimer){try{watchExtractProgress();}catch(_){}}
+    }
     exqSchedule(active?3000:15000);
   }).catch(()=>exqSchedule(5000)).then(()=>{exqInFlight=false;});
 }
@@ -118816,6 +118844,8 @@ function pollExtractProgress(){
         const completionKey=done?extractCompletionToastKey(d):'';
         const firstDonePoll=done&&window._extractFinalizedCompletionKey!==completionKey;
         if(firstDonePoll)window._extractFinalizedCompletionKey=completionKey;
+        /* v10.811: payload در حال اجرا همیشه باکس را نشان می‌دهد (پس‌زمینه/گذار فاز/ادامه) */
+        if(running&&!done){try{ensureExtractProgressUi();}catch(_){}}
         const cancelled=d.cancelled||false;
         const extracted=d.extracted||0;
         const logs=d.recent_log||[];
@@ -119494,6 +119524,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.811', t:'🪟 باکس پیشرفت زندهٔ استخراج همیشه هنگام اجرای فعال دیده می‌شود', items:[
+    'علت ناپدیدشدن گهگاهی باکس پیشرفت زنده پیدا و رفع شد: باکس فقط وقتی نشان داده می‌شد که استخراج از همین تب شروع شده باشد؛ اجراهای پس‌زمینه (کران، نگهبان، ادامهٔ خودکار یا تب دیگر) و شروع مرحلهٔ دوم پس از پایان مرحلهٔ اول، باکس را نمی‌آوردند و مسیر اعمال پیشرفت هم هرگز باکس پنهان را برنمی‌گرداند.',
+    'حالا هر ردیف «در حال اجرا» یا «در صف» در صف استخراج — از هر منبعی — باکس زنده و رصد پیشرفت را خودکار فعال می‌کند و هر گزارشِ در حال اجرا باکس را نشان می‌دهد؛ گذار بین فازها و اجراهای پشت‌سرهم هم بدون ریفرش صفحه دیده می‌شوند.'
+  ]},
   {v:'10.810', t:'🎛️ تیک فعال‌سازی مکانیزم استراحت اسنپ‌شاپ + رفع خطای ذخیره در PHP', items:[
     'در زیرمنوی «تنظیمات موتور استخراج اسنپ‌شاپ» تیک «مکانیزم استراحت فعال باشد» اضافه شد (پیش‌فرض روشن). اگر خاموش شود، موتور استخراج اسنپ‌شاپ دقیقاً مثل نسخه‌های قبل از 10.808 عمل می‌کند: تشخیص مسدودی خودکار، استراحت دوره‌ای بر اساس شمار محصول و مکث روی صفحه هنگام مسدودی همگی خاموش می‌شوند.',
     'خطای «Unexpected end of JSON input» هنگام ذخیره‌ی تنظیمات استراحت رفع شد: هندلر ذخیره به dispatch اثبات‌شده‌ی کنار php_runtime_apply منتقل و با try/catch مقاوم شد تا خطا به‌جای پاسخ خالی، به‌صورت JSON خوانا برگردد.'
