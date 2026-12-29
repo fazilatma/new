@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.809';
+export const APP_VERSION = '10.810';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -1608,7 +1608,7 @@ export class ExtractService {
         if (res && res.softBlock && !res.ok) {
           const snapCfg = snapApixNormalizeCfg(cn?.snap_apix);
           let softRests = 0;
-          while (res && res.softBlock && !res.ok && softRests < snapCfg.softblock_max_rests) {
+          while (res && res.softBlock && !res.ok && snapCfg.enabled && softRests < snapCfg.softblock_max_rests) {
             softRests++;
             const restSec = snapCfg.softblock_rest_seconds;
             logs.push(`🧊 مسدودی خودکار اسنپ‌شاپ در صفحهٔ ${page} — ${restSec}ث استراحت و تلاش مجدد (${softRests}/${snapCfg.softblock_max_rests})`);

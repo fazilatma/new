@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.809';
+const APP_VERSION = '10.810';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -19676,7 +19676,9 @@ function s4SnapApixCfg(): array {
         if ($v === '' || $v === null || $v === undefined) return $def;
         return max($min, min($max, (int)$v));
     };
+    $enRaw = $r['enabled'] ?? true; // v10.810: کلید اصلی — خاموش یعنی رفتار سابق موتور
     return [
+        'enabled' => !($enRaw === false || $enRaw === 0 || $enRaw === '0' || $enRaw === 'false'),
         'rest_after_products' => $num($r['rest_after_products'] ?? null, 250, 0, 100000),
         'rest_seconds' => $num($r['rest_seconds'] ?? null, 60, 0, 1800),
         'softblock_rest_seconds' => $num($r['softblock_rest_seconds'] ?? null, 120, 5, 1800),
@@ -19893,7 +19895,7 @@ function snappshopApiHttpRequest(string $method, string $endpoint, ?array $jsonB
         }
         /* v10.808: استراحت دوره‌ای بر اساس شمار محصول (فقط PLP) */
         $snapCfgPace = s4SnapApixCfg();
-        if ($snapCfgPace['rest_after_products'] > 0) {
+        if (!empty($snapCfgPace['enabled']) && $snapCfgPace['rest_after_products'] > 0) {
             $stCount = s4SnappApixStateRead();
             if ((int)($stCount['products_since_rest'] ?? 0) >= $snapCfgPace['rest_after_products']) {
                 if ($snapCfgPace['rest_seconds'] > 0) sleep((int)$snapCfgPace['rest_seconds']);
@@ -20057,8 +20059,8 @@ function snappshopApiHttpRequest(string $method, string $endpoint, ?array $jsonB
             $rawStr = $raw === false ? '' : (string)$raw;
             /* v10.808: «automated access prohibited» = مسدودی نرم — کول‌داون بلند لبه،
                ابطال توکن مهمان و خروج فوری؛ استراحت روی همان صفحه کارِ استخراج‌کننده است. */
-            if ($rawStr !== '' && s4SnapApixSoftBlock($rawStr)) {
-                $snapCfgSb = s4SnapApixCfg();
+            $snapCfgSb = s4SnapApixCfg();
+            if ($rawStr !== '' && !empty($snapCfgSb['enabled']) && s4SnapApixSoftBlock($rawStr)) {
                 if (!$inSelfTest) {
                     s4SnappApixStateWithLock(static function(array &$st, bool &$dirty) use ($curPopKey, $snapCfgSb) {
                         $now = time();
@@ -22893,6 +22895,30 @@ if(isset($_POST['php_runtime_apply'])||(($_POST['action']??'')==='php_runtime_ap
     header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
     try{$out=s4PhpRuntimeApply();}catch(Throwable $e){$out=['ok'=>false,'http'=>500,'error'=>$e->getMessage(),'line'=>$e->getLine()];}
     if(empty($out['ok']))http_response_code((int)($out['http']??400));
+    echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;
+}
+
+/* v10.810: تنظیمات موتور استخراج اسنپ‌شاپ (apix) — همان الگوی dispatch و JSON مقاوم
+   php_runtime_apply؛ قبلاً این هندلر دیرتر و بدون try/catch بود و هر خطای runtime
+   روی هاست پاسخ خالی («Unexpected end of JSON input») می‌داد. */
+if(isset($_GET['snap_apix_settings'])||(($_POST['action']??'')==='snap_apix_settings')){
+    header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
+    try{$out=['ok'=>true,'cfg'=>s4SnapApixCfg(),'state'=>s4SnapApixStateSnapshot()];}catch(Throwable $e){$out=['ok'=>false,'error'=>$e->getMessage(),'line'=>$e->getLine()];http_response_code(500);}
+    echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;
+}
+if(isset($_GET['snap_apix_settings_save'])||isset($_POST['snap_apix_settings_save'])||(($_POST['action']??'')==='snap_apix_settings_save')){
+    header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
+    try{
+        $cn=loadConnections();
+        $cur=is_array($cn['snap_apix']??null)?$cn['snap_apix']:[];
+        if(isset($_POST['enabled']))$cur['enabled']=(($_POST['enabled']==='1'||$_POST['enabled']==='true'||$_POST['enabled']===1||$_POST['enabled']===true));
+        foreach(['rest_after_products','rest_seconds','softblock_rest_seconds','softblock_cooldown_seconds','softblock_max_rests'] as $k){
+            if(isset($_POST[$k])&&$_POST[$k]!=='')$cur[$k]=$_POST[$k];
+        }
+        $cn['snap_apix']=$cur;
+        saveConnections($cn);
+        $out=['ok'=>true,'cfg'=>s4SnapApixCfg(),'state'=>s4SnapApixStateSnapshot()];
+    }catch(Throwable $e){$out=['ok'=>false,'error'=>$e->getMessage(),'line'=>$e->getLine()];http_response_code(500);}
     echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;
 }
 
@@ -35095,7 +35121,7 @@ $_snapRestLogs=[];
 if(!empty($res['snappshop_soft_block'])&&empty($res['ok'])){
     $_snapCfg=s4SnapApixCfg();
     $_softRests=0;
-    while(!empty($res['snappshop_soft_block'])&&empty($res['ok'])&&$_softRests<(int)$_snapCfg['softblock_max_rests']){
+    while(!empty($res['snappshop_soft_block'])&&empty($res['ok'])&&!empty($_snapCfg['enabled'])&&$_softRests<(int)$_snapCfg['softblock_max_rests']){
         $_softRests++;
         $_restSec=(int)$_snapCfg['softblock_rest_seconds'];
         $_snapRestLogs[]='🧊 مسدودی خودکار اسنپ‌شاپ در صفحهٔ '.$page.' — '.$_restSec.'ث استراحت و تلاش مجدد ('.$_softRests.'/'.(int)$_snapCfg['softblock_max_rests'].')';
@@ -51804,24 +51830,7 @@ if (isset($_GET['sync_matrix_feedback']) || (($_POST['action'] ?? '') === 'sync_
 
 /* v10.369: نبض مرورگر برای کران داخلی. مرجع ثابت در JS این endpoint را
    صدا می‌زند؛ خود receiver تنظیم ذخیره‌شده و فاصله را اعمال می‌کند. */
-/* v10.808: تنظیمات استراحت موتور اسنپ‌شاپ (apix) */
-if(isset($_GET['snap_apix_settings'])){
-    header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
-    echo json_encode(['ok'=>true,'cfg'=>s4SnapApixCfg(),'state'=>s4SnapApixStateSnapshot()],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
-    exit;
-}
-if(isset($_GET['snap_apix_settings_save'])){
-    header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
-    $cn=loadConnections();
-    $cur=is_array($cn['snap_apix']??null)?$cn['snap_apix']:[];
-    foreach(['rest_after_products','rest_seconds','softblock_rest_seconds','softblock_cooldown_seconds','softblock_max_rests'] as $k){
-        if(isset($_POST[$k])&&$_POST[$k]!=='')$cur[$k]=$_POST[$k];
-    }
-    $cn['snap_apix']=$cur;
-    saveConnections($cn);
-    echo json_encode(['ok'=>true,'cfg'=>s4SnapApixCfg(),'state'=>s4SnapApixStateSnapshot()],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
-    exit;
-}
+/* v10.810: هندلرهای تنظیمات اسنپ‌شاپ به dispatch اثبات‌شده‌ی کنار php_runtime_apply منتقل شدند (پایین‌تر) */
 if(isset($_GET['internal_cron_feedback'])){
     header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
     header('Access-Control-Allow-Origin: *');
@@ -57354,6 +57363,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapApixSmenu"')!==false
         &&strpos($selfSrc,"{v:'10." . "809'")!==false
         &&version_compare(APP_VERSION,'10.809','>='));
+    $add('10.810','تیک فعال‌سازی مکانیزم استراحت اسنپ‌شاپ + هندلر ذخیره‌ی مقاوم PHP',
+        function_exists('s4SnapApixCfg')&&(s4SnapApixCfg()['enabled']??false)===true
+        &&strpos($selfSrc,'id="snapEnabled"')!==false
+        &&strpos($selfSrc,"snap_apix_settings_save")!==false
+        &&strpos($selfSrc,"{v:'10." . "810'")!==false
+        &&version_compare(APP_VERSION,'10.810','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -107471,6 +107486,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="smenu-hdr" style="background:linear-gradient(90deg,#7c2d12,#0f172a)" onclick="toggleSmenu(this);snapApixLoad(true)"><h3>تنظیمات موتور استخراج اسنپ‌شاپ</h3><span class="cst off" id="snapApixStatus">—</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#94a3b8;line-height:1.9;margin-bottom:8px">اسنپ‌شاپ پس از حدود ۹۰۰ تا ۱۰۰۰ محصولِ سریع، با خطای «automated access prohibited» جریان API را می‌بندد. این تنظیمات بین صفحات استراحت می‌کند و هنگام مسدودی پس از مکث طولانی روی همان صفحه ادامه می‌دهد؛ توکن مهمان هم تازه می‌شود و ادامه از همان صفحه انجام می‌شود، نه از صفر.</div>
+<label class="clbl" style="display:flex;align-items:center;gap:7px;margin:9px 0"><input id="snapEnabled" type="checkbox" style="width:auto"> مکانیزم استراحت فعال باشد — اگر خاموش باشد، موتور استخراج اسنپ‌شاپ دقیقاً مثل سابق عمل می‌کند</label>
 <label class="clbl">استراحت پس از هر محصول (۰ = خاموش)<input id="snapRestAfter" type="number" min="0" max="100000" step="10" dir="ltr" style="max-width:110px"></label>
 <label class="clbl">مدت استراحت دوره‌ای (ثانیه)<input id="snapRestSec" type="number" min="0" max="1800" step="5" dir="ltr" style="max-width:110px"></label>
 <label class="clbl">استراحت هنگام مسدودی خودکار (ثانیه)<input id="snapSoftRestSec" type="number" min="5" max="1800" step="5" dir="ltr" style="max-width:110px"></label>
@@ -112839,6 +112855,7 @@ function snapApixFill(d){
   const cfg=(d&&d.cfg)||{};
   const st=(d&&d.state)||{};
   const set=(id,v)=>{const el=$(id);if(el)el.value=v;};
+  const enEl=$('snapEnabled');if(enEl)enEl.checked=cfg.enabled!==false;
   set('snapRestAfter',cfg.rest_after_products??250);
   set('snapRestSec',cfg.rest_seconds??60);
   set('snapSoftRestSec',cfg.softblock_rest_seconds??120);
@@ -112859,6 +112876,9 @@ function snapApixSave(){
   const msg=$('snapApixMsg');
   const val=(id)=>{const el=$(id);return el?el.value:'';};
   const fd=new FormData();
+  fd.append('action','snap_apix_settings_save');
+  fd.append('snap_apix_settings_save','1');
+  fd.append('enabled',$('snapEnabled')&&$('snapEnabled').checked?'1':'0');
   fd.append('rest_after_products',val('snapRestAfter'));
   fd.append('rest_seconds',val('snapRestSec'));
   fd.append('softblock_rest_seconds',val('snapSoftRestSec'));
@@ -119474,6 +119494,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.810', t:'🎛️ تیک فعال‌سازی مکانیزم استراحت اسنپ‌شاپ + رفع خطای ذخیره در PHP', items:[
+    'در زیرمنوی «تنظیمات موتور استخراج اسنپ‌شاپ» تیک «مکانیزم استراحت فعال باشد» اضافه شد (پیش‌فرض روشن). اگر خاموش شود، موتور استخراج اسنپ‌شاپ دقیقاً مثل نسخه‌های قبل از 10.808 عمل می‌کند: تشخیص مسدودی خودکار، استراحت دوره‌ای بر اساس شمار محصول و مکث روی صفحه هنگام مسدودی همگی خاموش می‌شوند.',
+    'خطای «Unexpected end of JSON input» هنگام ذخیره‌ی تنظیمات استراحت رفع شد: هندلر ذخیره به dispatch اثبات‌شده‌ی کنار php_runtime_apply منتقل و با try/catch مقاوم شد تا خطا به‌جای پاسخ خالی، به‌صورت JSON خوانا برگردد.'
+  ]},
   {v:'10.809', t:'⚙️ زیرمنوی «تنظیمات موتور استخراج اسنپ‌شاپ» در منوی همبرگری', items:[
     'عنوان زیرمنوی تنظیمات موتور استخراج اسنپ‌شاپ عمومی‌تر شد تا در آینده تنظیمات دیگری از موتور استخراج هم به همین بخش اضافه شود؛ تنظیمات استراحت فعلی (استراحت دوره‌ای بر اساس شمار محصول و مکث هنگام مسدودی خودکار) سر جایش است و تغییری نکرده است.'
   ]},

@@ -30,7 +30,7 @@ import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORT
 import { wpSiteConfig, wpSiteStatus, wpRestAuthOptions, wpListPlugins, wpInstallFromOrg, wpSetPluginStatus, wpDeletePlugin, wpInstallPluginZip, wpOrgSearch, isValidPluginSlug, sanitizePluginPath, isZipBuffer, wpErrorFa, wpZipErrorFa } from './wpPlugins.mjs';
 import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.809';
+const LEGACY_VERSION = '10.810';
 const VC_FILE = '.versioncheck.json';
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
@@ -3341,7 +3341,7 @@ async function handleSnapApixSettingsSave(store, fields, res) {
   const cur = loaded && typeof loaded === 'object' && !Array.isArray(loaded) ? loaded : {};
   const next = { ...(cur.snap_apix && typeof cur.snap_apix === 'object' && !Array.isArray(cur.snap_apix) ? cur.snap_apix : {}) };
   let touched = false;
-  for (const k of ['rest_after_products', 'rest_seconds', 'softblock_rest_seconds', 'softblock_cooldown_seconds', 'softblock_max_rests']) {
+  for (const k of ['enabled', 'rest_after_products', 'rest_seconds', 'softblock_rest_seconds', 'softblock_cooldown_seconds', 'softblock_max_rests']) {
     if (fields && fields[k] !== undefined && fields[k] !== '') { next[k] = fields[k]; touched = true; }
   }
   const cfg = snapApixNormalizeCfg(next);

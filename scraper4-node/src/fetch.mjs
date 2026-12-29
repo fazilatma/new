@@ -1222,6 +1222,7 @@ export const SNAP_APIX_STATE = {
 // on the soft-block signal. Settings live in cn.snap_apix and are
 // pushed here via snapApixSetConfig() by the extractor/settings.
 export const SNAP_APIX_DEFAULT_CFG = {
+  enabled: true,
   rest_after_products: 250,
   rest_seconds: 60,
   softblock_rest_seconds: 120,
@@ -1236,9 +1237,16 @@ function snapCfgNum(v, def, min, max) {
   return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
 }
 
+function snapCfgEnabled(v) {
+  // v10.810: master switch — disabled = legacy pre-v10.808 behaviour.
+  if (v === false || v === 0 || v === '0' || v === 'false') return false;
+  return true;
+}
+
 export function snapApixNormalizeCfg(raw) {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   return {
+    enabled: snapCfgEnabled(r.enabled),
     rest_after_products: snapCfgNum(r.rest_after_products, SNAP_APIX_DEFAULT_CFG.rest_after_products, 0, 100000),
     rest_seconds: snapCfgNum(r.rest_seconds, SNAP_APIX_DEFAULT_CFG.rest_seconds, 0, 1800),
     softblock_rest_seconds: snapCfgNum(r.softblock_rest_seconds, SNAP_APIX_DEFAULT_CFG.softblock_rest_seconds, 5, 1800),
@@ -1313,7 +1321,7 @@ function snapReserveSlot(isPdp) {
   const task = async () => {
     // v10.808: product-count rest (PLP only) — pause briefly after
     // every N fetched products so the automated-access quota resets.
-    if (!isPdp && SNAP_APIX_CFG.rest_after_products > 0 && st.productsSinceRest >= SNAP_APIX_CFG.rest_after_products) {
+    if (!isPdp && SNAP_APIX_CFG.enabled && SNAP_APIX_CFG.rest_after_products > 0 && st.productsSinceRest >= SNAP_APIX_CFG.rest_after_products) {
       const restMs = SNAP_APIX_CFG.rest_seconds * 1000;
       if (restMs > 0) await sleep(restMs);
       st.productsSinceRest = 0;
@@ -1531,13 +1539,13 @@ async function snappshopApiRequest(method, path, bodyObj, timeoutSec = 25) {
     });
     let token = await snappshopGuestToken(timeoutSec);
     let r = await doFetch(token);
-    if (snapIsSoftBlockText(r.text)) return { ...r, softBlock: true, error: 'snappshop_automated_access_prohibited' };
+    if (SNAP_APIX_CFG.enabled && snapIsSoftBlockText(r.text)) return { ...r, softBlock: true, error: 'snappshop_automated_access_prohibited' };
     // v10.801: 403/429 can also be token-bound on apix — one fresh
     // guest token retry before surfacing the failure upstream.
     if (r.code === 401 || r.code === 403 || r.code === 429 || r.code === 425) {
       token = await snappshopGuestToken(timeoutSec, true);
       r = await doFetch(token);
-      if (snapIsSoftBlockText(r.text)) return { ...r, softBlock: true, error: 'snappshop_automated_access_prohibited' };
+      if (SNAP_APIX_CFG.enabled && snapIsSoftBlockText(r.text)) return { ...r, softBlock: true, error: 'snappshop_automated_access_prohibited' };
     }
     return r;
   }
@@ -1558,7 +1566,7 @@ async function snappshopApiRequest(method, path, bodyObj, timeoutSec = 25) {
       ? await snapHttpsText({ method, path: livePath, headers: headersFor(token), body, timeoutSec, edgeIp })
       : await httpText(`${SNAPPSHOP_APIX_BASE}${livePath}`, { timeoutSec, method, headers: headersFor(token), body });
     last = r;
-    if (snapIsSoftBlockText(r.text)) {
+    if (SNAP_APIX_CFG.enabled && snapIsSoftBlockText(r.text)) {
       snapBookkeepFailure(r.code || 403, isPdp, edgeIp, true, true);
       return { ...r, ok: false, softBlock: true, error: 'snappshop_automated_access_prohibited' };
     }

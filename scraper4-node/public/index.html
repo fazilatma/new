@@ -916,7 +916,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
   <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
-        onclick="toggleSettingsPanel()">v10.809</span>
+        onclick="toggleSettingsPanel()">v10.810</span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
 </h1>
@@ -986,6 +986,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="smenu-hdr" style="background:linear-gradient(90deg,#7c2d12,#0f172a)" onclick="toggleSmenu(this);snapApixLoad(true)"><h3>تنظیمات موتور استخراج اسنپ‌شاپ</h3><span class="cst off" id="snapApixStatus">—</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#94a3b8;line-height:1.9;margin-bottom:8px">اسنپ‌شاپ پس از حدود ۹۰۰ تا ۱۰۰۰ محصولِ سریع، با خطای «automated access prohibited» جریان API را می‌بندد. این تنظیمات بین صفحات استراحت می‌کند و هنگام مسدودی پس از مکث طولانی روی همان صفحه ادامه می‌دهد؛ توکن مهمان هم تازه می‌شود و ادامه از همان صفحه انجام می‌شود، نه از صفر.</div>
+<label class="clbl" style="display:flex;align-items:center;gap:7px;margin:9px 0"><input id="snapEnabled" type="checkbox" style="width:auto"> مکانیزم استراحت فعال باشد — اگر خاموش باشد، موتور استخراج اسنپ‌شاپ دقیقاً مثل سابق عمل می‌کند</label>
 <label class="clbl">استراحت پس از هر محصول (۰ = خاموش)<input id="snapRestAfter" type="number" min="0" max="100000" step="10" dir="ltr" style="max-width:110px"></label>
 <label class="clbl">مدت استراحت دوره‌ای (ثانیه)<input id="snapRestSec" type="number" min="0" max="1800" step="5" dir="ltr" style="max-width:110px"></label>
 <label class="clbl">استراحت هنگام مسدودی خودکار (ثانیه)<input id="snapSoftRestSec" type="number" min="5" max="1800" step="5" dir="ltr" style="max-width:110px"></label>
@@ -1875,7 +1876,7 @@ async function perDeepBasalam(){const title=document.getElementById('perTitle').
 </div>
 
 <div class="smenu">
-<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.809</span><span class="arrow">▼</span></div>
+<div class="smenu-hdr" onclick="toggleSmenu(this)"><h3>📜 تغییرات نسخه‌ها</h3><span class="cst off">v10.810</span><span class="arrow">▼</span></div>
 <div class="smenu-body">
 <div style="font-size:10.5px;color:#64748b;margin-bottom:8px;line-height:1.7">
 آنچه در هر نسخه تغییر کرده است. نسخهٔ فعلی با رنگ روشن مشخص شده.
@@ -6742,6 +6743,7 @@ function snapApixFill(d){
   const cfg=(d&&d.cfg)||{};
   const st=(d&&d.state)||{};
   const set=(id,v)=>{const el=$(id);if(el)el.value=v;};
+  const enEl=$('snapEnabled');if(enEl)enEl.checked=cfg.enabled!==false;
   set('snapRestAfter',cfg.rest_after_products??250);
   set('snapRestSec',cfg.rest_seconds??60);
   set('snapSoftRestSec',cfg.softblock_rest_seconds??120);
@@ -6762,6 +6764,7 @@ function snapApixSave(){
   const msg=$('snapApixMsg');
   const val=(id)=>{const el=$(id);return el?el.value:'';};
   const fd=new FormData();
+  fd.append('enabled',$('snapEnabled')&&$('snapEnabled').checked?'1':'0');
   fd.append('rest_after_products',val('snapRestAfter'));
   fd.append('rest_seconds',val('snapRestSec'));
   fd.append('softblock_rest_seconds',val('snapSoftRestSec'));
@@ -13327,7 +13330,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.809';
+const S4_LOADED_VERSION='10.810';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13400,6 +13403,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.810', t:'🎛️ تیک فعال‌سازی مکانیزم استراحت اسنپ‌شاپ + رفع خطای ذخیره در PHP', items:[
+'در زیرمنوی «تنظیمات موتور استخراج اسنپ‌شاپ» تیک «مکانیزم استراحت فعال باشد» اضافه شد (پیش‌فرض روشن). اگر خاموش شود، موتور استخراج اسنپ‌شاپ دقیقاً مثل نسخه‌های قبل از 10.808 عمل می‌کند: تشخیص مسدودی خودکار، استراحت دوره‌ای بر اساس شمار محصول و مکث روی صفحه هنگام مسدودی همگی خاموش می‌شوند.',
+'در نسخه‌ی PHP، خطای «Unexpected end of JSON input» هنگام ذخیره‌ی تنظیمات استراحت رفع شد: هندلر ذخیره به dispatch اثبات‌شده‌ی کنار php_runtime_apply منتقل و با try/catch مقاوم شد تا خطا به‌جای پاسخ خالی، به‌صورت JSON خوانا برگردد.'
+]},
 {v:'10.809', t:'⚙️ زیرمنوی «تنظیمات موتور استخراج اسنپ‌شاپ» در منوی همبرگری', items:[
 'عنوان زیرمنوی تنظیمات موتور استخراج اسنپ‌شاپ عمومی‌تر شد تا در آینده تنظیمات دیگری از موتور استخراج هم به همین بخش اضافه شود؛ تنظیمات استراحت فعلی (استراحت دوره‌ای بر اساس شمار محصول و مکث هنگام مسدودی خودکار) سر جایش است و تغییری نکرده است.'
 ]},
@@ -25053,7 +25060,7 @@ function sxSet(m,color){const e=$('sxStatus');if(e)e.innerHTML=m&&color?('<span 
 function renderChangelog(){
   const box=$('changelogBox');
   if(!box)return;
-  const cur='10.809';
+  const cur='10.810';
   const date='1405/10/07';
   const head='<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#0f172a;border:1px solid #334155">'
     +'<div style="font-size:13px;font-weight:800;color:#e2e8f0">📋 گزارش تغییرات · نسخهٔ فعلی <span style="color:#4ade80;font-family:ui-monospace,monospace">v'+esc(cur)+'</span></div>'
