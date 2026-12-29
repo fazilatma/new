@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.814).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.815).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -89,7 +89,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.814';
+export const LEGACY_VERSION = '10.815';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 
 // ------------------------------------------------------------ v10.804
@@ -183,7 +183,15 @@ export function resolveDataDir(overrides = {}) {
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
 const STARTED_AT = Date.now();
-const PAGE_PATHS = new Set(['/', '/admin', '/scraper', '/index.html', '/index.php', '/scraper4.php', '/index.php/admin', '/scraper4.php/admin']);
+const PAGE_PATHS = new Set(['/', '/scraper', '/index.html', '/index.php', '/scraper4.php']);
+// v10.815: /admin sub-address aliases — served as page paths only while
+// the admin_path_enabled connection toggle is on (default on). With the
+// toggle off these paths are removed (normal dispatch / not-migrated).
+const ADMIN_PATHS = new Set(['/admin', '/index.php/admin', '/scraper4.php/admin']);
+function adminPathEnabledOf(cn) {
+  const v = cn && typeof cn === 'object' ? cn.admin_path_enabled : undefined;
+  return !(v === 0 || v === '0' || v === false || v === 'false');
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -680,7 +688,11 @@ export function createServer(options = {}) {
       const q = url.searchParams;
       const isHealth = pathname === '/healthz' || pathname === '/api/health';
       const legacyOrigin = process.env.S4_PHP_ORIGIN || '';
-      const isPagePath = PAGE_PATHS.has(pathname);
+      let isPagePath = PAGE_PATHS.has(pathname);
+      if (!isPagePath && ADMIN_PATHS.has(pathname)) {
+        const cnGate = await store.loadConnections().catch(() => ({}));
+        isPagePath = adminPathEnabledOf(cnGate);
+      }
 
       // Boot triage + health are always answered by Node itself.
       if (q.has('ping') && req.method === 'GET') return handlePing(res);

@@ -37,7 +37,7 @@ function row(over) {
 }
 
 test('v10.796 version string', () => {
-  assert.equal(APP_VERSION, '10.814');
+  assert.equal(APP_VERSION, '10.815');
 });
 
 test('queueRowIsActive covers the resumable statuses', () => {
@@ -155,7 +155,7 @@ test('worker.enqueue() dedupes the same profile+phase in the pending list', () =
 
 test('index.html carries the current changelog entry', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-  assert.match(html, /v10\.814/);
-  assert.match(html, /const S4_LOADED_VERSION='10\.814';/);
-  assert.match(html, /\{v:'10\.814'/);
+  assert.match(html, /v10\.815/);
+  assert.match(html, /const S4_LOADED_VERSION='10\.815';/);
+  assert.match(html, /\{v:'10\.815'/);
 });

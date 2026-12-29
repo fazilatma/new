@@ -296,6 +296,13 @@ export function normalizeSaveConnections(oldConnInput, post) {
     conn.standalone_storefront = normalizeStandaloneStorefront(ss, isPlainObject(oldSs) ? oldSs : {});
   }
 
+  // v10.815: /admin sub-address switch (default on; only an explicit
+  // 0/false disables the path aliases).
+  if (has('admin_path_enabled')) {
+    const v = post.admin_path_enabled;
+    conn.admin_path_enabled = (v === 0 || v === '0' || v === false || v === 'false') ? 0 : 1;
+  }
+
   if (has('woocommerce')) {
     const w = jsonObjectField(post, 'woocommerce') || {};
     conn.woocommerce = {

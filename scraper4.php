@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.814';
+const APP_VERSION = '10.815';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -802,9 +802,13 @@ unset($__s4StandaloneModule);
    همیشه به پنل مدیریت می‌رسند و هرگز توسط ویترین عمومی بلعیده نمی‌شوند؛
    تست زنده روی همه نمونه‌ها با یک الگوی آدرس یکدست انجام می‌شود. */
 $__s4ReqPath = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
-$__s4AdminPath = (bool)preg_match('#(^|/)admin/?$#', $__s4ReqPath) || isset($_GET['s4_admin']) || isset($_GET['admin']);
+/* v10.815: تیک «زیرآدرس /admin» در تنظیمات عمومی (پیش‌فرض روشن) — با خاموش‌کردن،
+   مسیر /admin حذف می‌شود و مثل سایر مسیرها توسط ویترین dispatch خواهد شد. */
+$__s4CnForAdmin = function_exists('loadConnections') ? loadConnections() : [];
+$__s4AdminPathEnabled = !in_array($__s4CnForAdmin['admin_path_enabled'] ?? 1, [0, '0', false, 'false'], true);
+$__s4AdminPath = ($__s4AdminPathEnabled && (bool)preg_match('#(^|/)admin/?$#', $__s4ReqPath)) || isset($_GET['s4_admin']) || isset($_GET['admin']);
 if (!$__s4AdminPath && function_exists('s4StandaloneDispatch')) s4StandaloneDispatch();
-unset($__s4ReqPath, $__s4AdminPath);
+unset($__s4ReqPath, $__s4CnForAdmin, $__s4AdminPathEnabled, $__s4AdminPath);
 /* v10.758: Basalam webhook receiver. Websocket is not offered by Basalam;
    this endpoint is the opt-in real-time trigger. The webhook remains idempotent:
    the regular notification state decides what is new before anything is sent. */
@@ -31649,6 +31653,8 @@ if (isset($_POST['basalam'])) {
 }
 
 /* v10.758: تنظیمات تریگر وب‌هوک باسلام. */
+/* v10.815: کلید زیرآدرس /admin (پیش‌فرض روشن؛ فقط 0/false صریح خاموش می‌کند) */
+if (isset($_POST['admin_path_enabled'])) $conn['admin_path_enabled'] = in_array($_POST['admin_path_enabled'], ['0', 0, false, 'false'], true) ? 0 : 1;
 if (isset($_POST['basalam_webhook_enabled'])) $conn['basalam']['webhook_enabled'] = !empty($_POST['basalam_webhook_enabled']);
 if (isset($_POST['basalam_webhook_secret'])) {
     $ws = trim((string)$_POST['basalam_webhook_secret']);
@@ -57436,6 +57442,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'$__s4AdminPath')!==false
         &&strpos($selfSrc,"{v:'10." . "814'")!==false
         &&version_compare(APP_VERSION,'10.814','>='));
+    $add('10.815','تیک فعال‌سازی زیرآدرس /admin در تنظیمات عمومی (پیش‌فرض روشن)',
+        strpos($selfSrc,'$__s4AdminPathEnabled')!==false
+        &&strpos($selfSrc,"\$conn['admin_path_enabled']")!==false
+        &&strpos($selfSrc,'id="adminPathEnabled"')!==false
+        &&strpos($selfSrc,"{v:'10." . "815'")!==false
+        &&version_compare(APP_VERSION,'10.815','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -109796,6 +109808,15 @@ title="چند درخواست هم‌زمان فرستاده شود (۱ تا ۱۶
 اگر لازم داشتید همین‌جا روشنش کنید.
 </div>
 
+<!-- v10.815: زیرآدرس /admin پنل مدیریت — پیش‌فرض فعال؛ با خاموش‌کردن، مسیر /admin حذف می‌شود -->
+<div style="font-size:11px;color:#fbbf24;font-weight:700;margin-bottom:5px">🔗 آدرس پنل مدیریت</div>
+<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#e2e8f0;cursor:pointer;margin-bottom:4px">
+<input type="checkbox" id="adminPathEnabled" checked onchange="scheduleConnSave()" style="width:15px;height:15px">
+<span>زیرآدرس <span dir="ltr">/admin</span> فعال باشد</span></label>
+<div style="font-size:10px;color:#64748b;line-height:1.7;margin-bottom:10px;padding-right:21px">
+وقتی روشن است، پنل مدیریت روی مسیر <b dir="ltr">/admin</b> (و <span dir="ltr">/scraper4.php/admin</span>) هم در دسترس است؛ با برداشتن این تیک، این زیرآدرس حذف می‌شود.
+</div>
+
 <!-- v9.93: انتخاب فونتِ کل برنامه -->
 <div class="crow"><label>فونت برنامه:</label>
 <select id="appFontSel" onchange="setAppFont(this.value)" style="flex:1;min-width:150px">
@@ -119593,6 +119614,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.815', t:'🔗 تیک فعال‌سازی زیرآدرس /admin در تنظیمات عمومی (پیش‌فرض روشن)', items:[
+    'در «⚙️ تنظیمات عمومی» ← «🔗 آدرس پنل مدیریت» تیک «زیرآدرس /admin فعال باشد» اضافه شد (پیش‌فرض روشن، ذخیره روی سرور و اعمال فوری). با برداشتن تیک، مسیرهای /admin و /scraper4.php/admin حذف می‌شوند و مثل سایر مسیرها رفتار می‌شود.',
+    'این تیک فقط زیرآدرس مسیر را کنترل می‌کند؛ ورود با پارامتر s4_admin=1 مثل قبل برقرار می‌ماند.'
+  ]},
   {v:'10.814', t:'🏷 نام پروفایل در باکس پیشرفت زنده + زیرآدرس یکدست /admin در PHP', items:[
     'باکس پیشرفت زنده حالا نام پروفایل در حال استخراج را با رنگ آبی آسمانی کنار عنوان نشان می‌دهد تا در اجرای هم‌زمان چند پروفایل، پیشرفت روی صفحه با استخراج درست یکی شود.',
     'در نسخه PHP زیرآدرس /admin مثل Node اضافه شد: مسیر /admin و پارامترهای s4_admin/admin همیشه به پنل مدیریت می‌رسند و ویترین عمومی آن‌ها را نمی‌بلعد؛ تست زنده روی همه نمونه‌ها با یک الگوی آدرس انجام می‌شود.'
@@ -131672,6 +131697,7 @@ function loadConn(){fetch('',{method:'POST',body:new URLSearchParams('action=loa
 /* Global because the checkboxes call it directly from their onchange attribute. */
 function messengerSameToggle(prefix){const same=!!$(prefix+'AllSame')?.checked;['Conversation','Orders','Visits'].forEach(s=>{const el=$(prefix+s+'ChatId');if(el){el.disabled=same;el.style.opacity=same?'.55':'1';}});}
 function applyCn(){window._connHydrated=true;const w=cn.woocommerce||{},b=cn.basalam||{};
+try{const _ape=$('adminPathEnabled');if(_ape){const _v=cn.admin_path_enabled;_ape.checked=!(_v===0||_v==='0'||_v===false||_v==='false');}}catch(e){}
 /* v10.778: hydrate the optional independent storefront without making it
    part of WooCommerce settings or silently enabling it. */
 try{const ss=cn.standalone_storefront||{},put=(id,v)=>{const e=$(id);if(e)e.value=v==null?'':String(v);},check=(id,v)=>{const e=$(id);if(e)e.checked=!!v;};check('s4StandaloneEnabled',ss.enabled);put('s4StandaloneCode',ss.scraper_code||'');put('s4StandaloneBridgeSecret',ss.payment_bridge_secret||'');put('s4StandaloneTitle',ss.shop_title||'فروشگاه آنلاین');put('s4StandaloneSubtitle',ss.shop_subtitle||'');put('s4StandaloneAccent',ss.accent_color||'#ef394e');put('s4StandaloneCurrency',ss.currency_symbol||'تومان');put('s4StandalonePerPage',ss.products_per_page||20);const pa=ss.payment_adapters||{};[['Zarinpal','zarinpal'],['Zibal','zibal'],['Torobpay','torobpay'],['Digipay','digipay']].forEach(([pre,key])=>{const a=pa[key]||{};check('s4Standalone'+pre+'Enabled',a.enabled);put('s4Standalone'+pre+'Url',a.bridge_url||'');put('s4Standalone'+pre+'Secret',a.secret||'');put('s4Standalone'+pre+'Merchant',a.merchant_id||'');put('s4Standalone'+pre+'Api',a.api_key||'');put('s4Standalone'+pre+'Terminal',a.terminal_id||'');});if(typeof s4StandaloneApplyStatus==='function')s4StandaloneApplyStatus();}catch(e){}
@@ -132498,6 +132524,7 @@ function saveConn(){const fd=new FormData();fd.append('action','save_connections
 fd.append('basalam',JSON.stringify({enabled:1,token:$('bsTk').value.trim(),vendor_id:parseInt($('bsVid').value)||0,preparation_days:parseInt($('bsPD').value)||3,weight:parseInt($('bsW').value)||500,package_weight:parseInt($('bsPW')?.value)||0,stock:parseInt($('bsSt').value)||10,net_indirect:$('bsIndirect')?.checked||false,category_id:parseInt($('bsCat').value)||0,auto_category:$('bsAutoCat')?.checked||false,send_all_shops:$('bsSendAllShops')?.checked||false,send_shop_ids:(typeof bslGetSelectedVids==='function'?bslGetSelectedVids():null),shop_send_mode:(typeof bslGetShopSendMode==='function'?bslGetShopSendMode():'serial'),delay_ms:parseInt($('bsDelayMs')?.value)||500,retry_delay_ms:parseInt($('bsRetryDelayMs')?.value)||1000,product_timeout_sec:Math.max(30,Math.min(1800,parseInt($('bsProductTimeout')?.value)||180)),send_parallel_n:Math.max(1,Math.min(8,parseInt($('bsParallelN')?.value)||4)),send_parallel_auto:($('bsParallelAuto')?$('bsParallelAuto').checked:true),parallel_profile_lanes:true,fallback_cat_ids:getBslFallbackCatIds(),vendors:bslExtraVendors,price_mode:($('bsPMode')||{}).value||'none',price_val:parseFloat(($('bsPVal')||{}).value)||0,price_round:parseInt(($('bsPRound')||{}).value)||0}));;fd.append('basalam_webhook_enabled',$('basalamWebhookEnabled')?.checked?1:0);fd.append('basalam_webhook_secret',$('basalamWebhookSecret')?.value||'');
 /* v10.778: keep independent storefront settings in one namespaced object. */
 fd.append('standalone_storefront',JSON.stringify(typeof s4StandaloneCollect==='function'?s4StandaloneCollect():{}));
+fd.append('admin_path_enabled',$('adminPathEnabled')?.checked?'1':'0');
 
 // v8.06: Save AI settings
 fd.append('ai_net',JSON.stringify(getAiNet()));
