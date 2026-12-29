@@ -1228,6 +1228,9 @@ export const SNAP_APIX_DEFAULT_CFG = {
   softblock_rest_seconds: 120,
   softblock_cooldown_seconds: 300,
   softblock_max_rests: 6,
+  // v10.817: don't declare a natural end until this many products were
+  // collected (0 = legacy end signals). Default 4000.
+  min_products_before_complete: 4000,
 };
 export const SNAP_APIX_CFG = { ...SNAP_APIX_DEFAULT_CFG };
 
@@ -1252,6 +1255,7 @@ export function snapApixNormalizeCfg(raw) {
     softblock_rest_seconds: snapCfgNum(r.softblock_rest_seconds, SNAP_APIX_DEFAULT_CFG.softblock_rest_seconds, 5, 1800),
     softblock_cooldown_seconds: snapCfgNum(r.softblock_cooldown_seconds, SNAP_APIX_DEFAULT_CFG.softblock_cooldown_seconds, 30, 3600),
     softblock_max_rests: snapCfgNum(r.softblock_max_rests, SNAP_APIX_DEFAULT_CFG.softblock_max_rests, 0, 24),
+    min_products_before_complete: snapCfgNum(r.min_products_before_complete, SNAP_APIX_DEFAULT_CFG.min_products_before_complete, 0, 100000),
   };
 }
 

@@ -118,7 +118,7 @@ test('fresh install: root is the vitrine by default (no activation tick)', async
 
   const admin = await req('/admin');
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.816'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.817'/);
 
   // sf_auth is routed at the root with zero configuration (no enable flag).
   const reg = await sfPost('/?sf_auth=register', {
@@ -145,11 +145,11 @@ test('enabled storefront: root is the vitrine, /admin is the scraper page', asyn
 
   const admin = await req('/admin');
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.816'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.817'/);
 
   const legacy = await req('/index.html');
   assert.equal(legacy.status, 200);
-  assert.match(legacy.text, /S4_LOADED_VERSION='10\.816'/);
+  assert.match(legacy.text, /S4_LOADED_VERSION='10\.817'/);
 
   const detailId = boot.products[0].id;
   const detail = await req('/?product=' + encodeURIComponent(detailId));
@@ -339,7 +339,7 @@ test('staff login through the storefront form redirects to /admin', async () => 
 
   const admin = await req('/admin', { cookie: staffCookie });
   assert.equal(admin.status, 200);
-  assert.match(admin.text, /S4_LOADED_VERSION='10\.816'/);
+  assert.match(admin.text, /S4_LOADED_VERSION='10\.817'/);
 
   const anonAdmin = await req('/admin');
   assert.equal(anonAdmin.status, 200);

@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.816';
+export const APP_VERSION = '10.817';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -1365,6 +1365,16 @@ export class ExtractService {
       let knownApiTotalPages = 0;
       let maxSnapItemsPerPage = 0; // v10.797: largest apix page size seen (for total-items -> pages derivation)
       let snapProbedBeyondTotal = false; // v10.797: continued past the API-reported total_pages
+      // v10.817: Snappshop minimum-products gate — below the target
+      // (snap_apix.min_products_before_complete, default 4000, 0 = off),
+      // natural-end signals only advance a bounded probe streak and
+      // extraction keeps probing instead of completing early.
+      const snapCfgInit = snapApixNormalizeCfg(cn?.snap_apix);
+      const snapMinProducts = snapCfgInit.enabled ? snapCfgInit.min_products_before_complete : 0;
+      const SNAP_END_PROBE_LIMIT = 30;
+      let snapEndProbeStreak = 0;
+      const snapBelowMin = () => snapMinProducts > 0 && Object.keys(allProducts).length < snapMinProducts;
+      const snapIsSource = (r) => Boolean(r && (r.snappshop_api || parseInt(r.snappshop_total_pages ?? 0, 10) > 0 || parseInt(r.snappshop_pagination_total ?? 0, 10) > 0 || extractEngine === 'snappshop_api'));
       let listReachedLastPage = false;
       let diag = null;
       const detailSuppliesPrice = Boolean(wantDetailAfterList && detailSelectors.price && !selectors.price);
@@ -1669,6 +1679,25 @@ export class ExtractService {
         if (!res.ok) {
           logs.push(`❌ خطا: ${cpSlice(String(res.error ?? 'HTTP error'), 0, 80)}`);
           const httpCode = parseInt(res.code ?? 0, 10) || 0;
+          if (page > 1 && Object.keys(allProducts).length > 0 && snapBelowMin() && snapIsSource(res)
+            && snapEndProbeStreak < SNAP_END_PROBE_LIMIT
+            && ([404, 410].includes(httpCode)
+              || (snapProbedBeyondTotal && knownApiTotalPages > 0 && page > knownApiTotalPages))) {
+            // v10.817: below the Snappshop minimum — this page would
+            // otherwise read as the end; keep probing (bounded streak).
+            snapEndProbeStreak++;
+            recordEvidence(page, pageUrl, res, {}, 0);
+            logs.push(`🔎 صفحهٔ ${page} باز نشد/پایان بود اما هنوز ${Object.keys(allProducts).length} محصول از حداقل ${snapMinProducts} کمتر است — پایان اعلام نمی‌شود و کاوش ادامه دارد (${snapEndProbeStreak}/${SNAP_END_PROBE_LIMIT})`);
+            await this.writeProgress({
+              running: true, done: false, products_saved: false, total: progressPageTarget,
+              current: page, started_at: startedAt, last_progress_ts: this.now(), queue_id: queueId,
+              recent_log: logs, total_log_count: page + 1,
+              extracted: Object.keys(allProducts).length, page, page_ok: false,
+              resumable: true, resume_page: page, profile_key: pkFinal,
+            });
+            if (pagePauseMs > 0) await sleep(pagePauseMs);
+            continue;
+          }
           if (page > 1 && Object.keys(allProducts).length > 0 && [404, 410].includes(httpCode)) {
             listStopReason = `http_terminal_${httpCode}`;
             listNaturalEnd = true;
@@ -1764,6 +1793,23 @@ export class ExtractService {
           continue;
         }
         pageFailStreak = 0;
+
+        if (page > 1 && Object.keys(allProducts).length > 0 && res.snappshop_end_of_pages && !res.digikala_end_of_pages
+          && (parseInt(res.jina_product_count ?? 0, 10) || 0) === 0
+          && snapBelowMin() && snapEndProbeStreak < SNAP_END_PROBE_LIMIT) {
+          // v10.817: below the Snappshop minimum — ignore the end signal for now.
+          snapEndProbeStreak++;
+          recordEvidence(page, pageUrl, { ...res, ok: true }, {}, 0);
+          logs.push(`🔎 اسنپ‌شاپ پایان صفحه‌بندی اعلام کرد اما هنوز ${Object.keys(allProducts).length} محصول از حداقل ${snapMinProducts} کمتر است — پایان اعلام نمی‌شود و صفحهٔ بعد کاوش می‌شود (${snapEndProbeStreak}/${SNAP_END_PROBE_LIMIT})`);
+          await this.writeProgress({
+            running: true, done: false, total: progressPageTarget, current: page,
+            started_at: startedAt, last_progress_ts: this.now(), queue_id: queueId,
+            recent_log: logs, total_log_count: page + 1, extracted: Object.keys(allProducts).length,
+            page, page_ok: true, resumable: true, resume_page: page, profile_key: pkFinal,
+          });
+          if (pagePauseMs > 0) await sleep(pagePauseMs);
+          continue;
+        }
 
         if (page > 1 && Object.keys(allProducts).length > 0
           && (res.snappshop_end_of_pages || res.digikala_end_of_pages)
@@ -1951,10 +1997,19 @@ export class ExtractService {
           apiTotNow = Math.max(apiTotNow, Math.ceil(snapTotalItems / maxSnapItemsPerPage));
         }
         if (apiTotNow > knownApiTotalPages) knownApiTotalPages = apiTotNow;
-        if (newCount > 0) lastGoodListPage = page;
+        if (newCount > 0) { lastGoodListPage = page; snapEndProbeStreak = 0; }
         if (Object.keys(allProducts).length > 0 && apiTotNow > 0 && page >= apiTotNow && page <= maxPages) {
           const snapSourceNow = snapTotNow > 0 || snapTotalItems > 0;
-          if (snapSourceNow && newCount > 0 && page < maxPages) {
+          if (snapSourceNow && page < maxPages
+            && (newCount > 0 || (snapBelowMin() && snapEndProbeStreak < SNAP_END_PROBE_LIMIT))) {
+            // v10.817: below the minimum, an empty page past the reported
+            // total is probed onward instead of ending the run; the
+            // bounded streak advances here (this continue skips the
+            // no-fresh gate below, so it must count the page itself).
+            if (newCount === 0) {
+              snapEndProbeStreak++;
+              logs.push(`🔎 صفحهٔ ${page} فراتر از سقف گزارش‌شدهٔ API خالی بود اما هنوز ${Object.keys(allProducts).length} محصول از حداقل ${snapMinProducts} کمتر است — کاوش ادامه دارد (${snapEndProbeStreak}/${SNAP_END_PROBE_LIMIT})`);
+            }
             // v10.797: the reported total_pages is capped, but this
             // page still delivered fresh products — probe onward
             // instead of stopping (natural end is reached when a
@@ -2016,6 +2071,25 @@ export class ExtractService {
           }
           const beyondSnapTotal = snapProbedBeyondTotal
             || (knownApiTotalPages > 0 && page > knownApiTotalPages && (snapTotNow > 0 || snapTotalItems > 0));
+          if (beyondSnapTotal && Object.keys(allProducts).length > 0 && snapBelowMin()) {
+            // v10.817: below the Snappshop minimum — the probed range is
+            // not complete yet; keep probing (bounded by the streak).
+            snapEndProbeStreak += Math.max(1, noFreshStreak);
+            if (snapEndProbeStreak < SNAP_END_PROBE_LIMIT && page < maxPages) {
+              logs.push(`🔎 ${noFreshStreak} صفحهٔ پیاپی محصول تازه نداشت اما هنوز ${Object.keys(allProducts).length} محصول از حداقل ${snapMinProducts} کمتر است — پایان اعلام نمی‌شود و کاوش ادامه دارد (${snapEndProbeStreak}/${SNAP_END_PROBE_LIMIT})`);
+              noFreshStreak = 0;
+              await this.writeProgress({
+                running: true, done: false, products_saved: false, max_pages: pageSetting,
+                page_mode: autoPageMode ? 'auto' : 'fixed', total: progressPageTarget,
+                current: page, page, started_at: startedAt, last_progress_ts: this.now(), queue_id: queueId,
+                recent_log: logs, total_log_count: logs.length,
+                extracted: Object.keys(allProducts).length,
+                resumable: true, resume_page: page, profile_key: pkFinal,
+              });
+              if (pagePauseMs > 0) await sleep(pagePauseMs);
+              continue;
+            }
+          }
           if (beyondSnapTotal && Object.keys(allProducts).length > 0) {
             // v10.797: probed past the API-reported total and found
             // nothing fresh — that is the real end of the category.
@@ -3829,6 +3903,11 @@ export class ExtractService {
       let emptyStreak = 0;
       const emptyLimit = isEmallsUrl(url) ? 5 : 3;
       let stoppedEarly = false;
+      // v10.817: same Snappshop minimum-products gate as the backend loop.
+      const snapCfgInitS = snapApixNormalizeCfg(cn?.snap_apix);
+      const snapMinProductsS = snapCfgInitS.enabled ? snapCfgInitS.min_products_before_complete : 0;
+      const SNAP_END_PROBE_LIMIT_S = 30;
+      let snapEndProbeStreakS = 0;
 
       // v10.799: the SSE connection is only a window into the run.
       // A dropped browser connection no longer aborts extraction —
@@ -3922,6 +4001,15 @@ export class ExtractService {
           break;
         }
 
+        if (page > 1 && Object.keys(allProducts).length > 0 && r.snappshop_end_of_pages && !r.digikala_end_of_pages
+          && (parseInt(r.jina_product_count ?? 0, 10) || 0) === 0
+          && snapMinProductsS > 0 && Object.keys(allProducts).length < snapMinProductsS
+          && snapEndProbeStreakS < SNAP_END_PROBE_LIMIT_S) {
+          snapEndProbeStreakS++;
+          if (pagePauseMs > 0) await sleep(pagePauseMs);
+          continue;
+        }
+
         if (page > 1 && Object.keys(allProducts).length > 0
           && (r.snappshop_end_of_pages || r.digikala_end_of_pages)
           && (parseInt(r.jina_product_count ?? 0, 10) || 0) === 0) {
@@ -3961,9 +4049,14 @@ export class ExtractService {
         }
         if (Object.keys(allProducts).length > 0 && apiTotP > 0 && page >= apiTotP) {
           const snapSrcP = snapTotP > 0 || snapTotalItemsP > 0;
+          const belowMinP = snapMinProductsS > 0 && Object.keys(allProducts).length < snapMinProductsS;
+          if (newCount > 0) snapEndProbeStreakS = 0;
+          else if (snapSrcP && belowMinP) snapEndProbeStreakS++;
           // v10.799: same capped-total probing as the worker loop —
           // a fresh page at/past the reported total keeps going.
-          if (!(snapSrcP && newCount > 0 && page < maxPages)) {
+          // v10.817: below the Snappshop minimum, keep probing too.
+          if (!(snapSrcP && page < maxPages
+            && (newCount > 0 || (belowMinP && snapEndProbeStreakS < SNAP_END_PROBE_LIMIT_S)))) {
             reachedLast = true;
             break;
           }
@@ -3973,6 +4066,17 @@ export class ExtractService {
           if (emptyStreak < emptyLimit && page < maxPages) {
             if (pagePauseMs > 0) await sleep(pagePauseMs);
             continue;
+          }
+          // v10.817: below the Snappshop minimum — not complete yet; keep probing.
+          if (snapMinProductsS > 0 && Object.keys(allProducts).length > 0
+            && Object.keys(allProducts).length < snapMinProductsS
+            && (r.snappshop_api || snapTotP > 0 || snapTotalItemsP > 0)) {
+            snapEndProbeStreakS += Math.max(1, emptyStreak);
+            if (snapEndProbeStreakS < SNAP_END_PROBE_LIMIT_S && page < maxPages) {
+              emptyStreak = 0;
+              if (pagePauseMs > 0) await sleep(pagePauseMs);
+              continue;
+            }
           }
           if (Object.keys(allProducts).length > 0) reachedLast = true;
           if (page < maxPages) stoppedEarly = true;

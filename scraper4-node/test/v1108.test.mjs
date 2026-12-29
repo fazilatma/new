@@ -167,6 +167,7 @@ test('v10.808 unit: cfg normalize defaults + clamps', () => {
     softblock_rest_seconds: 120,
     softblock_cooldown_seconds: 300,
     softblock_max_rests: 6,
+    min_products_before_complete: 4000, // v10.817 default
   });
   const c = fx.snapApixNormalizeCfg({
     rest_after_products: -5, rest_seconds: 99999,
@@ -299,7 +300,7 @@ test('v10.808 static guards: fetch/extractor/settings/UI + PHP parity', async ()
   assert.ok(html.includes('function snapApixSave()'), 'submenu save JS');
   assert.match(html, /\{v:'10\.808'/);
 
-  assert.ok(php.includes("const APP_VERSION = '10.816';"), 'php version 10.809');
+  assert.ok(php.includes("const APP_VERSION = '10.817';"), 'php version 10.809');
   assert.ok(php.includes('function s4SnapApixSoftBlock'), 'php detection');
   assert.ok(php.includes('function s4SnapApixCfg'), 'php cfg');
   assert.ok(php.includes("'snappshop_soft_block' => true"), 'php soft-block return');

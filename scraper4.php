@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.816';
+const APP_VERSION = '10.817';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -19694,6 +19694,8 @@ function s4SnapApixCfg(): array {
         'softblock_rest_seconds' => $num($r['softblock_rest_seconds'] ?? null, 120, 5, 1800),
         'softblock_cooldown_seconds' => $num($r['softblock_cooldown_seconds'] ?? null, 300, 30, 3600),
         'softblock_max_rests' => $num($r['softblock_max_rests'] ?? null, 6, 0, 24),
+        /* v10.817: تا جمع‌شدن این تعداد محصول، پایان طبیعی اسنپ‌شاپ اعلام نمی‌شود (۰=سابق). */
+        'min_products_before_complete' => $num($r['min_products_before_complete'] ?? null, 4000, 0, 100000),
     ];
 }
 function s4SnapApixSoftBlock(string $text): bool {
@@ -22922,7 +22924,7 @@ if(isset($_GET['snap_apix_settings_save'])||isset($_POST['snap_apix_settings_sav
         $cn=loadConnections();
         $cur=is_array($cn['snap_apix']??null)?$cn['snap_apix']:[];
         if(isset($_POST['enabled']))$cur['enabled']=(($_POST['enabled']==='1'||$_POST['enabled']==='true'||$_POST['enabled']===1||$_POST['enabled']===true));
-        foreach(['rest_after_products','rest_seconds','softblock_rest_seconds','softblock_cooldown_seconds','softblock_max_rests'] as $k){
+        foreach(['rest_after_products','rest_seconds','softblock_rest_seconds','softblock_cooldown_seconds','softblock_max_rests','min_products_before_complete'] as $k){
             if(isset($_POST[$k])&&$_POST[$k]!=='')$cur[$k]=$_POST[$k];
         }
         $cn['snap_apix']=$cur;
@@ -31175,6 +31177,10 @@ $seenKeys = [];
 $nextUrl = null;
 $_streamReachedLastPage = false;
 $_streamEmptyStreak = 0;
+/* v10.817: همان دروازهٔ حداقل محصول اسنپ‌شاپ در مسیر stream. */
+$_streamSnapCfgInit=s4SnapApixCfg();
+$_streamSnapMinProducts=!empty($_streamSnapCfgInit['enabled'])?(int)($_streamSnapCfgInit['min_products_before_complete']??4000):0;
+$_streamSnapProbeStreak=0;
 $_streamEmptyLimit = (function_exists('isEmallsUrl') && isEmallsUrl($url)) ? 5 : 3;
 $_streamStoppedEarly = false;
 
@@ -31198,6 +31204,12 @@ $res = fetch_html_for_engine($pageUrl, 20, $streamEngine, is_array($selectors)?$
 send_sse('page', ['page' => $page, 'url' => $res['url'], 'ok' => $res['ok']]);
 
 if (!$res['ok']) {
+if ($page > 1 && count($allProducts) > 0 && in_array((int)($res['code'] ?? 0), [404, 410], true) && $_streamSnapMinProducts > 0 && count($allProducts) < $_streamSnapMinProducts && (!empty($res['snappshop_api']) || $streamEngine === 'snappshop_api') && $_streamSnapProbeStreak < 30) {
+$_streamSnapProbeStreak++;
+$__sp = max(0, min(5000, (int)((loadConnections()['extract_page_pause_ms'] ?? 80))));
+if ($__sp > 0) usleep($__sp * 1000);
+continue;
+}
 if ($page > 1 && count($allProducts) > 0 && in_array((int)($res['code'] ?? 0), [404, 410], true)) {
 $_streamReachedLastPage = true;
 if ($page < $maxPages) $_streamStoppedEarly = true;
@@ -31212,6 +31224,12 @@ send_sse('done', []);
 exit;
 }
 
+if ($page > 1 && count($allProducts) > 0 && !empty($res['snappshop_end_of_pages']) && empty($res['digikala_end_of_pages']) && (int)($res['jina_product_count'] ?? 0) === 0 && $_streamSnapMinProducts > 0 && count($allProducts) < $_streamSnapMinProducts && $_streamSnapProbeStreak < 30) {
+$_streamSnapProbeStreak++;
+$__sp = max(0, min(5000, (int)((loadConnections()['extract_page_pause_ms'] ?? 80))));
+if ($__sp > 0) usleep($__sp * 1000);
+continue;
+}
 if ($page > 1 && count($allProducts) > 0 && (!empty($res['snappshop_end_of_pages']) || !empty($res['digikala_end_of_pages'])) && (int)($res['jina_product_count'] ?? 0) === 0) {
 $_streamReachedLastPage = true;
 break;
@@ -31248,7 +31266,11 @@ $nextUrl = null;
 }
 
 $_streamApiTotP = max((int)($res['snappshop_total_pages'] ?? 0), (int)($res['digikala_total_pages'] ?? 0));
-if (count($allProducts) > 0 && $_streamApiTotP > 0 && $page >= $_streamApiTotP) {
+$_streamSnapSrcP = (int)($res['snappshop_total_pages'] ?? 0) > 0 && (int)($res['digikala_total_pages'] ?? 0) === 0;
+$_streamBelowMinP = $_streamSnapMinProducts > 0 && count($allProducts) < $_streamSnapMinProducts;
+if ($newCount > 0) $_streamSnapProbeStreak = 0;
+elseif ($_streamSnapSrcP && $_streamBelowMinP) $_streamSnapProbeStreak++;
+if (count($allProducts) > 0 && $_streamApiTotP > 0 && $page >= $_streamApiTotP && !($_streamSnapSrcP && $_streamBelowMinP && $page < $maxPages && ($newCount > 0 || $_streamSnapProbeStreak < 30))) {
 $_streamReachedLastPage = true;
 break;
 }
@@ -31258,6 +31280,15 @@ if ($_streamEmptyStreak < $_streamEmptyLimit && $page < $maxPages) {
 $__sp = max(0, min(5000, (int)((loadConnections()['extract_page_pause_ms'] ?? 80))));
 if ($__sp > 0) usleep($__sp * 1000);
 continue;
+}
+if ($_streamSnapMinProducts > 0 && count($allProducts) > 0 && count($allProducts) < $_streamSnapMinProducts && (!empty($res['snappshop_api']) || $_streamSnapSrcP)) {
+$_streamSnapProbeStreak += max(1, $_streamEmptyStreak);
+if ($_streamSnapProbeStreak < 30 && $page < $maxPages) {
+$_streamEmptyStreak = 0;
+$__sp = max(0, min(5000, (int)((loadConnections()['extract_page_pause_ms'] ?? 80))));
+if ($__sp > 0) usleep($__sp * 1000);
+continue;
+}
 }
 if (count($allProducts) > 0) $_streamReachedLastPage = true;
 if ($page < $maxPages) $_streamStoppedEarly = true;
@@ -34955,6 +34986,13 @@ $_stoppedByEarlySignal=false;
 $_lastGoodListPage=0;
 $_hadListFetchErrors=false;
 $_knownApiTotalPages=0;
+/* v10.817: دروازهٔ حداقل محصول اسنپ‌شاپ — زیر هدف، سیگنال‌های پایان فقط یک کاوشِ محدود
+   را جلو می‌برند و استخراج به‌جای اعلام اتمام، صفحات بعدی را کاوش می‌کند. */
+$_snapApixCfgInit=s4SnapApixCfg();
+$_snapMinProducts=!empty($_snapApixCfgInit['enabled'])?(int)($_snapApixCfgInit['min_products_before_complete']??4000):0;
+$_snapEndProbeStreak=0;
+$_snapProbedBeyondTotal=false;
+$_snapBelowMin=function()use(&$allProducts,&$_snapMinProducts):bool{return $_snapMinProducts>0&&count($allProducts)<$_snapMinProducts;};
 $_detailSuppliesPrice=($_wantDetailAfterList && !empty($detailSelectors['price']) && empty($selectors['price']));
 /* v10.122: ادامه از صفحه — اگر استخراج قبلی وسط فهرست مرده باشد */
 $_listResume=false;
@@ -35230,6 +35268,16 @@ $logs[]='❌ خطا: '.mb_substr($res['error']??'HTTP error',0,80);
    failed/resumable ثبت می‌شد. اینجا پایان طبیعی اعلام می‌کنیم و اجازه
    می‌دهیم final compare/save عادی پایین اجرا شود. */
 $_httpCode=(int)($res['code']??0);
+if($page>1 && count($allProducts)>0 && in_array($_httpCode,[404,410],true) && $_snapBelowMin() && (!empty($res['snappshop_api'])||$extractEngine==='snappshop_api') && $_snapEndProbeStreak<30){
+    /* v10.817: زیر حداقل اسنپ‌شاپ — 404 در اینجا پایان قطعی نیست؛ کاوش ادامه دارد. */
+    $_snapEndProbeStreak++;
+    $_terminalRes=$res;$_terminalRes['ok']=true;
+    $_recordListEvidence($page,$pageUrl,$_terminalRes,[],0);unset($_terminalRes);
+    $logs[]='🔎 صفحهٔ '.$page.' باز نشد/پایان بود اما هنوز '.count($allProducts).' محصول از حداقل '.$_snapMinProducts.' کمتر است — پایان اعلام نمی‌شود و کاوش ادامه دارد ('.$_snapEndProbeStreak.'/30)';
+    writeProgress(EXTRACT_PROGRESS_FILE,['running'=>true,'done'=>false,'products_saved'=>false,'total'=>$progressPageTarget,'current'=>$page,'started_at'=>$startedAt,'last_progress_ts'=>time(),'queue_id'=>$queueId,'recent_log'=>$logs,'total_log_count'=>$page+1,'extracted'=>count($allProducts),'page'=>$page,'page_ok'=>false,'resumable'=>true,'resume_page'=>$page,'profile_key'=>$pkFinal]);
+    if(isset($_pagePauseMs)&&$_pagePauseMs>0)usleep($_pagePauseMs*1000);
+    continue;
+}
 if($page>1 && count($allProducts)>0 && in_array($_httpCode,[404,410],true)){
     $_listStopReason='http_terminal_'.$_httpCode;
     $_listNaturalEnd=true;
@@ -35292,6 +35340,16 @@ continue;
 }
 $_pageFailStreak=0;
 /* v10.451 / v10.471: تشخیص فوری پایان صفحه‌بندی API اسنپ‌شاپ و دیجی‌کالا */
+if($page>1 && count($allProducts)>0 && !empty($res['snappshop_end_of_pages']) && empty($res['digikala_end_of_pages']) && (int)($res['jina_product_count']??0)===0 && $_snapBelowMin() && $_snapEndProbeStreak<30){
+    /* v10.817: زیر حداقل اسنپ‌شاپ — سیگنال پایان فعلاً پذیرفته نمی‌شود. */
+    $_snapEndProbeStreak++;
+    $_terminalRes=$res;$_terminalRes['ok']=true;
+    $_recordListEvidence($page,$pageUrl,$_terminalRes,[],0);unset($_terminalRes);
+    $logs[]='🔎 اسنپ‌شاپ پایان صفحه‌بندی اعلام کرد اما هنوز '.count($allProducts).' محصول از حداقل '.$_snapMinProducts.' کمتر است — پایان اعلام نمی‌شود و صفحهٔ بعد کاوش می‌شود ('.$_snapEndProbeStreak.'/30)';
+    writeProgress(EXTRACT_PROGRESS_FILE,['running'=>true,'done'=>false,'total'=>$progressPageTarget,'current'=>$page,'started_at'=>$startedAt,'last_progress_ts'=>time(),'queue_id'=>$queueId,'recent_log'=>$logs,'total_log_count'=>$page+1,'extracted'=>count($allProducts),'page'=>$page,'page_ok'=>true,'resumable'=>true,'resume_page'=>$page,'profile_key'=>$pkFinal]);
+    if(isset($_pagePauseMs)&&$_pagePauseMs>0)usleep($_pagePauseMs*1000);
+    continue;
+}
 if($page>1 && count($allProducts)>0 && (!empty($res['snappshop_end_of_pages']) || !empty($res['digikala_end_of_pages'])) && (int)($res['jina_product_count']??0)===0){
     $_listStopReason='api_end_signal';
     $_listNaturalEnd=true;
@@ -35503,8 +35561,19 @@ if($extractEngine==='basalam_api'&&!empty($res['basalam_last_page'])){
 }
 $_apiTotPagesNow = max((int)($res['snappshop_total_pages']??0), (int)($res['digikala_total_pages']??0));
 if($_apiTotPagesNow>$_knownApiTotalPages) $_knownApiTotalPages=$_apiTotPagesNow;
-if($newCount>0) $_lastGoodListPage=$page;
-if(count($allProducts)>0 && $_apiTotPagesNow>0 && $page>=$_apiTotPagesNow && $page<=$maxPages){
+if($newCount>0){$_lastGoodListPage=$page;$_snapEndProbeStreak=0;}
+/* v10.817: زیر حداقل و منبع اسنپ‌شاپ — سقف گزارش‌شده پایان قطعی نیست؛ کاوش فراتر از سقف ادامه دارد. */
+$_snapProbeBeyond=false;
+if(count($allProducts)>0 && $_apiTotPagesNow>0 && $page>=$_apiTotPagesNow && (int)($res['digikala_total_pages']??0)===0 && $_snapBelowMin() && $page<$maxPages && ($newCount>0 || $_snapEndProbeStreak<30)){
+    $_snapProbeBeyond=true;
+    if($newCount===0){
+        $logs[]='🔎 صفحهٔ '.$page.' فراتر از سقف گزارش‌شدهٔ API خالی بود اما هنوز '.count($allProducts).' محصول از حداقل '.$_snapMinProducts.' کمتر است — کاوش ادامه دارد…';
+    }elseif(!$_snapProbedBeyondTotal){
+        $logs[]='🔎 سقف گزارش‌شدهٔ API برای اسنپ‌شاپ '.$_apiTotPagesNow.' صفحه است اما صفحهٔ '.$page.' هنوز محصول تازه داشت — کاوش فراتر از سقف گزارش‌شده ادامه می‌یابد…';
+    }
+    $_snapProbedBeyondTotal=true;
+}
+if(count($allProducts)>0 && $_apiTotPagesNow>0 && $page>=$_apiTotPagesNow && $page<=$maxPages && !$_snapProbeBeyond){
     $_listStopReason='api_total_pages';
     $_listNaturalEnd=true;
     $_snTotP=$_apiTotPagesNow;
@@ -35538,6 +35607,17 @@ if($page>$_startPage&&$newCount===0){
             $_qeProbe['pag_probe_streak']=$_noFreshStreak;$_qeProbe['pag_probe_page']=$page;break;}unset($_qeProbe);extractWriteQueue($_qProbe);
         if(isset($_pagePauseMs)&&$_pagePauseMs>0)usleep($_pagePauseMs*1000);
         continue;
+    }
+    /* v10.817: زیر حداقل اسنپ‌شاپ — این توقفِ «ناقص» هم پایان اعلام نمی‌شود؛ کاوش ادامه دارد. */
+    if($_snapBelowMin() && (!empty($res['snappshop_api']) || (int)($res['snappshop_total_pages']??0)>0 || $_snapProbedBeyondTotal)){
+        $_snapEndProbeStreak+=max(1,$_noFreshStreak);
+        if($_snapEndProbeStreak<30 && $page<$maxPages){
+            $logs[]='🔎 '.$_noFreshStreak.' صفحهٔ پیاپی محصول تازه نداشت اما هنوز '.count($allProducts).' محصول از حداقل '.$_snapMinProducts.' کمتر است — پایان اعلام نمی‌شود و کاوش ادامه دارد ('.$_snapEndProbeStreak.'/30)';
+            $_noFreshStreak=0;
+            writeProgress(EXTRACT_PROGRESS_FILE,['running'=>true,'done'=>false,'products_saved'=>false,'total'=>$progressPageTarget,'current'=>$page,'started_at'=>$startedAt,'last_progress_ts'=>time(),'queue_id'=>$queueId,'recent_log'=>$logs,'total_log_count'=>count($logs),'extracted'=>count($allProducts),'page'=>$page,'page_ok'=>true,'resumable'=>true,'resume_page'=>$page,'profile_key'=>$pkFinal]);
+            if(isset($_pagePauseMs)&&$_pagePauseMs>0)usleep($_pagePauseMs*1000);
+            continue;
+        }
     }
     $_listStopReason='empty_page_streak';
     $_listNaturalEnd=false;
@@ -57471,6 +57551,11 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'data-snappshop-api="1"')!==false
         &&strpos($selfSrc,"{v:'10." . "816'")!==false
         &&version_compare(APP_VERSION,'10.816','>='));
+    $add('10.817','حداقل محصول قبل از اعلام اتمام استخراج اسنپ‌شاپ (پیش‌فرض ۴۰۰۰)',
+        strpos($selfSrc,'min_products_before_complete')!==false
+        &&strpos($selfSrc,'id="snapMinProducts"')!==false
+        &&strpos($selfSrc,"{v:'10." . "817'")!==false
+        &&version_compare(APP_VERSION,'10.817','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -107594,6 +107679,8 @@ html[data-skin="gloss"] .progress-bar{
 <label class="clbl">استراحت هنگام مسدودی خودکار (ثانیه)<input id="snapSoftRestSec" type="number" min="5" max="1800" step="5" dir="ltr" style="max-width:110px"></label>
 <label class="clbl">کول‌داون لبه هنگام مسدودی (ثانیه)<input id="snapSoftCdSec" type="number" min="30" max="3600" step="10" dir="ltr" style="max-width:110px"></label>
 <label class="clbl">تلاش دوباره پس از استراحت برای هر صفحه<input id="snapSoftMaxRests" type="number" min="0" max="24" step="1" dir="ltr" style="max-width:110px"></label>
+<label class="clbl">حداقل محصول قبل از اعلام اتمام استخراج (۰ = خاموش)<input id="snapMinProducts" type="number" min="0" max="100000" step="100" dir="ltr" style="max-width:110px"></label>
+<div style="font-size:10px;color:#64748b;line-height:1.8;margin:-4px 0 8px">تا وقتی این تعداد محصول جمع نشده، سیگنال‌های پایان اسنپ‌شاپ (سقف گزارش‌شدهٔ صفحات/API) پایان قطعی تلقی نمی‌شوند و استخراج صفحات بعدی را کاوش می‌کند؛ برای جلوگیری از حلقهٔ بی‌نهایت، پس از ۳۰ صفحهٔ کاوشیِ پیاپیِ بدون محصول تازه، پایان پذیرفته می‌شود.</div>
 <div class="cact" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button type="button" class="btn btn-green" onclick="snapApixSave()">💾 ذخیره تنظیمات اسنپ‌شاپ</button><button type="button" class="btn btn-gray" onclick="snapApixLoad(true)">↻ تازه‌سازی وضعیت</button></div>
 <div id="snapApixMsg" class="tpe-note"></div>
 <div id="snapApixState" style="font-size:10.5px;line-height:1.9;color:#cbd5e1"></div>
@@ -112972,6 +113059,7 @@ function snapApixFill(d){
   set('snapSoftRestSec',cfg.softblock_rest_seconds??120);
   set('snapSoftCdSec',cfg.softblock_cooldown_seconds??300);
   set('snapSoftMaxRests',cfg.softblock_max_rests??6);
+  set('snapMinProducts',cfg.min_products_before_complete??4000);
   const box=$('snapApixState');
   if(box){
     const t=(s)=>s?new Date(s*1000).toLocaleString('fa-IR'):'—';
@@ -112995,6 +113083,7 @@ function snapApixSave(){
   fd.append('softblock_rest_seconds',val('snapSoftRestSec'));
   fd.append('softblock_cooldown_seconds',val('snapSoftCdSec'));
   fd.append('softblock_max_rests',val('snapSoftMaxRests'));
+  fd.append('min_products_before_complete',val('snapMinProducts'));
   if(msg)msg.textContent='⏳ در حال ذخیره…';
   fetch('?snap_apix_settings_save=1&_='+Date.now(),{method:'POST',body:fd,cache:'no-store'}).then(r=>r.json()).then(d=>{
     if(d&&d.ok){snapApixFill(d);if(msg)msg.textContent='✅ ذخیره شد — از استخراج بعدی اعمال می‌شود.';}
@@ -119637,6 +119726,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.817', t:'🟣 گزینهٔ «حداقل محصول قبل از اتمام» برای موتور اسنپ‌شاپ (پیش‌فرض ۴۰۰۰)', items:[
+    'در «تنظیمات موتور استخراج اسنپ‌شاپ» فیلد «حداقل محصول قبل از اعلام اتمام استخراج» اضافه شد (پیش‌فرض ۴۰۰۰، ۰ = غیرفعال). تا وقتی این تعداد محصول جمع نشده، سیگنال‌های پایان اسنپ‌شاپ — سقف گزارش‌شدهٔ صفحات، خطای 404 فراتر از سقف و اعلام پایان API — پایان قطعی تلقی نمی‌شوند و استخراج صفحات بعدی را کاوش می‌کند؛ در باکس زنده با «🔎 … کاوش ادامه دارد» مشخص است.',
+    'برای جلوگیری از حلقهٔ بی‌نهایت روی دسته‌های کوچک، پس از ۳۰ صفحهٔ کاوشی پیاپی بدون محصول تازه پایان پذیرفته می‌شود. با خاموش‌کردن گزینه (۰) رفتار قبلی دقیقاً حفظ می‌شود.'
+  ]},
   {v:'10.816', t:'🟣 گزارش درست «موتورِ استفاده‌شده» برای پروفایل‌های اسنپ‌شاپ در باکس زنده', items:[
     'پارسر لیست برای موتور snappshop_api شاخهٔ صریح نداشت و HTML مصنوعی apix به عبور عمومی heuristic می‌افتاد؛ باکس زنده برای پروفایل اسنپ‌شاپی «⚙ موتورِ استفاده‌شده: heuristic» نشان می‌داد، درحالی‌که صفحه از apix آمده بود. حالا شاخهٔ اختصاصی Snappshop apix API اضافه شد و مارکر data-snappshop-api در موتورهای auto/heuristic هم قبل از عبور عمومی تشخیص داده می‌شود.',
     'خط شروع استخراج هم برای snappshop_api حالا «Snappshop API (apix)» نشان می‌دهد (قبلاً نام خام موتور چاپ می‌شد).'
