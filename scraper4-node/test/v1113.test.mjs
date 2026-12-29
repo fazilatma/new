@@ -130,7 +130,7 @@ before(async () => {
 after(async () => {
   if (server) await new Promise((r) => server.close(r));
   if (shopSrv) shopSrv.close();
-  if (dataDir) await rm(dataDir, { recursive: true, force: true });
+  if (dataDir) await rm(dataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
 });
 
 test('v10.813 pause -> auto-resume: row is running (not paused) while the resumed segment extracts', async () => {
@@ -223,7 +223,7 @@ test('v10.813 queueStatus sweep: owned quiet row stays running; orphan stale row
     assert.equal((await queueRow(svc, 'ex_owned_1'))?.status, 'running', 'owned row must not be stale-paused by a queue poll');
     assert.equal((await queueRow(svc, 'ex_orphan_1'))?.status, 'paused', 'orphan stale row still pauses');
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -247,7 +247,7 @@ test('v10.813 watchdog: owned quiet row immune; wedged row pauses and resumes re
     assert.equal(wedgeJob.reservedQueueId, 'ex_wedge', 'auto-resume reuses the existing row id (no fresh id churn)');
     assert.ok(!enqueued.some((j) => j.profileKey === 'p_quiet'), 'quiet owned profile is not double-resumed');
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -266,7 +266,7 @@ test('v10.813 recordRunProgress heals owned paused row; never heals a user-stopp
     assert.equal((await queueRow(svc, 'ex_heal'))?.status, 'running', 'owned paused row heals to running on progress');
     assert.equal((await queueRow(svc, 'ex_userstop'))?.status, 'paused', 'user-stopped row is never healed');
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -283,7 +283,7 @@ test('v10.813 watchdog self-heal: paused row with a live slot flips back to runn
     assert.equal((await queueRow(svc, 'ex_h'))?.status, 'running', 'paused+owned row heals to running');
     assert.equal(enqueued.length, 0, 'healed owned profile is not re-enqueued');
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -302,20 +302,20 @@ test('v10.813 auto-resume never enqueues a user-stopped profile (checkpoint path
       `skip reason recorded: ${JSON.stringify(res.skipped)}`,
     );
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
 test('v10.813 PHP parity guards: owned exemptions, heals and row-reuse markers in scraper4.php', async () => {
   const php = await readFile(new URL('../../scraper4.php', import.meta.url), 'utf8');
-  assert.ok(php.includes("const APP_VERSION = '10.813';"), 'php version parity');
+  assert.ok(php.includes("const APP_VERSION = '10.814';"), 'php version parity');
   assert.ok(php.includes('$idle <= 900'), 'php watchdog owned exemption');
   assert.ok(php.includes('!$_ownedLive'), 'php queueStatus owned exemption');
   assert.ok(php.includes('extractLockHeldForQueue($_hqid)'), 'php watchdog self-heal');
   assert.ok(php.includes("($row['status']??'')==='paused'"), 'php recordRunProgress heal');
   assert.ok(php.includes('$_bestRow'), 'php auto-resume row resolution');
-  assert.ok(php.includes("{v:'10.813'"), 'php changelog entry');
-  assert.ok(php.includes("$add('10.813'"), 'php self-audit entry');
+  assert.ok(php.includes("{v:'10.814'"), 'php changelog entry');
+  assert.ok(php.includes("$add('10.814'"), 'php self-audit entry');
   const nodeSrc = await readFile(new URL('../src/extract.mjs', import.meta.url), 'utf8');
   assert.ok(nodeSrc.includes('idle <= 900'), 'node watchdog owned exemption');
   assert.ok(nodeSrc.includes('ownerPresentQ'), 'node queueStatus owned exemption');

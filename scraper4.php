@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.813';
+const APP_VERSION = '10.814';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -798,7 +798,13 @@ if (is_readable($__s4StandaloneModule)) require_once $__s4StandaloneModule;
 unset($__s4StandaloneModule);
 /* Public standalone traffic is dispatched before the protected admin guard.
    The module itself rejects s4_admin=1 and every non-blank-code request. */
-if (function_exists('s4StandaloneDispatch')) s4StandaloneDispatch();
+/* v10.814: زیرآدرس /admin (مثل Node) — مسیر /admin و کوئری‌های s4_admin/admin
+   همیشه به پنل مدیریت می‌رسند و هرگز توسط ویترین عمومی بلعیده نمی‌شوند؛
+   تست زنده روی همه نمونه‌ها با یک الگوی آدرس یکدست انجام می‌شود. */
+$__s4ReqPath = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
+$__s4AdminPath = (bool)preg_match('#(^|/)admin/?$#', $__s4ReqPath) || isset($_GET['s4_admin']) || isset($_GET['admin']);
+if (!$__s4AdminPath && function_exists('s4StandaloneDispatch')) s4StandaloneDispatch();
+unset($__s4ReqPath, $__s4AdminPath);
 /* v10.758: Basalam webhook receiver. Websocket is not offered by Basalam;
    this endpoint is the opt-in real-time trigger. The webhook remains idempotent:
    the regular notification state decides what is new before anything is sent. */
@@ -57424,6 +57430,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'extractLockHeldForQueue($_hqid)')!==false
         &&strpos($selfSrc,"{v:'10." . "813'")!==false
         &&version_compare(APP_VERSION,'10.813','>='));
+    $add('10.814','نام پروفایل در باکس پیشرفت زنده + زیرآدرس یکدست /admin در PHP',
+        strpos($selfSrc,'extractLiveProfile')!==false
+        &&strpos($selfSrc,'function setExtractLiveProfile')!==false
+        &&strpos($selfSrc,'$__s4AdminPath')!==false
+        &&strpos($selfSrc,"{v:'10." . "814'")!==false
+        &&version_compare(APP_VERSION,'10.814','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -118125,7 +118137,7 @@ function extractLogClear(){
 }
 
 function extractPanelSkeleton(title){
-    return '<div style="color:#a855f7;font-weight:bold;padding:8px;margin-bottom:4px;background:#2e106530;border-radius:6px">'+esc(title||'⚡ استخراج در حال اجرا — پیشرفت زنده')+'</div>'
+    return '<div style="color:#a855f7;font-weight:bold;padding:8px;margin-bottom:4px;background:#2e106530;border-radius:6px">'+esc(title||'⚡ استخراج در حال اجرا — پیشرفت زنده')+' <span id="extractLiveProfile" style="color:#38bdf8;font-weight:800"></span></div>'
         +'<div id="liveCounters" class="live-cnt"></div>'
         +'<div style="display:flex;align-items:center;gap:6px;margin:8px 0 4px">'
         +'<span style="font-size:12px;color:#a5b4fc;font-weight:bold">📜 گزارش زندهٔ اجرا</span><span style="flex:1"></span>'
@@ -118139,6 +118151,12 @@ function extractPanelSkeleton(title){
 /* v10.811: باکس پیشرفت زنده باید برای اجرای پس‌زمینه (کران/نگهبان/تب دیگر/مرحلهٔ بعد)
    هم خودکار ظاهر شود — قبلاً فقط وقتی همین تب استخراج را شروع می‌کرد دیده می‌شد.
    این helper بدون جابه‌جایی تب، اسکلت پنل را در صورت نبودن می‌سازد و باکس را نشان می‌دهد. */
+/* v10.814: نام پروفایلِ در حال استخراج کنار عنوان باکس زنده با رنگ متفاوت */
+function setExtractLiveProfile(name){
+    const el=$('extractLiveProfile'); if(!el) return;
+    const t=String(name||'').trim(); if(!t) return;
+    el.textContent='— '+t;
+}
 function ensureExtractProgressUi(title){
     const panel=$('extractProgressPanel');
     if(panel&&!$('extractLog')){
@@ -118269,6 +118287,7 @@ function refreshExtractQueue(){
     if(!d.ok)return;
     renderExtractQueue(d.entries||[], d.progress||{});
     const entries=d.entries||[];
+    try{window._extractProfileNames={};for(const _e of entries){if(_e&&_e.profile_key&&_e.profile_name)window._extractProfileNames[_e.profile_key]=_e.profile_name;}}catch(_){}
     const active=entries.some(e=>e.status==='waiting'||e.status==='running'||e.status==='paused');
     exqSetLive(active);
     /* v10.811: ردیف فعال (در حال اجرا/در صف) از هر منبعی ⇒ باکس زنده + watcher خودترمیم؛
@@ -118895,6 +118914,7 @@ function pollExtractProgress(){
         if(firstDonePoll)window._extractFinalizedCompletionKey=completionKey;
         /* v10.811: payload در حال اجرا همیشه باکس را نشان می‌دهد (پس‌زمینه/گذار فاز/ادامه) */
         if(running&&!done){try{ensureExtractProgressUi();}catch(_){}}
+        try{setExtractLiveProfile(d.profile_name||(window._extractProfileNames||{})[d.profile_key]||'');}catch(_){}
         const cancelled=d.cancelled||false;
         const extracted=d.extracted||0;
         const logs=d.recent_log||[];
@@ -119573,6 +119593,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.814', t:'🏷 نام پروفایل در باکس پیشرفت زنده + زیرآدرس یکدست /admin در PHP', items:[
+    'باکس پیشرفت زنده حالا نام پروفایل در حال استخراج را با رنگ آبی آسمانی کنار عنوان نشان می‌دهد تا در اجرای هم‌زمان چند پروفایل، پیشرفت روی صفحه با استخراج درست یکی شود.',
+    'در نسخه PHP زیرآدرس /admin مثل Node اضافه شد: مسیر /admin و پارامترهای s4_admin/admin همیشه به پنل مدیریت می‌رسند و ویترین عمومی آن‌ها را نمی‌بلعد؛ تست زنده روی همه نمونه‌ها با یک الگوی آدرس انجام می‌شود.'
+  ]},
   {v:'10.813', t:'🏷 برچسب صف استخراج با واقعیت یکی شد — ردیفِ در حال اجرا دیگر «متوقف شد» نمی‌گیرد', items:[
     'علت پیدا شد: بررسی بی‌حرکتی در هر به‌روزرسانی صف و watchdog هنگام سکوت استراحت اسنپ‌شاپ یا fetch طولانی، ردیفِ runner زنده را «متوقف شد» می‌کردند و هیچ مسیری آن را به «در حال استخراج» برنمی‌گرداند؛ در ادامه خودکار هم ردیف تازه ساخته می‌شد و سگمنت‌های جزئیات هر بار ردیف قبلی را باطل می‌کردند.',
     'رفع: ردیف متعلق به runner زنده دیگر متوقف نشان داده نمی‌شود (فقط گیرکردن واقعی با بیش از ۹۰۰ ثانیه بی‌ضربان)؛ پیشرفت زنده و watchdog ردیف pausedِ دارای runner را خودکار به در حال استخراج برمی‌گردانند و ادامه خودکار ردیف موجود را بازاستفاده می‌کند و توقف کاربر را در همه مسیرها رعایت می‌کند.'

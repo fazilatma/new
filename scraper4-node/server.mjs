@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.813).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.814).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -89,7 +89,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.813';
+export const LEGACY_VERSION = '10.814';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 
 // ------------------------------------------------------------ v10.804
@@ -183,7 +183,7 @@ export function resolveDataDir(overrides = {}) {
 const PUBLIC_DIR = join(HERE, 'public');
 const INDEX_FILE = join(PUBLIC_DIR, 'index.html');
 const STARTED_AT = Date.now();
-const PAGE_PATHS = new Set(['/', '/admin', '/scraper', '/index.html', '/index.php', '/scraper4.php']);
+const PAGE_PATHS = new Set(['/', '/admin', '/scraper', '/index.html', '/index.php', '/scraper4.php', '/index.php/admin', '/scraper4.php/admin']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

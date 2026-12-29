@@ -201,7 +201,7 @@ test('store: tombstones strip deleted profiles and refuse empty overwrite', asyn
     await st.clearProfileDeleted('k1', 'https://a.ir/1');
     assert.equal(await st.isProfileDeleted('k1'), false);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -228,7 +228,7 @@ after(async () => {
   await new Promise((resolve) => server.close(resolve));
   await new Promise((resolve) => shop.close(resolve));
   if (savedProxyOrigin !== undefined) process.env.S4_PHP_ORIGIN = savedProxyOrigin;
-  await rm(dataDir, { recursive: true, force: true });
+  await rm(dataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
 });
 
 async function postForm(fields, path = '/') {
@@ -425,7 +425,7 @@ test('v10.785: legacy default pages=10 migrates to unlimited once (marker-guarde
     profiles = await st.loadProfiles();
     assert.equal(profiles.aaa.pages, 10);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -589,7 +589,7 @@ test('v10.785: internal scheduler resumes a checkpointed profile without any pol
     assert.equal(count, 3);
   } finally {
     await new Promise((r) => srv.close(r));
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -615,7 +615,7 @@ test('v10.786: stale whole-map save cannot delete profiles added since its snaps
     assert.equal(after.aaa.updated_at, 100);
     assert.equal(after.aaa.products.length, 0);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -635,7 +635,7 @@ test('v10.786: newer incoming profile wins the freshness merge', async () => {
     assert.equal(after.aaa.products.length, 1);
     assert.equal(after.aaa.products[0][1].title, 'fresh product');
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -671,7 +671,7 @@ test('v10.786: empty overwrite refused; tombstoned profile is not resurrected by
     after = await st.loadProfiles();
     assert.ok(after.keep);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -696,7 +696,7 @@ test('v10.786: saveOneProfile inside withProfilesWriteLock does not deadlock', a
     assert.ok(after.lk1);
     assert.ok(after.lk2);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -801,7 +801,7 @@ test('v10.792: profiles.json.bak rotates on guarded save and recovery uses it', 
     assert.ok(loaded.aaa);
     assert.equal(loaded.aaa.url, 'https://a.example/');
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 
@@ -824,7 +824,7 @@ test('v10.792: instance lock refuses a second live holder and takes over stale l
     assert.equal(fourth.ok, true);
     await fourth.release();
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
 

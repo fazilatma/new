@@ -201,6 +201,6 @@ test('v10.797 wrap-around duplicates past the end settle as natural end (no resu
 
 test('v10.797 index.html carries the v10.797 changelog entry', async () => {
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(html, /const S4_LOADED_VERSION='10\.813';/);
-  assert.match(html, /\{v:'10\.813'/);
+  assert.match(html, /const S4_LOADED_VERSION='10\.814';/);
+  assert.match(html, /\{v:'10\.814'/);
 });
