@@ -889,6 +889,15 @@ export function parseListByEngine(html, baseUrl, sel, engine) {
   if (e === 'basalam_api') {
     return { rows: parseBasalamApiHtml(html, baseUrl), usedEngine: 'Basalam Public API' };
   }
+  // v10.816: explicit Snappshop apix branch — without it, snappshop_api
+  // fell through to the auto tail and the generic parser reported
+  // 'heuristic' in the live box even though apix served the page.
+  if (e === 'snappshop_api') {
+    let rows = parseSnappshopProductsHtml(html, baseUrl);
+    if (!Object.keys(rows).length) rows = parseProducts(html, baseUrl);
+    if (!Object.keys(rows).length) rows = snappshopProductsFromReaderText(html, baseUrl);
+    return { rows, usedEngine: 'Snappshop apix API' };
+  }
   if (e === 'jina') {
     usedEngine = 'Jina Reader';
     let rows = s4JinaProductsFromReaderText(html, baseUrl);
@@ -934,6 +943,10 @@ export function parseListByEngine(html, baseUrl, sel, engine) {
       const rows = parseDigikalaApiHtml(html, baseUrl);
       if (Object.keys(rows).length) { usedEngine = 'heuristic → digikala_api'; return { rows, usedEngine }; }
     }
+    if (String(html ?? '').includes('data-snappshop-api="1"')) {
+      const rows = parseSnappshopProductsHtml(html, baseUrl);
+      if (Object.keys(rows).length) { usedEngine = 'heuristic → Snappshop apix API'; return { rows, usedEngine }; }
+    }
     let rows = parseProducts(html, baseUrl);
     if (!Object.keys(rows).length && isEmallsUrl(baseUrl)) {
       rows = parseEmallsProducts(html, baseUrl);
@@ -950,6 +963,11 @@ export function parseListByEngine(html, baseUrl, sel, engine) {
   if (String(html ?? '').toLowerCase().includes('s4-digikala-api-json')) {
     const rows = parseDigikalaApiHtml(html, baseUrl);
     if (Object.keys(rows).length) return { rows, usedEngine: 'digikala_api' };
+  }
+  // v10.816: apix synthetic marker wins over the generic heuristic pass.
+  if (String(html ?? '').includes('data-snappshop-api="1"')) {
+    const rows = parseSnappshopProductsHtml(html, baseUrl);
+    if (Object.keys(rows).length) return { rows, usedEngine: 'Snappshop apix API' };
   }
   {
     const rows = parseJsonldProducts(html, baseUrl);

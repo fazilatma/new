@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.815';
+export const APP_VERSION = '10.816';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -4338,6 +4338,7 @@ function engineLabelFa(engine) {
     jina: 'Jina Reader',
     digikala_api: 'Digikala API',
     basalam_api: 'Basalam API',
+    snappshop_api: 'Snappshop API (apix)',
   };
   return map[engine] ?? String(engine ?? '');
 }

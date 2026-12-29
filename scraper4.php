@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.815';
+const APP_VERSION = '10.816';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -30641,6 +30641,15 @@ function parse_list_by_engine(string $html, string $baseUrl, array $sel, string 
         $usedEngine = 'Basalam Public API';
         return parse_basalam_api_html($html, $baseUrl);
     }
+    /* v10.816: شاخهٔ صریح Snappshop apix — بدون آن، snappshop_api به انتهای auto می‌افتاد
+       و پارسر عمومی در باکس زنده «heuristic» گزارش می‌کرد، با اینکه صفحه را apix داده بود. */
+    if ($engine === 'snappshop_api') {
+        $usedEngine = 'Snappshop apix API';
+        $rows = parse_snappshop_products_html($html, $baseUrl);
+        if (empty($rows)) $rows = parse_products($html, $baseUrl);
+        if (empty($rows)) $rows = snappshopProductsFromReaderText($html, $baseUrl);
+        return $rows;
+    }
     if ($engine === 'jina') {
         $usedEngine = 'Jina Reader';
         $rows = s4JinaProductsFromReaderText($html, $baseUrl);
@@ -30687,6 +30696,10 @@ function parse_list_by_engine(string $html, string $baseUrl, array $sel, string 
             $rows = parse_digikala_api_html($html, $baseUrl);
             if (!empty($rows)) { $usedEngine = 'heuristic → digikala_api'; return $rows; }
         }
+        if (strpos($html, 'data-snappshop-api="1"') !== false) {
+            $rows = parse_snappshop_products_html($html, $baseUrl);
+            if (!empty($rows)) { $usedEngine = 'heuristic → Snappshop apix API'; return $rows; }
+        }
         $rows = parse_products($html, $baseUrl);
         if (empty($rows) && isEmallsUrl($baseUrl)) {
             $rows = parse_emalls_products($html, $baseUrl);
@@ -30704,6 +30717,11 @@ function parse_list_by_engine(string $html, string $baseUrl, array $sel, string 
     if (stripos($html, 's4-digikala-api-json') !== false) {
         $rows = parse_digikala_api_html($html, $baseUrl);
         if (!empty($rows)) { $usedEngine = 'digikala_api'; return $rows; }
+    }
+    /* v10.816: مارکر مصنوعی apix قبل از عبور عمومی heuristic بررسی می‌شود. */
+    if (strpos($html, 'data-snappshop-api="1"') !== false) {
+        $rows = parse_snappshop_products_html($html, $baseUrl);
+        if (!empty($rows)) { $usedEngine = 'Snappshop apix API'; return $rows; }
     }
     $rows = parse_jsonld_products($html, $baseUrl);
     if (!empty($rows)) { $usedEngine = 'jsonld'; return $rows; }
@@ -57448,6 +57466,11 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="adminPathEnabled"')!==false
         &&strpos($selfSrc,"{v:'10." . "815'")!==false
         &&version_compare(APP_VERSION,'10.815','>='));
+    $add('10.816','گزارش درست موتور اسنپ‌شاپ (apix) در باکس زنده به‌جای heuristic',
+        strpos($selfSrc,'Snappshop apix API')!==false
+        &&strpos($selfSrc,'data-snappshop-api="1"')!==false
+        &&strpos($selfSrc,"{v:'10." . "816'")!==false
+        &&version_compare(APP_VERSION,'10.816','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -119614,6 +119637,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.816', t:'🟣 گزارش درست «موتورِ استفاده‌شده» برای پروفایل‌های اسنپ‌شاپ در باکس زنده', items:[
+    'پارسر لیست برای موتور snappshop_api شاخهٔ صریح نداشت و HTML مصنوعی apix به عبور عمومی heuristic می‌افتاد؛ باکس زنده برای پروفایل اسنپ‌شاپی «⚙ موتورِ استفاده‌شده: heuristic» نشان می‌داد، درحالی‌که صفحه از apix آمده بود. حالا شاخهٔ اختصاصی Snappshop apix API اضافه شد و مارکر data-snappshop-api در موتورهای auto/heuristic هم قبل از عبور عمومی تشخیص داده می‌شود.',
+    'خط شروع استخراج هم برای snappshop_api حالا «Snappshop API (apix)» نشان می‌دهد (قبلاً نام خام موتور چاپ می‌شد).'
+  ]},
   {v:'10.815', t:'🔗 تیک فعال‌سازی زیرآدرس /admin در تنظیمات عمومی (پیش‌فرض روشن)', items:[
     'در «⚙️ تنظیمات عمومی» ← «🔗 آدرس پنل مدیریت» تیک «زیرآدرس /admin فعال باشد» اضافه شد (پیش‌فرض روشن، ذخیره روی سرور و اعمال فوری). با برداشتن تیک، مسیرهای /admin و /scraper4.php/admin حذف می‌شوند و مثل سایر مسیرها رفتار می‌شود.',
     'این تیک فقط زیرآدرس مسیر را کنترل می‌کند؛ ورود با پارامتر s4_admin=1 مثل قبل برقرار می‌ماند.'
