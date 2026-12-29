@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.812';
+export const APP_VERSION = '10.813';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -515,6 +515,14 @@ export class ExtractService {
         row.run_extracted = extracted;
         row.last_product_progress_at = at > 0 ? at : this.now();
         row.updated_at = Math.max(parseInt(row.updated_at ?? 0, 10) || 0, row.last_product_progress_at);
+        // v10.813: advancing progress from a live owned runner means
+        // the row IS running — heal a stale paused label in place
+        // (user stops are never healed).
+        if (row.status === 'paused' && this.runningMap.has(queueId)
+          && !row.stop_requested && !row.stopped_by_user && String(row.paused_by ?? '') !== 'user') {
+          row.status = 'running';
+          delete row.done_at;
+        }
         await this.store.writeJson(QUEUE_FILE, q);
       }
       ok = true;
@@ -2959,6 +2967,20 @@ export class ExtractService {
     const pausedKeys = [];
 
     for (const row of queue.entries) {
+      // v10.813 self-heal: a paused row whose runner is demonstrably
+      // alive (slot owned) carries a stale label from a sweep/segment
+      // writer — restore 'running'. User stops are never healed.
+      if (row && row.status === 'paused' && !row.stop_requested && !row.stopped_by_user
+        && String(row.paused_by ?? '') !== 'user') {
+        const hqid = String(row.id ?? '');
+        if (hqid && this.runningMap.has(hqid)) {
+          await this.updateQueueRow(hqid, (e) => {
+            if (e.status === 'paused') { e.status = 'running'; e.updated_at = this.now(); delete e.done_at; }
+            return e;
+          });
+          continue;
+        }
+      }
       if (!row || row.status !== 'running') continue;
       if (row.stop_requested || row.stopped_by_user || String(row.paused_by ?? '') === 'user') continue;
       const qid = String(row.id ?? '');
@@ -2987,7 +3009,10 @@ export class ExtractService {
         this._releaseSlot(qid);
         this.pump();
       }
-      if (ownerPresent && idle < stallCfg) continue;
+      // v10.813: a live runner owns this row — quiet periods (Snappshop
+      // rests, slow fetches) are not stalls. Only the wedged case
+      // above (idle > 900s, slot force-released) may pause it.
+      if (ownerPresent && idle <= 900) continue;
 
       const phaseGuess = String(row.resume_phase ?? row.phase ?? (String(progress.queue_id ?? '') === qid ? progress.phase : '') ?? 'list') === 'detail' ? 'detail' : 'list';
       const prods = Math.max(parseInt(row.run_extracted ?? 0, 10) || 0, parseInt(row.products_count ?? 0, 10) || 0);
@@ -3052,9 +3077,24 @@ export class ExtractService {
     const skipped = [];
     for (const cand of candidates) {
       const rk = cand.key;
-      const rqId = cand.queue_id;
+      let rqId = cand.queue_id;
       const fresh = profiles[rk];
       if (!isPlainObject(fresh)) continue;
+      if (!rqId) {
+        // v10.813: reuse the profile's existing resumable row instead
+        // of minting a fresh queue id — fresh ids churned detail
+        // segments (each superseding the last) and bypassed the
+        // stopped_by_user guard below.
+        let bestRow = null;
+        for (const e of queueNow.entries) {
+          if (!e || e.profile_key !== rk) continue;
+          const rst = String(e.status ?? '');
+          if (rst !== 'paused' && rst !== 'failed') continue;
+          if (e.resumable === false) continue;
+          if (!bestRow || (parseInt(e.updated_at ?? 0, 10) || 0) >= (parseInt(bestRow.updated_at ?? 0, 10) || 0)) bestRow = e;
+        }
+        if (bestRow) rqId = String(bestRow.id ?? '');
+      }
       if (rqId) {
         const row = queueNow.entries.find((e) => e && e.id === rqId);
         if (!row || row.stopped_by_user || String(row.paused_by ?? '') === 'user') {
@@ -3567,7 +3607,11 @@ export class ExtractService {
         this.lockBeatForQueue(qid),
       );
       const idle = beat > 0 ? this.now() - beat : Number.MAX_SAFE_INTEGER;
-      if (idle > idleMax) {
+      // v10.813: never stale-pause a row owned by a live runner —
+      // this sweep runs on every queue poll, and silence during
+      // rests/slow fetches trips it while extraction continues.
+      const ownerPresentQ = this.runningMap.has(qid);
+      if (idle > idleMax && !ownerPresentQ) {
         const rowPh = String(row.resume_phase ?? row.phase ?? (ownsProgress ? progress.phase : '') ?? 'list') === 'detail' ? 'detail' : 'list';
         const rowProds = Math.max(parseInt(row.run_extracted ?? 0, 10) || 0, parseInt(row.products_count ?? 0, 10) || 0,
           ownsProgress ? (parseInt(progress.extracted ?? 0, 10) || 0) : 0);

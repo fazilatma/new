@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.812';
+const APP_VERSION = '10.813';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -32457,7 +32457,11 @@ foreach($queue['entries'] as &$qe){
     if($_wjId!=='')foreach((array)(s4WorkerLoadQueue()['entries']??[])as $_we){if(is_array($_we)&&(string)($_we['id']??'')===$_wjId&&(string)($_we['status']??'')==='running'&&s4WorkerPidAlive((int)($_we['worker_pid']??0))){$_wjBeat=$now;break;}}
     $_iw=queueRowIdle('extract',$qe,$progress,$now,['lock'=>max($_lkBeat,$_wjBeat)],$exRunningRows);
     $idle=(int)$_iw['idle'];
-    if($idle>$exIdleMax){
+    /* v10.813: ردیفِ متعلق به runner زنده (lock دست خودش یا worker زنده) هرگز
+       با این sweep به paused نمی‌رود — این sweep در هر poll صف اجرا می‌شود و
+       سکوتِ استراحت/fetch طولانی در میانهٔ استخراج آن را trip می‌کرد. */
+    $_ownedLive = $_wjBeat > 0 || extractLockHeldForQueue((string)($qe['id'] ?? ''));
+    if($idle>$exIdleMax && !$_ownedLive){
         $_rowPh = ((string)($qe['resume_phase'] ?? $qe['phase'] ?? $_progressForRow['phase'] ?? 'list')) === 'detail' ? 'detail' : 'list';
         $_rowProds = extractQueueRunProductCount($qe, $progress, max(1, $exRunningRows));
         $_rpQ = max(1, (int)($qe['resume_page'] ?? $qe['current'] ?? $_progressForRow['page'] ?? 1));
@@ -33707,6 +33711,9 @@ function extractQueueRecordRunProgress(string $queueId,int $extracted,int $at=0)
             if($extracted>$old){
                 $row['run_extracted']=$extracted;$row['last_product_progress_at']=$at>0?$at:time();
                 $row['updated_at']=max((int)($row['updated_at']??0),$row['last_product_progress_at']);
+                /* v10.813: پیشرفتِ runner زنده یعنی ردیف running است — برچسبِ
+                   کهنهٔ paused را همان‌جا heal کن (توقف کاربر هرگز heal نمی‌شود). */
+                if(($row['status']??'')==='paused'&&empty($row['stop_requested'])&&empty($row['stopped_by_user'])&&($row['paused_by']??'')!=='user'&&extractLockHeldForQueue($queueId)){$row['status']='running';unset($row['done_at']);}
                 $entries[$i]=$row;$q['entries']=array_values($entries);
                 $json=json_encode($q,JSON_UNESCAPED_UNICODE);
                 $ok=$json!==false&&@file_put_contents(EXTRACT_QUEUE_FILE,$json,LOCK_EX)!==false;
@@ -34229,8 +34236,22 @@ function s4AutoResumeInterruptedExtractions(string $source = 'auto', bool $throt
         }
         if ($staleResumingCleared) extractWriteQueue($exQ);
         $pausedKeys = [];
-        foreach ((array)($exQ['entries'] ?? []) as $qe) {
-            if (!is_array($qe) || (string)($qe['status'] ?? '') !== 'running') continue;
+        $healDirty = false;
+        foreach ((array)($exQ['entries'] ?? []) as $_hiQ => $qe) {
+            if (!is_array($qe)) continue;
+            /* v10.813 self-heal: ردیف paused با runner زندهٔ واقعی (lock دست خودش)
+               برچسبِ کهنه دارد — running برگردان. توقف کاربر هرگز heal نمی‌شود. */
+            if ((string)($qe['status'] ?? '') === 'paused' && empty($qe['stop_requested']) && empty($qe['stopped_by_user']) && (string)($qe['paused_by'] ?? '') !== 'user') {
+                $_hqid = trim((string)($qe['id'] ?? ''));
+                if ($_hqid !== '' && extractLockHeldForQueue($_hqid)) {
+                    $exQ['entries'][$_hiQ]['status'] = 'running';
+                    unset($exQ['entries'][$_hiQ]['done_at']);
+                    $exQ['entries'][$_hiQ]['updated_at'] = $now;
+                    $healDirty = true;
+                    continue;
+                }
+            }
+            if ((string)($qe['status'] ?? '') !== 'running') continue;
             if (!empty($qe['stop_requested']) || !empty($qe['stopped_by_user']) || (string)($qe['paused_by'] ?? '') === 'user') continue;
             $qid = trim((string)($qe['id'] ?? ''));
             if ($qid === '') continue;
@@ -34250,7 +34271,9 @@ function s4AutoResumeInterruptedExtractions(string $source = 'auto', bool $throt
             $idle = (int)($iw['idle'] ?? 0);
             $recentBoot = max((int)($qe['started_at'] ?? 0), (int)($qe['resume_requested_at'] ?? 0), (int)($qe['updated_at'] ?? 0));
             if (!$ownerPresent && $idle < 40 && $recentBoot > 0 && ($now - $recentBoot) < 40) continue;
-            if ($ownerPresent && $idle < $stallCfg) continue;
+            /* v10.813: runner زنده مالک ردیف است — سکوتِ استراحت/fetch طولانی
+               stall نیست؛ فقط wedged واقعی (بیش از ۹۰۰ث بی‌ضربان) cancel+pause می‌شود. */
+            if ($ownerPresent && $idle <= 900) continue;
             if ($ownerPresent) {
                 $retire = extractCancelWorkerForQueueRow($qe, 'stalled_auto_recovery');
                 if (!empty($retire['signal_sent'])) usleep(200000);
@@ -34293,6 +34316,7 @@ function s4AutoResumeInterruptedExtractions(string $source = 'auto', bool $throt
                 }
             }
         }
+        if (!empty($healDirty)) extractWriteQueue($exQ);
         $dispatch0 = s4ParallelExtractSupported() ? s4DispatchParallelExtractJobs() : [];
         $queueNow = extractReadQueue();
         $hasEligibleQueueRow = !empty($pausedKeys);
@@ -34329,6 +34353,20 @@ function s4AutoResumeInterruptedExtractions(string $source = 'auto', bool $throt
         foreach ($candidates as $cand) {
             $rk = trim((string)($cand['key'] ?? ''));
             $rqId = trim((string)($cand['queue_id'] ?? ''));
+            if ($rqId === '') {
+                /* v10.813: بازاستفاده از ردیف resumable موجود پروفایل به‌جای id تازه —
+                   id تازه سگمنت‌های detail را یکی‌یکی supersede می‌کرد و گارد
+                   stopped_by_user پایین را دور می‌زد. */
+                $_bestRow = null;
+                foreach ((array)($queueNow['entries'] ?? []) as $_er) {
+                    if (!is_array($_er) || (string)($_er['profile_key'] ?? '') !== $rk) continue;
+                    $_rst = (string)($_er['status'] ?? '');
+                    if ($_rst !== 'paused' && $_rst !== 'failed') continue;
+                    if (isset($_er['resumable']) && $_er['resumable'] === false) continue;
+                    if ($_bestRow === null || (int)($_er['updated_at'] ?? 0) >= (int)($_bestRow['updated_at'] ?? 0)) $_bestRow = $_er;
+                }
+                if ($_bestRow !== null) $rqId = trim((string)($_bestRow['id'] ?? ''));
+            }
             if ($rk === '') continue;
             if ($manualStopPk !== '' && $rk === $manualStopPk) { $skipped[] = ['key' => $rk, 'queue_id' => $rqId, 'reason' => 'explicit_manual_sync_stop']; continue; }
             $pgChk = readProgress(EXTRACT_PROGRESS_FILE);
@@ -57380,6 +57418,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'padding-bottom:92px')!==false
         &&strpos($selfSrc,"{v:'10." . "812'")!==false
         &&version_compare(APP_VERSION,'10.812','>='));
+    $add('10.813','برچسب صف استخراج با واقعیت یکی شد — ردیفِ در حال اجرا «متوقف شد» نمی‌گیرد',
+        strpos($selfSrc,'$idle <= 900')!==false
+        &&strpos($selfSrc,'!$_ownedLive')!==false
+        &&strpos($selfSrc,'extractLockHeldForQueue($_hqid)')!==false
+        &&strpos($selfSrc,"{v:'10." . "813'")!==false
+        &&version_compare(APP_VERSION,'10.813','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -119529,6 +119573,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.813', t:'🏷 برچسب صف استخراج با واقعیت یکی شد — ردیفِ در حال اجرا دیگر «متوقف شد» نمی‌گیرد', items:[
+    'علت پیدا شد: بررسی بی‌حرکتی در هر به‌روزرسانی صف و watchdog هنگام سکوت استراحت اسنپ‌شاپ یا fetch طولانی، ردیفِ runner زنده را «متوقف شد» می‌کردند و هیچ مسیری آن را به «در حال استخراج» برنمی‌گرداند؛ در ادامه خودکار هم ردیف تازه ساخته می‌شد و سگمنت‌های جزئیات هر بار ردیف قبلی را باطل می‌کردند.',
+    'رفع: ردیف متعلق به runner زنده دیگر متوقف نشان داده نمی‌شود (فقط گیرکردن واقعی با بیش از ۹۰۰ ثانیه بی‌ضربان)؛ پیشرفت زنده و watchdog ردیف pausedِ دارای runner را خودکار به در حال استخراج برمی‌گردانند و ادامه خودکار ردیف موجود را بازاستفاده می‌کند و توقف کاربر را در همه مسیرها رعایت می‌کند.'
+  ]},
   {v:'10.812', t:'📌 نوار تب‌های اصلی در محیط PC هم چسبان به پایین صفحه است', items:[
     'در دسکتاپ (عرض بالای ۹۰۰ پیکسل) نوار «شروع، تنظیمات، نتایج و…» قبلاً داخل جریان صفحه و به‌شکل یک کپسول زیر عنوان هدر بود و با اسکرول ناپدید می‌شد. حالا در PC هم دقیقاً مثل موبایل به پایین صفحه چسبیده است و همیشه در دسترس می‌ماند.',
     'برای اینکه تهِ محتوای صفحه زیر نوار پنهان نشود، فاصلهٔ پایین بدنه در دسکتاپ هم به اندازهٔ ارتفاع نوار (۹۲ پیکسل) تنظیم شد و تب‌های ردیفی دسکتاپ وسط‌چین شدند.'

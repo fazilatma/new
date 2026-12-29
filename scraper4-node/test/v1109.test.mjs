@@ -25,7 +25,7 @@ test('v10.809 static guards: submenu title renamed in Node + PHP, rest settings 
   assert.ok(php.includes(NEW_TITLE), 'php submenu title');
   assert.equal(php.includes(OLD_TITLE), false, 'old rest-only title gone (php)');
   assert.ok(php.includes('id="snapApixSmenu"'), 'php smenu id kept');
-  assert.ok(php.includes("const APP_VERSION = '10.812';"), 'php version 10.809');
+  assert.ok(php.includes("const APP_VERSION = '10.813';"), 'php version 10.809');
   assert.ok(php.includes("{v:'10.809'"), 'php changelog entry');
   assert.ok(php.includes("$add('10.809'"), 'php self-audit entry');
 });
