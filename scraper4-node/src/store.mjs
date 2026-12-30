@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { normalizeInputUrl, profileKey } from './compat/urls.mjs';
+import { warmProfileImages } from './productImages.mjs';
 
 const profilesWriteContext = new AsyncLocalStorage();
 
@@ -170,6 +171,12 @@ export class DataStore {
       await writeFile(tmp, json, 'utf8');
       await rename(tmp, target);
       this._lastWriteError = null;
+      // v10.820: after every profiles.json write, warm the local
+      // product-image store in the background (fire-and-forget;
+      // downloads are deduped/capped inside productImages.mjs).
+      if (name === 'profiles.json') {
+        try { warmProfileImages(this.dataDir, data); } catch { /* ignore */ }
+      }
       return { ok: true };
     } catch (err) {
       try { await unlink(tmp); } catch { /* ignore */ }

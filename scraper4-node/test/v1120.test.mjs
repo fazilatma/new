@@ -19,6 +19,7 @@ import { sfImgProxyAllowedUrl, bootSettings } from '../src/storefront.mjs';
 import { normalizeSaveConnections } from '../src/connections.mjs';
 
 const sfMjs = readFileSync(new URL('../src/storefront.mjs', import.meta.url), 'utf8');
+const piMjs = readFileSync(new URL('../src/productImages.mjs', import.meta.url), 'utf8');
 const tpl = readFileSync(new URL('../public/storefront.html', import.meta.url), 'utf8');
 const idx = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const connMjs = readFileSync(new URL('../src/connections.mjs', import.meta.url), 'utf8');
@@ -27,9 +28,9 @@ const php = readFileSync(new URL('../../scraper4.php', import.meta.url), 'utf8')
 test('v10.819 static guards: proxy route, template wrapping, enamad plumbing', () => {
   // server-side proxy + SSRF guard
   assert.ok(sfMjs.includes("q.has('s4_sf_img')"), 'public sf image route');
-  assert.ok(sfMjs.includes('export function sfImgProxyAllowedUrl'), 'guard exported');
-  assert.ok(sfMjs.includes('SCRAPER4_ALLOW_PRIVATE_IMG_PROXY'), 'private-host escape hatch documented');
-  assert.ok(sfMjs.includes("LEGACY_VERSION = '10.819'"), 'node version bump');
+  assert.ok(sfMjs.includes('export { sfImgProxyAllowedUrl }'), 'guard re-exported (moved to productImages.mjs in v10.820)');
+  assert.ok(piMjs.includes('SCRAPER4_ALLOW_PRIVATE_IMG_PROXY'), 'private-host escape hatch documented (productImages.mjs)');
+  assert.ok(sfMjs.includes("LEGACY_VERSION = '10.820'"), 'node version bump');
   // template wraps every product-image site through the proxy
   assert.ok((tpl.match(/esc\(sfImg\(/g) || []).length >= 4, 'card/detail/thumb/cart images proxied');
   assert.ok(tpl.includes('__sfImgFallback'), 'raw-url fallback then placeholder');
@@ -43,11 +44,11 @@ test('v10.819 static guards: proxy route, template wrapping, enamad plumbing', (
   assert.ok(idx.includes('id="s4StandaloneEnamad"'), 'panel textarea');
   assert.ok(idx.includes("enamad_html:(document.getElementById('s4StandaloneEnamad')"), 'panel collect');
   assert.ok(idx.includes("put('s4StandaloneEnamad',ss.enamad_html||'')"), 'panel hydrate');
-  assert.ok(php.includes("const APP_VERSION = '10.819';"), 'php version parity');
+  assert.ok(php.includes("const APP_VERSION = '10.820';"), 'php version parity');
   assert.ok(php.includes("'enamad_html' => array_key_exists('enamad_html', $ss)"), 'php allowlist');
   assert.ok(php.includes("id=\"s4StandaloneEnamad\""), 'php panel textarea');
-  assert.ok(php.includes("{v:'10.819'"), 'php changelog entry');
-  assert.ok(php.includes("$add('10.819'"), 'php self-audit entry');
+  assert.ok(php.includes("{v:'10.820'"), 'php changelog entry');
+  assert.ok(php.includes("$add('10.820'"), 'php self-audit entry');
 });
 
 test('v10.819 sfImgProxyAllowedUrl: public ok, private/loopback/metadata blocked', () => {

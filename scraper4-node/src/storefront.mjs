@@ -21,8 +21,14 @@ import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyCompression } from './httpCompress.mjs';
+import {
+  PRODUCT_IMAGE_MIME_BY_EXT, SF_IMG_MAX_BYTES, ensureProductImage, indexedImageName,
+  productImagesDir, readLocalProductImage, refreshImageIndex, sfDetectImageMime,
+  sfImgProxyAllowedUrl,
+} from './productImages.mjs';
+export { sfImgProxyAllowedUrl };
 
-export const LEGACY_VERSION = '10.819';
+export const LEGACY_VERSION = '10.820';
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const ORDERS_FILE = 'standalone_orders.json';
 const CHAT_FILE = 'standalone_chat.json';
@@ -1082,60 +1088,6 @@ export function bootSettings(cfg) {
 // treatment via ?s4_sf_img=, with SSRF guards against private hosts.
 // --------------------------------------------------------------------------
 
-const SF_IMG_MAX_BYTES = 12 * 1024 * 1024;
-
-function sfPrivateImgHost(hostname) {
-  const h = String(hostname || '').toLowerCase();
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
-  if (h.includes(':')) {
-    if (h === '::1' || h === '::') return true;
-    const mapped = h.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return sfPrivateImgHost(mapped[1]);
-    const first = parseInt(h.split(':')[0], 16);
-    if (Number.isNaN(first)) return true;
-    if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-    if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
-    return false;
-  }
-  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!m) return false;
-  const a = Number(m[1]); const b = Number(m[2]);
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;   // CGNAT 100.64/10
-  if (a === 169 && b === 254) return true;             // link-local
-  if (a === 172 && b >= 16 && b <= 31) return true;    // 172.16/12
-  if (a === 192 && b === 168) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18/15 benchmarking
-  if (a >= 224) return true;                           // multicast/reserved
-  return false;
-}
-
-// Returns the normalized URL when the proxy may fetch it, else ''.
-// SCRAPER4_ALLOW_PRIVATE_IMG_PROXY=1 allows private/loopback hosts
-// (LAN-hosted image servers; used by the test-suite upstream stub).
-export function sfImgProxyAllowedUrl(raw) {
-  let s = String(raw ?? '').trim();
-  if (s.startsWith('//')) s = 'https:' + s;
-  let u;
-  try { u = new URL(s); } catch { return ''; }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
-  if (!u.hostname) return '';
-  const allowPrivate = String(process.env.SCRAPER4_ALLOW_PRIVATE_IMG_PROXY || '') === '1';
-  if (!allowPrivate && sfPrivateImgHost(u.hostname)) return '';
-  return u.toString();
-}
-
-function sfDetectImageMime(bytes) {
-  if (!bytes || bytes.length < 12) return null;
-  if (bytes[0] === 0xFF && bytes[1] === 0xD8) return 'image/jpeg';
-  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) return 'image/png';
-  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-  if (bytes.toString('ascii', 0, 3) === 'GIF') return 'image/gif';
-  const head = bytes.toString('utf8', 0, 256).trimStart();
-  if (head.startsWith('<svg') || head.startsWith('<?xml')) return 'image/svg+xml';
-  return null;
-}
-
 async function serveStorefrontImage(q, res) {
   const fail = (code, msg) => { sfErr(res, msg, code); return true; };
   let url = sfImgProxyAllowedUrl(q.get('s4_sf_img'));
@@ -1183,11 +1135,46 @@ async function serveStorefrontImage(q, res) {
   return true;
 }
 
+async function serveLocalProductImage(store, q, res) {
+  const name = String(q.get('s4_sf_img_file') || '');
+  const bytes = await readLocalProductImage(store.dataDir || '', name);
+  if (!bytes) { sfErr(res, 'image not found', 404); return true; }
+  const ext = name.slice(name.lastIndexOf('.'));
+  res.writeHead(200, {
+    'Content-Type': PRODUCT_IMAGE_MIME_BY_EXT[ext] || 'image/jpeg',
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Content-Length': bytes.length,
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+  });
+  res.end(bytes);
+  return true;
+}
+
 async function renderStorefrontPage(store, access, q, res, req) {
   const cn = await store.loadConnections().catch(() => ({}));
   const cfg = standaloneConfig(cn);
   const rows = await standaloneProductRows(store, cn);
   const products = [...rows.values()].map(productForClient);
+  // v10.820: serve vitrine images from locally stored copies when
+  // available; schedule background downloads for the rest (the
+  // template falls back to the remote proxy meanwhile).
+  const dataDir = store.dataDir || '';
+  if (dataDir) {
+    await refreshImageIndex(dataDir).catch(() => {});
+    for (const p of products) {
+      for (const u of [p.image, ...(Array.isArray(p.gallery) ? p.gallery : [])]) {
+        if (u) ensureProductImage(dataDir, u).catch(() => {});
+      }
+      const localOf = (u) => {
+        if (!u) return u;
+        const n = indexedImageName(dataDir, u);
+        return n ? `?s4_sf_img_file=${n}` : u;
+      };
+      if (p.image) p.image = localOf(p.image);
+      if (Array.isArray(p.gallery)) p.gallery = p.gallery.map(localOf);
+    }
+  }
   const base = reqBase(req);
   const requested = str(q.get('product') ?? '', 150);
   const pageProduct = requested ? rows.get(requested) : null;
@@ -1250,7 +1237,10 @@ async function renderStorefrontPage(store, access, q, res, req) {
       sku: pageProduct.stable_id,
       category: pageProduct.category || 'عمومی',
     };
-    if (pageProduct.image) ld.image = pageProduct.image;
+    if (pageProduct.image) {
+      const ln = dataDir ? indexedImageName(dataDir, pageProduct.image) : null;
+      ld.image = ln ? `${base}/?s4_sf_img_file=${ln}` : pageProduct.image;
+    }
     const price = num(pageProduct.price ?? 0);
     if (price > 0) {
       ld.offers = {
@@ -1432,6 +1422,9 @@ export async function handleStandaloneGet(store, access, q, res, req) {
     }
     if (q.has('s4_sf_img')) {
       return await serveStorefrontImage(q, res);
+    }
+    if (q.has('s4_sf_img_file')) {
+      return await serveLocalProductImage(store, q, res);
     }
     if (q.has('s4_standalone_payment') && String(q.get('s4_standalone_payment') || '') === 'callback') {
       return await paymentCallback(store, cfg, q, {}, res);

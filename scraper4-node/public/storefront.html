@@ -312,7 +312,12 @@ const faNum = (n) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[+d])
    (?s4_sf_img=) because marketplace CDNs refuse cross-origin hotlinks;
    on proxy failure the raw URL is tried once, then the placeholder. */
 const SF_IMG_BASE = ((BOOT.ajax && BOOT.ajax.ajaxUrl) || '/?s4_standalone=1').split('?')[0];
-const sfImg = (u) => u ? (SF_IMG_BASE + '?s4_sf_img=' + encodeURIComponent(u)) : u;
+const sfImg = (u) => {
+  if (!u) return u;
+  if (String(u).charAt(0) === '?') return SF_IMG_BASE + u; // locally stored copy (v10.820)
+  return SF_IMG_BASE + '?s4_sf_img=' + encodeURIComponent(u);
+};
+const sfRawAttr = (u) => (String(u || '').charAt(0) === '?' ? '' : esc(u || ''));
 function __sfImgFallback(el) {
   if (!el.dataset.fbk && el.dataset.raw) { el.dataset.fbk = '1'; el.src = el.dataset.raw; return; }
   el.outerHTML = '<span class="' + (el.dataset.ph || 'ph') + '">🛍️</span>';
@@ -498,7 +503,7 @@ function cardHtml(p) {
   const price = money(p);
   const off = (S.show_special_badge && p.has_discount && p.discount_pct > 0)
     ? '<span class="off">' + faNum(p.discount_pct) + '٪ تخفیف</span>' : '';
-  const img = p.image ? '<img loading="lazy" src="' + esc(sfImg(p.image)) + '" data-raw="' + esc(p.image) + '" alt="' + esc(p.title) + '" onerror="__sfImgFallback(this)">' : '<span class="ph">🛍️</span>';
+  const img = p.image ? '<img loading="lazy" src="' + esc(sfImg(p.image)) + '" data-raw="' + sfRawAttr(p.image) + '" alt="' + esc(p.title) + '" onerror="__sfImgFallback(this)">' : '<span class="ph">🛍️</span>';
   return '<article class="pcard">' +
     '<div class="pimg" data-open="' + esc(p.id) + '" style="cursor:pointer">' + off + img + '</div>' +
     '<div class="pbody"><div class="pcat">' + esc(p.category || '') + '</div>' +
@@ -557,8 +562,8 @@ function openDetail(id) {
   $('viewDetail').innerHTML =
     '<button type="button" class="back" id="dBack">← بازگشت به فروشگاه</button>' +
     '<div class="detail">' +
-      '<div><div class="dimg" id="dMain">' + (gallery[0] ? '<img src="' + esc(sfImg(gallery[0])) + '" data-raw="' + esc(gallery[0]) + '" data-ph="ph-d" onerror="__sfImgFallback(this)" alt="">' : '<span class="ph-d">🛍️</span>') + '</div>' +
-      (gallery.length > 1 ? '<div class="thumbs">' + gallery.map((g, i) => '<img data-th="' + esc(sfImg(g)) + '" data-raw="' + esc(g) + '" class="' + (i === 0 ? 'on' : '') + '" src="' + esc(sfImg(g)) + '" onerror="this.style.display=\'none\'" alt="">').join('') + '</div>' : '') +
+      '<div><div class="dimg" id="dMain">' + (gallery[0] ? '<img src="' + esc(sfImg(gallery[0])) + '" data-raw="' + sfRawAttr(gallery[0]) + '" data-ph="ph-d" onerror="__sfImgFallback(this)" alt="">' : '<span class="ph-d">🛍️</span>') + '</div>' +
+      (gallery.length > 1 ? '<div class="thumbs">' + gallery.map((g, i) => '<img data-th="' + esc(sfImg(g)) + '" data-raw="' + sfRawAttr(g) + '" class="' + (i === 0 ? 'on' : '') + '" src="' + esc(sfImg(g)) + '" onerror="this.style.display=\'none\'" alt="">').join('') + '</div>' : '') +
       '</div>' +
       '<div><div class="pcat">' + esc(p.category || '') + '</div>' +
         '<h2 style="margin:8px 0;line-height:1.8">' + esc(p.title) + '</h2>' +
@@ -620,7 +625,7 @@ function renderCart() {
     const p = PRODUCTS.find((x) => x.id === i.id);
     if (!p) return '';
     return '<div class="citem">' +
-      (p.image ? '<img src="' + esc(sfImg(p.image)) + '" data-raw="' + esc(p.image) + '" data-ph="ph-c" onerror="__sfImgFallback(this)" alt="">' : '<span class="ph-c">🛍️</span>') +
+      (p.image ? '<img src="' + esc(sfImg(p.image)) + '" data-raw="' + sfRawAttr(p.image) + '" data-ph="ph-c" onerror="__sfImgFallback(this)" alt="">' : '<span class="ph-c">🛍️</span>') +
       '<div class="ct">' + esc(p.title) + '<br><span style="color:var(--mut)">' + (money(p) || '—') + '</span></div>' +
       '<span class="qty"><button type="button" data-dec="' + esc(p.id) + '">−</button><span>' + faNum(i.qty) + '</span><button type="button" data-inc="' + esc(p.id) + '">+</button></span>' +
       '<button type="button" class="hbtn" data-rm="' + esc(p.id) + '" style="padding:6px 9px">🗑</button>' +
