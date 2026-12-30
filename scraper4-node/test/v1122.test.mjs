@@ -1,4 +1,4 @@
-// v10.821 — pages migration completed for every profile.
+// v10.822 — pages migration completed for every profile.
 // The v10.792 one-time migration only converted an explicit
 // `pages: 10`. Profiles with NO pages field (which the panel renders
 // as the legacy default 10) and profiles saved with the UI default
@@ -18,16 +18,16 @@ const storeMjs = readFileSync(new URL('../src/store.mjs', import.meta.url), 'utf
 const serverMjs = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
 const php = readFileSync(new URL('../../scraper4.php', import.meta.url), 'utf8');
 
-test('v10.821 static guards: boot scan + stamp (Node) and PHP mirror', () => {
+test('v10.822 static guards: boot scan + stamp (Node) and PHP mirror', () => {
   assert.ok(storeMjs.includes('profile._pagesV792Migrated === true'), 'node per-profile stamp gate');
-  assert.ok(storeMjs.includes("scanned: 'v10.821'"), 'node marker records the scan');
+  assert.ok(storeMjs.includes("scanned: 'v10.822'"), 'node marker records the scan');
   assert.ok(serverMjs.includes('server.store.migrateLegacyDefaultPagesOnce()'), 'boot runs the scan');
   assert.ok(php.includes('function s4MigrateLegacyDefaultPages(array $profiles): array'), 'php mirror fn');
   assert.ok(php.includes('return s4MigrateLegacyDefaultPages($data);'), 'php loadProfiles hook');
-  assert.ok(php.includes("const APP_VERSION = '10.821';"), 'php version parity');
+  assert.ok(php.includes("const APP_VERSION = '10.822';"), 'php version parity');
 });
 
-test('v10.821 scan migrates missing/10, stamps everything, preserves deliberate 10', async () => {
+test('v10.822 scan migrates missing/10, stamps everything, preserves deliberate 10', async () => {
   const dir = mkdtempSync(join(tmpdir(), 's4-v1122-'));
   try {
     const st = createStore(dir);
@@ -55,7 +55,7 @@ test('v10.821 scan migrates missing/10, stamps everything, preserves deliberate 
     assert.equal(profiles.a._pagesV792Migrated, true);
     const marker = await st.readJsonRaw('pages_unlimited_migration.json');
     assert.equal(marker.migrated, 10, 'cumulative count keeps the old 7 + 3 new');
-    assert.equal(marker.scanned, 'v10.821');
+    assert.equal(marker.scanned, 'v10.822');
 
     // idempotent: a second boot scan changes nothing
     const second = await st.migrateLegacyDefaultPagesOnce();

@@ -11,12 +11,14 @@
 // legacy UI polls work unchanged.
 
 import { randomBytes } from 'node:crypto';
-import { basename } from 'node:path';
+import { unlink } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 
 import { extractPriceNum, normalizeText } from './compat/text.mjs';
-import { destAdjustPrice, profileFinalPrice, reconNormTitle } from './engines.mjs';
+import { destAdjustPrice, extractNormalizeDetailSelectors, normalizeExtractionEngine, profileFinalPrice, reconNormTitle } from './engines.mjs';
 import { sleep } from './fetch.mjs';
 import { isPlainObject } from './store.mjs';
+import { profileKey } from './compat/urls.mjs';
 import {
   bslAllShops, bslArchiveSmart, bslDeleteProduct, bslEditProduct, bslErrText,
   bslFindExisting, bslSetProductStatus, bslShopSelectedForSend, bslUpsertToShop,
@@ -35,6 +37,16 @@ export const WOO_PROGRESS_FILE = 'woo_progress.json';
 export const BSL_PROGRESS_FILE = 'bsl_progress.json';
 export const WOO_PRODUCTS_FILE = 'woo_products_temp.json';
 export const BSL_PRODUCTS_FILE = 'bsl_products_temp.json';
+export const BSL_FAST_PROGRESS_FILE = 'bsl_progress_fast.json';
+export const BSL_DETAIL_PROGRESS_FILE = 'bsl_progress_detail.json';
+export const BSL_URGENT_PROGRESS_FILE = 'bsl_progress_urgent.json';
+export const BSL_RECONCILE_PROGRESS_FILE = 'bsl_progress_reconcile.json';
+export const BSL_LANE_PROGRESS_FILES = {
+  fast: BSL_FAST_PROGRESS_FILE, detail: BSL_DETAIL_PROGRESS_FILE,
+  urgent: BSL_URGENT_PROGRESS_FILE, reconcile: BSL_RECONCILE_PROGRESS_FILE,
+  legacy: BSL_PROGRESS_FILE,
+};
+export const BSL_URGENT_INQUIRY_STATE_FILE = '.s4-urgent-inquiry-state.json';
 export const MANUAL_SYNC_PROGRESS_FILE = 'manual_sync_progress.json';
 const RETIRE_LOG_FILE = 'retire_log.json';
 const WOO_STOP_HOLD_SEC = 900;
@@ -48,6 +60,227 @@ function stamp() {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
+
+// ------------------------------------------------------------ Basalam send lanes (v10.822)
+// Ports of the PHP lane system (bslNormalizeProfileLane, bslRequestedProfileLane,
+// bslQueueProductsForLane, bslPeriodicBalancedLane, bslParallelLaneBudget, ...).
+// Lane 1 = fast (list image only), Lane 2 = detail, Lane 3 = urgent, Lane 4 = reconcile.
+
+export function bslNormalizeProfileLane(lane) {
+  const l = String(lane ?? '').trim().toLowerCase();
+  return ['fast', 'detail', 'urgent', 'reconcile'].includes(l) ? l : 'legacy';
+}
+
+export function bslRequestedProfileLane(value) {
+  const v = String(value ?? '').trim().toLowerCase();
+  if (['3', 'lane3', 'lane_3', 'urgent'].includes(v)) return 'urgent';
+  if (['4', 'lane4', 'lane_4', 'reconcile', 'equalize'].includes(v)) return 'reconcile';
+  return ['2', 'lane2', 'lane_2', 'detail'].includes(v) ? 'detail' : 'fast';
+}
+
+export function bslPublicLaneName(lane) {
+  const n = bslNormalizeProfileLane(lane);
+  if (n === 'urgent') return 'lane_3';
+  if (n === 'reconcile') return 'lane_4';
+  return n === 'detail' ? 'lane_2' : 'lane_1';
+}
+
+export function bslRowLane(row, lanesEnabled) {
+  const lane = bslNormalizeProfileLane(row?.lane ?? '');
+  if (lane !== 'legacy') return lane;
+  const st = String(row?.status ?? '');
+  if (st === 'running' || st === 'paused') return 'legacy';
+  return lanesEnabled ? 'fast' : 'legacy';
+}
+
+export function bslParallelProfileLanesEnabled(cn, entries) {
+  if (cn?.basalam?.parallel_profile_lanes) return true;
+  if (Array.isArray(entries)) {
+    for (const row of entries) {
+      if (!isPlainObject(row)) continue;
+      if (!['running', 'waiting', 'paused'].includes(String(row.status ?? ''))) continue;
+      const lane = String(row.lane ?? '').trim().toLowerCase();
+      if (['fast', 'detail', 'urgent', 'reconcile'].includes(lane)) return true;
+    }
+  }
+  return false;
+}
+
+/** Return one lane's share of the bounded cross-lane concurrency budget. */
+export function bslParallelLaneBudget(configured, lane, bothActive, urgentActive = false) {
+  let budget = Math.max(1, Math.min(8, parseInt(configured, 10) || 1));
+  const l = bslNormalizeProfileLane(lane);
+  if (l === 'urgent') return Math.max(2, budget);
+  if (urgentActive && l !== 'legacy') return 1;
+  if (l === 'reconcile') return bothActive ? Math.max(1, Math.floor(budget / 3)) : budget;
+  if (!bothActive || l === 'legacy') return budget;
+  budget = Math.max(2, budget);
+  const detail = Math.max(1, Math.floor(budget / 4));
+  return l === 'detail' ? detail : Math.max(1, budget - detail);
+}
+
+/** Lane 1 receives list-page basics and exactly its original listing image. */
+export function bslQueueProductsForLane(products, lane) {
+  const list = Array.isArray(products) ? products : [];
+  if (bslNormalizeProfileLane(lane) !== 'fast') return list;
+  const allowed = new Set(['key', '_profile_key', 'title', 'name', 'final_price', 'price', 'price_unit', 'image', 'images', 'images_count',
+    'bsl_category_id', 'bslCategoryId', 'category_id', 'category', 'stock', 'in_stock', 'link', 'orig_price', 'originalPrice']);
+  return list.map((p) => {
+    if (!isPlainObject(p)) return p;
+    let listImage = String(p.list_image ?? p._list_image ?? p.image ?? '').trim();
+    if (listImage === '' && Array.isArray(p.images)) {
+      let first = p.images[0];
+      if (isPlainObject(first)) first = String(first.src ?? first.url ?? '');
+      listImage = String(first ?? '').trim();
+    }
+    const out = {};
+    for (const k of Object.keys(p)) if (allowed.has(k)) out[k] = p[k];
+    out.image = listImage;
+    out.images = listImage !== '' ? [listImage] : [];
+    out.images_count = listImage !== '' ? 1 : 0;
+    return out;
+  });
+}
+
+export function extractProductHasDetailValues(product, detailSelectors) {
+  if (!isPlainObject(product)) return false;
+  const hasVal = (v) => (Array.isArray(v) && v.length > 0) || (!Array.isArray(v) && String(v ?? '').trim() !== '');
+  for (const field of Object.keys(detailSelectors || {})) {
+    if (field === 'variations') {
+      for (const key of ['variations', 'variation_groups', 'variations_text']) if (hasVal(product[key])) return true;
+      continue;
+    }
+    if (field === 'shortDesc' || field === 'longDesc' || field === 'description') {
+      const keys = [field, field === 'shortDesc' ? 'short_desc' : '', field === 'shortDesc' ? 'brief' : '', field === 'longDesc' ? 'long_desc' : '', 'description'];
+      for (const key of keys) if (key !== '' && String(product[key] ?? '').replace(/<[^>]*>/g, '').trim() !== '') return true;
+      continue;
+    }
+    if (field === 'price' || field === 'image') continue;
+    const keys = field === 'specs' ? ['specs', 'specifications', 'attributes_table', 'attributes_html'] : [field];
+    for (const key of keys) if (hasVal(product[key])) return true;
+  }
+  return false;
+}
+
+export function extractProfileUsesBasalamApiDetails(profile) {
+  const engine = normalizeExtractionEngine(String(profile?.extractionEngine ?? ''));
+  return engine === 'basalam_api' || (profile?.source ?? '') === 'basalam_best_sellers' || Boolean(profile?.best_sellers_managed);
+}
+
+/** Raw stored products (pair arrays or plain objects) for detail-coverage counting. */
+function profileStoredProductList(profile) {
+  const raw = profile?.products;
+  if (Array.isArray(raw)) {
+    const out = [];
+    for (const e of raw) {
+      if (Array.isArray(e) && e.length >= 2 && isPlainObject(e[1])) out.push(e[1]);
+      else if (isPlainObject(e)) out.push(e);
+    }
+    return out;
+  }
+  if (isPlainObject(raw)) return Object.values(raw).filter(isPlainObject);
+  return [];
+}
+
+export function extractProfileDetailSummary(profile) {
+  const selectors = extractNormalizeDetailSelectors(profile?.detailSelectors ?? {});
+  const basalamApi = extractProfileUsesBasalamApiDetails(profile);
+  const products = profileStoredProductList(profile);
+  let detailed = 0;
+  for (const product of products) {
+    if (!isPlainObject(product)) continue;
+    if (basalamApi && (product._basalam_api || (parseInt(product._basalam_detail_enriched_at ?? 0, 10) || 0) > 0)) { detailed++; continue; }
+    if (Object.keys(selectors).length && extractProductHasDetailValues(product, selectors)) detailed++;
+  }
+  return {
+    enabled: basalamApi || Object.keys(selectors).length > 0,
+    selector_count: Object.keys(selectors).length,
+    provider: basalamApi ? 'basalam_core_api' : 'selectors',
+    total: products.length,
+    detailed,
+  };
+}
+
+/** Lane 2 needs actual detail data somewhere in the saved profile, but not on every product. */
+export function extractProfileHasAnyDetailData(summary) {
+  return Boolean(summary?.enabled) && (parseInt(summary?.total ?? 0, 10) || 0) > 0 && (parseInt(summary?.detailed ?? 0, 10) || 0) > 0;
+}
+
+/** Assign one periodic-sync profile to exactly one physical lane. Lane 2 wins an equal-load tie. */
+export function bslPeriodicBalancedLane(entries, profile, profileKey, lanesEnabled) {
+  const active = { fast: new Set(), detail: new Set() };
+  let existing = null;
+  const pk = String(profileKey ?? '').trim();
+  for (const row of Array.isArray(entries) ? entries : []) {
+    if (!isPlainObject(row)) continue;
+    if (!['running', 'waiting', 'paused'].includes(String(row.status ?? ''))) continue;
+    const rk = String(row.profile_key ?? '').trim();
+    const lane = bslRowLane(row, lanesEnabled);
+    if (lane === 'fast' || lane === 'detail') {
+      if (rk !== '') active[lane].add(rk);
+      if (pk !== '' && rk !== '' && rk === pk) existing = row;
+    }
+  }
+  if (existing) return { lane: bslRowLane(existing, lanesEnabled), existing, eligible_detail: Boolean(existing.with_details) };
+  const summary = extractProfileDetailSummary(profile);
+  const configuredDetail = Boolean(summary.enabled) && extractProfileHasAnyDetailData(summary);
+  const fast = active.fast.size; const detail = active.detail.size;
+  return { lane: detail <= fast ? 'detail' : 'fast', existing: null, eligible_detail: configuredDetail, detail_summary: summary, loads: { fast, detail } };
+}
+
+const QUEUE_ACTIVE_STATUSES = ['running', 'waiting', 'paused'];
+
+function queueDedupOn(cn) {
+  return cn?.queue_dedup === undefined || Boolean(cn.queue_dedup);
+}
+function queueDedupStale(cn) {
+  const v = parseInt(cn?.queue_dedup_stale ?? 7200, 10) || 0;
+  return v > 0 ? Math.max(300, v) : 0;
+}
+function queueHasProfile(entries, profileKey, staleAfter = 0) {
+  const pk = String(profileKey ?? '');
+  if (pk === '') return null;
+  const now = nowSec();
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (!isPlainObject(e)) continue;
+    if (String(e.profile_key ?? '') !== pk) continue;
+    if (!QUEUE_ACTIVE_STATUSES.includes(String(e.status ?? ''))) continue;
+    if (staleAfter > 0) {
+      let ts = parseInt(e.started_at ?? 0, 10) || 0;
+      if (ts <= 0) ts = parseInt(e.paused_at ?? 0, 10) || 0;
+      if (ts <= 0) { const m = /_(\d{10})_/.exec(String(e.id ?? '')); if (m) ts = parseInt(m[1], 10) || 0; }
+      if (ts > 0 && now - ts > staleAfter) continue;
+    }
+    return e;
+  }
+  return null;
+}
+
+/** Port of bslFanoutShops(): selected shops (when a selection exists) that have a token. */
+function bslFanoutShops(cn) {
+  const cfg = isPlainObject(cn?.basalam) ? cn.basalam : {};
+  const hasSelection = Array.isArray(cfg.send_shop_ids);
+  const selected = new Set((Array.isArray(cfg.send_shop_ids) ? cfg.send_shop_ids : []).map((v) => parseInt(v, 10) || 0));
+  const out = [];
+  for (const sh of bslAllShops(cn || {})) {
+    const vid = parseInt(sh.vendor_id ?? 0, 10) || 0;
+    if (hasSelection && !selected.has(vid)) continue;
+    if (vid <= 0 || String(sh.token ?? '').trim() === '') continue;
+    out.push({ vendor_id: vid, shop_name: String(sh.shop_name ?? '').trim(), is_default: Boolean(sh.is_default) });
+  }
+  return out;
+}
+
+function bslFanoutShopsForSelection(cn, vendorIds) {
+  const copy = { ...(cn || {}), basalam: { ...(isPlainObject(cn?.basalam) ? cn.basalam : {}) } };
+  copy.basalam.send_shop_ids = vendorIds === null
+    ? null
+    : [...new Set((Array.isArray(vendorIds) ? vendorIds : []).map((v) => parseInt(v, 10) || 0).filter((v) => v > 0))];
+  return bslFanoutShops(copy);
+}
+
+function bslNormalizeShopSendMode(raw) { return String(raw ?? '') === 'parallel' ? 'parallel' : 'serial'; }
+function bslEffectiveShopSendMode(cn) { return bslNormalizeShopSendMode(cn?.basalam?.shop_send_mode ?? 'serial'); }
 
 // ------------------------------------------------------------ prepareForSend
 
@@ -241,12 +474,16 @@ export function createSendService(store, extractService, deps = {}) {
     extractService,
     notifier: deps.notifier || null,
     _wooRunning: false,
-    _bslRunning: false,
+    _bslLaneRunning: {},
     _manualRunning: false,
     _reconcileTimer: null,
 
     queueFile(kind) { return kind === 'woo' ? WOO_QUEUE_FILE : BSL_QUEUE_FILE; },
-    progressFile(kind) { return kind === 'woo' ? WOO_PROGRESS_FILE : BSL_PROGRESS_FILE; },
+    progressFile(kind, lane = '') {
+      if (kind === 'woo') return WOO_PROGRESS_FILE;
+      const l = bslNormalizeProfileLane(lane);
+      return l === 'legacy' ? BSL_PROGRESS_FILE : BSL_LANE_PROGRESS_FILES[l];
+    },
     stopFile(kind) { return kind === 'woo' ? 'woo_stop_signal.json' : 'bsl_stop_signal.json'; },
 
     async readQueue(kind) {
@@ -270,28 +507,41 @@ export function createSendService(store, extractService, deps = {}) {
       });
     },
 
-    async readProgress(kind) {
-      const d = await store.readJsonRaw(this.progressFile(kind));
+    async readProgress(kind, lane = '') {
+      const d = await store.readJsonRaw(this.progressFile(kind, lane));
       return isPlainObject(d) ? d : {};
     },
 
-    async writeProgress(kind, data) {
-      await store.writeJson(this.progressFile(kind), data);
+    async writeProgress(kind, data, lane = '') {
+      await store.writeJson(this.progressFile(kind, lane), data);
     },
 
-    async stopRequested(kind, queueId = '') {
+    async stopRequested(kind, queueId = '', lane = '') {
       const d = await store.readJsonRaw(this.stopFile(kind));
       if (!isPlainObject(d)) return false;
       const at = parseInt(d.time ?? d.ts ?? 0, 10) || 0;
       if (nowSec() - at > WOO_STOP_HOLD_SEC) return false;
       const qid = String(d.queue_id ?? '').trim();
       if (queueId && qid !== '' && qid !== String(queueId)) return false;
+      const dl = d.lane !== undefined && d.lane !== null && String(d.lane).trim() !== '' ? bslNormalizeProfileLane(d.lane) : '';
+      if (lane && dl !== '' && dl !== bslNormalizeProfileLane(lane)) return false;
       return true;
     },
 
-    async requestStop(kind, queueId = '', msg = '') {
-      await store.writeJson(this.stopFile(kind), { stop: true, time: nowSec(), queue_id: String(queueId ?? '') });
-      const prev = await this.readProgress(kind);
+    async requestStop(kind, queueId = '', msg = '', lane = '') {
+      let effLane = lane ? bslNormalizeProfileLane(lane) : '';
+      if (kind === 'bsl' && queueId && !effLane) {
+        try {
+          const _q = await this.readQueue('bsl');
+          const _row = _q.entries.find((e) => isPlainObject(e) && String(e.id) === String(queueId));
+          if (_row) {
+            const _cn = await store.loadConnections().catch(() => ({}));
+            effLane = bslRowLane(_row, bslParallelProfileLanesEnabled(_cn, _q.entries));
+          }
+        } catch { /* ignore */ }
+      }
+      await store.writeJson(this.stopFile(kind), { stop: true, time: nowSec(), queue_id: String(queueId ?? ''), ...(kind === 'bsl' ? { lane: effLane } : {}) });
+      const prev = await this.readProgress(kind, effLane);
       const locked = await store.withLock(this.queueFile(kind), async () => {
         const q = await this.readQueue(kind);
         const stopQid = String(queueId || prev.queue_id || '');
@@ -319,12 +569,24 @@ export function createSendService(store, extractService, deps = {}) {
         ...prev, running: false, done: true, cancelled: true, stopped: true, partial: true,
         resumable: true, last_title: '', recent_log: log.slice(-200),
         total_log_count: log.length, last_progress_ts: nowSec(),
-      });
+      }, effLane);
       return { ok: true };
     },
 
-    async clearStop(kind) {
-      try { await store.writeJson(this.stopFile(kind), { stop: false, time: 0 }); } catch { /* ignore */ }
+    async clearStop(kind, queueId = '', lane = '') {
+      try {
+        // A lane may clear only its own targeted stop signal, never another lane's.
+        if (queueId || lane) {
+          const d = await store.readJsonRaw(this.stopFile(kind)).catch(() => null);
+          if (isPlainObject(d)) {
+            const qid = String(d.queue_id ?? '').trim();
+            if (queueId && qid !== '' && qid !== String(queueId)) return;
+            const dl = d.lane !== undefined && d.lane !== null && String(d.lane).trim() !== '' ? bslNormalizeProfileLane(d.lane) : '';
+            if (lane && dl !== '' && dl !== bslNormalizeProfileLane(lane)) return;
+          }
+        }
+        await store.writeJson(this.stopFile(kind), { stop: false, time: 0 });
+      } catch { /* ignore */ }
     },
 
     profileRunningSync(kind, profileKey) {
@@ -337,6 +599,42 @@ export function createSendService(store, extractService, deps = {}) {
       return q.entries.some((e) => isPlainObject(e)
         && String(e.profile_key ?? '') === String(profileKey)
         && ['running', 'waiting'].includes(String(e.status ?? '')));
+    },
+
+    async profileRunningForLane(lane, profileKey, lanesEnabled) {
+      const q = await this.readQueue('bsl');
+      const l = bslNormalizeProfileLane(lane);
+      return q.entries.some((e) => {
+        if (!isPlainObject(e)) return false;
+        if (String(e.profile_key ?? '') !== String(profileKey)) return false;
+        if (!['running', 'waiting'].includes(String(e.status ?? ''))) return false;
+        const rl = bslRowLane(e, lanesEnabled);
+        if (l === 'urgent' || l === 'reconcile') return rl === l;
+        return ['fast', 'detail', 'legacy'].includes(rl);
+      });
+    },
+
+    async lanesEnabled(cn) {
+      const c = isPlainObject(cn) ? cn : await store.loadConnections().catch(() => ({}));
+      if (c?.basalam?.parallel_profile_lanes) return true;
+      const q = await this.readQueue('bsl').catch(() => ({ entries: [] }));
+      return bslParallelProfileLanesEnabled(c, q.entries);
+    },
+
+    async bslLaneForQueueId(queueId, entries = null) {
+      const qid = String(queueId ?? '').trim();
+      if (qid === '') return 'legacy';
+      const q = Array.isArray(entries) ? { entries } : await this.readQueue('bsl');
+      const cn = await store.loadConnections().catch(() => ({}));
+      const enabled = bslParallelProfileLanesEnabled(cn, q.entries);
+      for (const e of q.entries) if (isPlainObject(e) && String(e.id) === qid) return bslRowLane(e, enabled);
+      return 'legacy';
+    },
+
+    async progressForQueue(kind, queueId = '') {
+      if (kind !== 'bsl') return this.readProgress(kind);
+      const lane = queueId ? await this.bslLaneForQueueId(queueId) : 'legacy';
+      return this.readProgress(kind, lane);
     },
 
     // ---------------------------------------------------------- enqueue
@@ -438,11 +736,47 @@ export function createSendService(store, extractService, deps = {}) {
         }
       }
 
-      // ---- Basalam
+      // ---- Basalam (v10.822: send lanes 1-4)
+      let _enqueueLane = 'fast';
+      let _lanesEnabled = await this.lanesEnabled(effectiveCn).catch(() => false);
+      let _enqueueDetailSummary = null;
+      let _enqueueSkip = false;
+      {
+        const _laneOpt = enqueueOpts.lane;
+        if (queueTrigger === 'periodic_sync' && _laneOpt === undefined) {
+          const _qNow = await this.readQueue('bsl');
+          const _plan = bslPeriodicBalancedLane(_qNow.entries, profile, profileKey, _lanesEnabled);
+          _enqueueLane = bslNormalizeProfileLane(_plan.lane);
+          if (_plan.existing) {
+            _enqueueSkip = true;
+            out.bsl_existing = true;
+            out.log.push(`ℹ️ باسلام: صف دوره‌ای همین پروفایل در لین ${bslPublicLaneName(_enqueueLane)} موجود است؛ صف تکراری ساخته نشد`);
+          } else if (isPlainObject(_plan.detail_summary)) {
+            _enqueueDetailSummary = _plan.detail_summary;
+          }
+        } else {
+          _enqueueLane = bslRequestedProfileLane(_laneOpt ?? (queueTrigger === 'cell_equalize' ? 'reconcile' : 'fast'));
+        }
+        if ((_enqueueLane === 'reconcile' || _enqueueLane === 'urgent') && !effectiveCn.basalam?.parallel_profile_lanes) {
+          try {
+            const _cnow = await store.loadConnections();
+            if (!isPlainObject(_cnow.basalam)) _cnow.basalam = {};
+            if (!_cnow.basalam.parallel_profile_lanes) {
+              _cnow.basalam.parallel_profile_lanes = true;
+              await store.saveConnections(_cnow);
+            }
+            _lanesEnabled = true;
+            effectiveCn.basalam = { ...(effectiveCn.basalam || {}), parallel_profile_lanes: true };
+          } catch { /* ignore */ }
+        }
+        if (_enqueueLane === 'detail' && !_enqueueDetailSummary) {
+          _enqueueDetailSummary = extractProfileDetailSummary(profile);
+        }
+      }
       const fanoutShops = bslAllShops(effectiveCn).filter((s) => bslShopSelectedForSend(effectiveCn, parseInt(s.vendor_id ?? 0, 10) || 0));
-      if (bslOn && bslProducts.length && fanoutShops.length && (allowParallel || !(await this.profileRunning('bsl', profileKey)))) {
+      if (!_enqueueSkip && bslOn && bslProducts.length && fanoutShops.length && (allowParallel || !(await this.profileRunningForLane(_enqueueLane, profileKey, _lanesEnabled)))) {
         try {
-          const sendList = bslProducts.map((p) => ({ ...p }));
+          const sendList = bslQueueProductsForLane(bslProducts.map((p) => ({ ...p })), _enqueueLane);
           const qFileName = `bsl_queue_${sk}_${st}.json`;
           await store.writeJson(qFileName, sendList);
           const catId = parseInt(profile.bslCategoryId ?? syncCfg.bslCategoryId ?? 0, 10) || 0;
@@ -458,6 +792,7 @@ export function createSendService(store, extractService, deps = {}) {
             if (replaceWaiting) {
               for (const e of q.entries) {
                 if (!isPlainObject(e) || String(e.profile_key ?? '') !== String(profileKey)) continue;
+                if ((_enqueueLane === 'reconcile' || _enqueueLane === 'urgent') && bslRowLane(e, _lanesEnabled) !== _enqueueLane) continue;
                 if (['waiting', 'paused'].includes(String(e.status ?? ''))) {
                   e.status = 'done'; e.completion_kind = 'superseded';
                   e.completion_label = 'جایگزین‌شده با همگام‌سازی دستی جدید';
@@ -479,7 +814,9 @@ export function createSendService(store, extractService, deps = {}) {
               status: 'waiting', products_file: qFileName, total: sendList.length,
               sent: 0, updated: 0, skipped: 0, failed: 0, current: 0,
               started_at: 0, created_at: now, done_at: 0, paused_at: 0,
-              only_changed: false, profile_key: profileKey,
+              only_changed: false, lane: _enqueueLane, with_details: _enqueueLane === 'detail',
+              ...(_enqueueDetailSummary ? { detail_summary: _enqueueDetailSummary } : {}),
+              profile_key: profileKey,
               profile_name: String(profile.name ?? profileKey),
               trigger: queueTrigger, origin,
               origin_trigger: queueTrigger === 'cell_equalize' ? 'manual' : (isPeriodic ? 'periodic' : 'manual'),
@@ -517,7 +854,7 @@ export function createSendService(store, extractService, deps = {}) {
             }
             await this.writeQueue('bsl', q);
           });
-          out.bsl = true; out.bsl_ids = created;
+          out.bsl = true; out.bsl_ids = created; out.lane = _enqueueLane;
           out.queue_ids.push(...created);
           out.bsl_total = sendList.length;
           out.log.push(`⭐ باسلام: ${sendList.length} در صف`);
@@ -530,7 +867,7 @@ export function createSendService(store, extractService, deps = {}) {
         out.woo_existing = true;
         out.log.push('ℹ️ ارسال ووکامرس همین پروفایل هم‌اکنون در حال اجراست؛ صف تکراری ساخته نشد');
       }
-      if (bslOn && await this.profileRunning('bsl', profileKey) && !out.bsl) {
+      if (bslOn && !_enqueueSkip && await this.profileRunningForLane(_enqueueLane, profileKey, _lanesEnabled) && !out.bsl) {
         out.bsl_existing = true;
         out.log.push('ℹ️ ارسال باسلام همین پروفایل هم‌اکنون در حال اجراست؛ صف تکراری ساخته نشد');
       }
@@ -577,28 +914,90 @@ export function createSendService(store, extractService, deps = {}) {
       return [];
     },
 
-    async claimRow(kind, requestedId) {
-      return store.withLock(this.queueFile(kind), async () => {
-        const q = await this.readQueue(kind);
-        let idx = -1;
+    async claimRow(kind, requestedId, laneHint = '') {
+      if (kind !== 'bsl') {
+        return store.withLock(this.queueFile(kind), async () => {
+          const q = await this.readQueue(kind);
+          let idx = -1;
+          const wanted = String(requestedId ?? '').trim();
+          if (wanted !== '') {
+            idx = q.entries.findIndex((e) => isPlainObject(e) && String(e.id) === wanted
+              && ['running', 'waiting', 'paused'].includes(String(e.status ?? '')));
+          }
+          if (idx < 0) idx = q.entries.findIndex((e) => isPlainObject(e) && String(e.status ?? '') === 'running');
+          if (idx < 0) idx = q.entries.findIndex((e) => isPlainObject(e) && String(e.status ?? '') === 'waiting');
+          if (idx < 0) return null;
+          let changed = false;
+          q.entries.forEach((e, i) => {
+            if (i !== idx && isPlainObject(e) && String(e.status ?? '') === 'running') {
+              e.status = 'waiting'; e.resume_requested_at = 0; changed = true;
+            }
+          });
+          const row = q.entries[idx];
+          if (String(row.status ?? '') !== 'running') { row.status = 'running'; row.started_at = nowSec(); changed = true; }
+          if (changed) await this.writeQueue(kind, q);
+          return { ...row };
+        });
+      }
+      // Basalam lanes (v10.822): one in-process worker per physical lane.
+      return store.withLock(this.queueFile('bsl'), async () => {
+        const q = await this.readQueue('bsl');
+        const cn = await store.loadConnections().catch(() => ({}));
+        const enabled = bslParallelProfileLanesEnabled(cn, q.entries);
+        const laneOf = (e) => bslRowLane(e, enabled);
         const wanted = String(requestedId ?? '').trim();
+        let idx = -1;
+        let lane = 'legacy';
         if (wanted !== '') {
           idx = q.entries.findIndex((e) => isPlainObject(e) && String(e.id) === wanted
             && ['running', 'waiting', 'paused'].includes(String(e.status ?? '')));
+          if (idx >= 0) {
+            lane = laneOf(q.entries[idx]);
+            const busyQid = this._bslLaneRunning[lane];
+            if (busyQid && busyQid !== wanted) return { busy: true, lane };
+          }
         }
-        if (idx < 0) idx = q.entries.findIndex((e) => isPlainObject(e) && String(e.status ?? '') === 'running');
-        if (idx < 0) idx = q.entries.findIndex((e) => isPlainObject(e) && String(e.status ?? '') === 'waiting');
+        if (idx < 0) {
+          const lanesToTry = laneHint
+            ? [bslNormalizeProfileLane(laneHint)]
+            : ['urgent', 'fast', 'detail', 'reconcile', 'legacy'];
+          const runningProfiles = { fast: new Set(), detail: new Set() };
+          for (const e of q.entries) {
+            if (!isPlainObject(e) || String(e.status ?? '') !== 'running') continue;
+            const l = laneOf(e);
+            if (l === 'fast' || l === 'detail') {
+              const pk = String(e.profile_key ?? '').trim();
+              if (pk) runningProfiles[l].add(pk);
+            }
+          }
+          outer:
+          for (const L of lanesToTry) {
+            if (this._bslLaneRunning[L]) continue;
+            for (let i = 0; i < q.entries.length; i++) {
+              const e = q.entries[i];
+              if (!isPlainObject(e) || laneOf(e) !== L) continue;
+              if (!['running', 'waiting'].includes(String(e.status ?? ''))) continue;
+              const pk = String(e.profile_key ?? '').trim();
+              if ((L === 'fast' || L === 'detail') && pk) {
+                const sib = L === 'fast' ? 'detail' : 'fast';
+                if (runningProfiles[sib].has(pk)) continue;
+              }
+              idx = i; lane = L; break outer;
+            }
+          }
+        }
         if (idx < 0) return null;
         let changed = false;
         q.entries.forEach((e, i) => {
-          if (i !== idx && isPlainObject(e) && String(e.status ?? '') === 'running') {
+          if (i !== idx && isPlainObject(e) && String(e.status ?? '') === 'running' && laneOf(e) === lane) {
             e.status = 'waiting'; e.resume_requested_at = 0; changed = true;
           }
         });
         const row = q.entries[idx];
         if (String(row.status ?? '') !== 'running') { row.status = 'running'; row.started_at = nowSec(); changed = true; }
-        if (changed) await this.writeQueue(kind, q);
-        return { ...row };
+        if (changed) await this.writeQueue('bsl', q);
+        this._bslLaneRunning[lane] = String(row.id);
+        return { ...row, _svc_lane: lane };
       });
     },
 
@@ -796,25 +1195,32 @@ export function createSendService(store, extractService, deps = {}) {
 
     // ---------------------------------------------------------- bsl runner
 
-    async runBslQueue(requestedId = '') {
-      if (this._bslRunning) return { ok: false, skipped: true, error: 'bsl_backend already running' };
-      await this.clearStop('bsl');
-      this._bslRunning = true;
+    async runBslQueue(requestedId = '', laneHint = '') {
       const startedAt = nowSec();
+      const _hintLane = laneHint ? bslNormalizeProfileLane(laneHint) : '';
+      let _lane = _hintLane || 'legacy';
+      let queueId = '';
+      const wprog = async (d) => this.writeProgress('bsl', d, _lane);
       const sentList = []; const updatedList = []; const skippedList = []; const failedList = [];
       const log = [];
       try {
         const cn = await store.loadConnections();
-        const row0 = await this.claimRow('bsl', requestedId);
+        const claimed = await this.claimRow('bsl', requestedId, _hintLane);
+        if (claimed && claimed.busy) {
+          return { ok: false, skipped: true, busy: true, lane: claimed.lane, error: 'bsl_backend lane already running' };
+        }
+        const row0 = claimed;
         if (!row0) {
-          await this.writeProgress('bsl', {
+          await wprog({
             running: false, done: true, sent: 0, updated: 0, skipped: 0, failed: 0, total: 0, current: 0,
             started_at: startedAt, recent_log: ['ℹ️ صفِ باسلام خالی است'], total_log_count: 1,
             sent_details: [], updated_details: [], skipped_details: [], failed_details: [], last_progress_ts: nowSec(),
           });
           return { ok: true, started: false, msg: 'صف خالی است' };
         }
-        const queueId = String(row0.id);
+        queueId = String(row0.id);
+        _lane = row0._svc_lane || _hintLane || 'legacy';
+        await this.clearStop('bsl', queueId, _lane);
         const cfg = isPlainObject(row0.config) ? row0.config : {};
         const profiles = await store.loadProfiles();
         const baseProfile = isPlainObject(profiles[row0.profile_key]) ? profiles[row0.profile_key] : {};
@@ -835,7 +1241,7 @@ export function createSendService(store, extractService, deps = {}) {
           await this.updateQueueRow('bsl', queueId, (e) => {
             e.status = 'done'; e.done_at = nowSec(); e.error = 'توکن/غرفهٔ باسلام تنظیم نیست'; return e;
           });
-          await this.writeProgress('bsl', {
+          await wprog( {
             running: false, done: true, sent: 0, updated: 0, skipped: 0, failed: 0, total: 0, current: 0,
             started_at: startedAt, recent_log: ['❌ توکن یا شناسهٔ غرفهٔ باسلام تنظیم نیست'], total_log_count: 1,
             sent_details: [], updated_details: [], skipped_details: [], failed_details: [], last_progress_ts: nowSec(),
@@ -860,7 +1266,7 @@ export function createSendService(store, extractService, deps = {}) {
 
         const flush = async (idx, lastTitle) => {
           const cur = Math.max(idx, startIdx);
-          await this.writeProgress('bsl', {
+          await wprog( {
             running: true, done: false, queue_id: queueId,
             sent, updated, skipped, failed, total, current: cur, last_title: lastTitle,
             started_at: startedAt, last_progress_ts: nowSec(),
@@ -883,7 +1289,7 @@ export function createSendService(store, extractService, deps = {}) {
         await flush(startIdx, '');
         let stopped = false;
         for (let i = startIdx; i < products.length; i++) {
-          if (await this.stopRequested('bsl', queueId)) { stopped = true; break; }
+          if (await this.stopRequested('bsl', queueId, _lane)) { stopped = true; break; }
           const item = products[i];
           if (!isPlainObject(item)) { skipped++; continue; }
           const key = String(item.key ?? '');
@@ -892,7 +1298,7 @@ export function createSendService(store, extractService, deps = {}) {
           let itemFailed = false;
           let itemSkippedAll = true;
           for (const shop of shops) {
-            if (await this.stopRequested('bsl', queueId)) { stopped = true; break; }
+            if (await this.stopRequested('bsl', queueId, _lane)) { stopped = true; break; }
             const vid = parseInt(shop.vendor_id ?? 0, 10) || 0;
             try {
               if (onlyChanged) {
@@ -904,7 +1310,7 @@ export function createSendService(store, extractService, deps = {}) {
                 profile: profileOv,
                 category_id: parseInt(cfg.category_id ?? 0, 10) || undefined,
                 stock: parseInt(cn.basalam?.stock ?? 10, 10) || 10,
-                stopCheck: () => this.stopRequested('bsl', queueId),
+                stopCheck: () => this.stopRequested('bsl', queueId, _lane),
               });
               if (!r.ok && retryDelayMs >= 0 && r.error !== 'stopped') {
                 await sleep(Math.min(retryDelayMs, 5000));
@@ -912,7 +1318,7 @@ export function createSendService(store, extractService, deps = {}) {
                   profile: profileOv,
                   category_id: parseInt(cfg.category_id ?? 0, 10) || undefined,
                   stock: parseInt(cn.basalam?.stock ?? 10, 10) || 10,
-                  stopCheck: () => this.stopRequested('bsl', queueId),
+                  stopCheck: () => this.stopRequested('bsl', queueId, _lane),
                 });
               }
               if (r.ok) {
@@ -958,7 +1364,7 @@ export function createSendService(store, extractService, deps = {}) {
           else { e.done_at = doneAt; e.completion_kind = 'finished'; }
           return e;
         });
-        await this.writeProgress('bsl', {
+        await wprog( {
           running: false, done: !stopped, stopped, partial: stopped, resumable: stopped,
           queue_id: queueId, sent, updated, skipped, failed, total,
           current: stopped ? Math.max(startIdx, sent + updated + skipped + failed) : total,
@@ -970,32 +1376,528 @@ export function createSendService(store, extractService, deps = {}) {
         const result = { ok: !stopped && failed === 0, queue_id: queueId, sent, updated, skipped, failed, total, stopped };
         if (!stopped) {
           const q = await this.readQueue('bsl');
-          const batchNext = queueId.includes('_')
-            ? q.entries.some((e) => isPlainObject(e) && String(e.status ?? '') === 'waiting')
-            : q.entries.some((e) => isPlainObject(e) && String(e.status ?? '') === 'waiting');
+          const _en = await this.lanesEnabled(cn).catch(() => true);
+          const batchNext = q.entries.some((e) => isPlainObject(e) && String(e.status ?? '') === 'waiting' && bslRowLane(e, _en) === _lane);
           if (batchNext) {
-            this._bslRunning = false;
-            return this.runBslQueue('');
+            if (this._bslLaneRunning[_lane] === queueId) delete this._bslLaneRunning[_lane];
+            return this.runBslQueue('', _lane);
           }
         }
         return result;
       } catch (err) {
-        await this.writeProgress('bsl', {
+        await wprog( {
           running: false, done: true, sent: 0, updated: 0, skipped: 0, failed: 0, total: 0, current: 0,
           started_at: startedAt, recent_log: [`❌ خطای موتور باسلام: ${String(err?.message || err)}`],
           total_log_count: 1, sent_details: [], updated_details: [], skipped_details: [], failed_details: [], last_progress_ts: nowSec(),
         }).catch(() => {});
         return { ok: false, error: String(err?.message || err) };
       } finally {
-        this._bslRunning = false;
+        if (_lane && queueId && this._bslLaneRunning[_lane] === queueId) delete this._bslLaneRunning[_lane];
       }
     },
 
-    startBslQueue(queueId = '') {
-      if (this._bslRunning) return Promise.resolve({ ok: true, msg: 'در حال اجرا', already_running: true });
-      const p = this.runBslQueue(queueId);
-      p.catch(() => {});
-      return Promise.resolve({ ok: true, msg: 'bsl_backend started' });
+    async startBslQueue(queueId = '', laneHint = '') {
+      try {
+        const qid = String(queueId ?? '').trim();
+        if (qid !== '') {
+          const q = await this.readQueue('bsl');
+          const row = q.entries.find((e) => isPlainObject(e) && String(e.id) === qid) || null;
+          const cn = await store.loadConnections().catch(() => ({}));
+          const enabled = bslParallelProfileLanesEnabled(cn, q.entries);
+          const lane = row ? bslRowLane(row, enabled) : (laneHint ? bslNormalizeProfileLane(laneHint) : 'legacy');
+          const total = row ? parseInt(row.total ?? 0, 10) || 0 : 0;
+          if (this._bslLaneRunning[lane] && this._bslLaneRunning[lane] !== qid) {
+            return { ok: true, already_running: true, lane, queue_id: qid, total, server_started: true };
+          }
+          const p = this.runBslQueue(qid, lane);
+          p.catch(() => {});
+          return { ok: true, started: true, lane, queue_id: qid, total, server_started: true };
+        }
+        if (laneHint) return await this.startNextBslInLane(laneHint);
+        const kicks = await this.kickBslLanes();
+        return { ok: true, started: Object.keys(kicks).length > 0, profile_lanes: kicks, server_started: true };
+      } catch (err) {
+        return { ok: false, error: String(err?.message || err) };
+      }
+    },
+
+    _pickBslLaneCandidate(entries, lane, enabled = true) {
+      const en = Array.isArray(entries) ? entries : [];
+      const sibRunning = { fast: new Set(), detail: new Set() };
+      for (const [l, qid] of Object.entries(this._bslLaneRunning)) {
+        if (!qid || (l !== 'fast' && l !== 'detail')) continue;
+        const row = en.find((e) => isPlainObject(e) && String(e.id) === String(qid));
+        const pk = row ? String(row.profile_key ?? '').trim() : '';
+        if (pk) sibRunning[l].add(pk);
+      }
+      for (const e of en) {
+        if (!isPlainObject(e)) continue;
+        if (bslRowLane(e, enabled) !== lane) continue;
+        if (!['running', 'waiting'].includes(String(e.status ?? ''))) continue;
+        const pk = String(e.profile_key ?? '').trim();
+        if ((lane === 'fast' || lane === 'detail') && pk) {
+          const sib = lane === 'fast' ? 'detail' : 'fast';
+          if (sibRunning[sib].has(pk)) continue;
+        }
+        return e;
+      }
+      return null;
+    },
+
+    /** Port of PHP ?bsl_queue_start_next=1 (lane-scoped). */
+    async startNextBslInLane(laneRaw = '') {
+      const cn = await store.loadConnections().catch(() => ({}));
+      const q = await this.readQueue('bsl');
+      const enabled = bslParallelProfileLanesEnabled(cn, q.entries);
+      const lane = laneRaw && String(laneRaw).trim() !== ''
+        ? bslNormalizeProfileLane(laneRaw)
+        : (enabled ? 'fast' : 'legacy');
+      if (this._bslLaneRunning[lane]) {
+        return { ok: false, running: true, retryable: true, lane, error: 'worker همین لین هنوز فعال است' };
+      }
+      if (lane === 'fast') await this.rebalanceWaitingToDetail().catch(() => null);
+      const q2 = lane === 'fast' ? await this.readQueue('bsl') : q;
+      const pick = this._pickBslLaneCandidate(q2.entries, lane, enabled);
+      if (!pick) return { ok: true, next_id: null, lane, msg: 'صف این لین خالی است' };
+      const started = await this.startBslQueue(String(pick.id), lane);
+      return {
+        ok: true, next_id: String(pick.id), lane,
+        total: parseInt(pick.total ?? 0, 10) || 0,
+        server_started: Boolean(started.server_started),
+        already_running: Boolean(started.already_running),
+      };
+    },
+
+    /** Port of bslKickParallelProfileLanes(): urgent, fast, detail, reconcile. */
+    async kickBslLanes() {
+      const cn = await store.loadConnections().catch(() => ({}));
+      const q = await this.readQueue('bsl');
+      if (!bslParallelProfileLanesEnabled(cn, q.entries)) return {};
+      await this.rebalanceWaitingToDetail().catch(() => null);
+      const q2 = await this.readQueue('bsl');
+      const out = {};
+      const claimedProfiles = new Set();
+      for (const lane of ['urgent', 'fast', 'detail', 'reconcile']) {
+        if (this._bslLaneRunning[lane]) continue;
+        let pick = null;
+        for (const e of q2.entries) {
+          if (!isPlainObject(e)) continue;
+          if (bslRowLane(e, true) !== lane) continue;
+          if (!['running', 'waiting'].includes(String(e.status ?? ''))) continue;
+          const pk = String(e.profile_key ?? '').trim();
+          if ((lane === 'fast' || lane === 'detail') && pk && claimedProfiles.has(pk)) continue;
+          pick = e; break;
+        }
+        if (!pick) continue;
+        const pk = String(pick.profile_key ?? '').trim();
+        if (pk && (lane === 'fast' || lane === 'detail')) claimedProfiles.add(pk);
+        const r = await this.startBslQueue(String(pick.id), lane);
+        out[lane] = { ok: Boolean(r && (r.started || r.already_running)), queue_id: String(pick.id), already_running: Boolean(r && r.already_running) };
+      }
+      return out;
+    },
+
+    /** Port of bslRebalanceWaitingProfileToDetail() (single-process form). */
+    async rebalanceWaitingToDetail() {
+      const cn = await store.loadConnections().catch(() => ({}));
+      const enabled = await this.lanesEnabled(cn);
+      if (!enabled) return { changed: false, reason: 'lanes_disabled' };
+      return store.withLock(BSL_QUEUE_FILE, async () => {
+        const q = await this.readQueue('bsl');
+        const byLane = { fast: [], detail: [] };
+        for (const e of q.entries) {
+          if (!isPlainObject(e)) continue;
+          if (!QUEUE_ACTIVE_STATUSES.includes(String(e.status ?? ''))) continue;
+          const l = bslRowLane(e, enabled);
+          if (l === 'fast' || l === 'detail') byLane[l].push(e);
+        }
+        if (byLane.detail.length) return { changed: false, reason: 'detail_not_idle' };
+        const fastProfiles = new Set(byLane.fast.map((e) => String(e.profile_key ?? '').trim()).filter(Boolean));
+        if (fastProfiles.size < 2) return { changed: false, reason: 'lane1_needs_work' };
+        let pick = null;
+        for (const e of byLane.fast) {
+          if (String(e.status ?? '') !== 'waiting') continue;
+          if (!e.auto_sync) continue;
+          if (e.stopped_by_user || String(e.paused_by ?? '') === 'user') continue;
+          if ((parseInt(e.current ?? 0, 10) || 0) > 0) continue;
+          pick = e; break;
+        }
+        if (!pick) return { changed: false, reason: 'no_safe_periodic_waiter' };
+        const pk = String(pick.profile_key ?? '').trim();
+        const qid = String(pick.id ?? '');
+        const pf = basename(String(pick.products_file ?? ''));
+        if (!pk || !qid || !pf) return { changed: false, reason: 'missing_payload' };
+        const queued = await store.readJsonRaw(pf).catch(() => null);
+        const profiles = await store.loadProfiles().catch(() => ({}));
+        const profile = isPlainObject(profiles[pk]) ? profiles[pk] : null;
+        if (!Array.isArray(queued) || !queued.length || !profile) return { changed: false, reason: 'profile_or_payload_unavailable' };
+        const full = profileOrderedProducts(profile);
+        const byKey = new Map();
+        for (const prod of full) {
+          const k = String(prod.key ?? '').trim();
+          if (k !== '' && !byKey.has(k)) byKey.set(k, prod);
+        }
+        const rehydrated = [];
+        for (const prod of queued) {
+          const k = String(prod?.key ?? '').trim();
+          if (k === '' || !byKey.has(k)) return { changed: false, reason: 'key_mismatch', queue_id: qid };
+          rehydrated.push(byKey.get(k));
+        }
+        const qNow = await this.readQueue('bsl');
+        const idx = qNow.entries.findIndex((e) => isPlainObject(e) && String(e.id) === qid);
+        if (idx < 0) return { changed: false, reason: 'row_changed' };
+        const rowNow = qNow.entries[idx];
+        if (String(rowNow.status ?? '') !== 'waiting' || bslRowLane(rowNow, enabled) !== 'fast') return { changed: false, reason: 'row_changed' };
+        if (qNow.entries.some((e) => isPlainObject(e) && bslRowLane(e, enabled) === 'detail' && QUEUE_ACTIVE_STATUSES.includes(String(e.status ?? '')))) {
+          return { changed: false, reason: 'detail_claimed' };
+        }
+        await store.writeJson(pf, rehydrated);
+        rowNow.lane = 'detail';
+        rowNow.with_details = true;
+        rowNow.detail_summary = extractProfileDetailSummary(profile);
+        rowNow.lane_rebalanced_at = nowSec();
+        rowNow.lane_rebalanced_from = 'fast';
+        await this.writeQueue('bsl', qNow);
+        return { changed: true, reason: 'moved', queue_id: qid, profile_key: pk, products: rehydrated.length };
+      });
+    },
+
+    /** Port of PHP ?bsl_queue_restart_server=1. */
+    async restartBslQueueRow(queueId) {
+      const qid = String(queueId ?? '').trim();
+      if (qid === '') return { ok: false, error: 'queue_id خالی' };
+      const cn = await store.loadConnections().catch(() => ({}));
+      const out = await store.withLock(BSL_QUEUE_FILE, async () => {
+        const q = await this.readQueue('bsl');
+        const enabled = bslParallelProfileLanesEnabled(cn, q.entries);
+        const idx = q.entries.findIndex((e) => isPlainObject(e) && String(e.id) === qid);
+        if (idx < 0) return { ok: false, error: 'ورودی یافت نشد' };
+        const entry = q.entries[idx];
+        if (!['running', 'waiting', 'paused'].includes(String(entry.status ?? ''))) return { ok: false, error: 'ورودی در وضعیت running نیست' };
+        const lane = bslRowLane(entry, enabled);
+        const progress = await this.readProgress('bsl', lane);
+        const fromProgress = String(progress.queue_id ?? '') === qid;
+        const num = (k) => parseInt((fromProgress ? progress[k] : undefined) ?? entry[k] ?? 0, 10) || 0;
+        entry.status = 'waiting';
+        if ((parseInt(entry.total ?? 0, 10) || 0) <= 0 && entry.products_file) {
+          const pf = await store.readJsonRaw(basename(String(entry.products_file))).catch(() => null);
+          if (Array.isArray(pf) && pf.length) entry.total = pf.length;
+        }
+        await this.writeQueue('bsl', q);
+        await this.clearStop('bsl', qid, lane);
+        return {
+          ok: true, queue_id: qid, lane, total: parseInt(entry.total ?? 0, 10) || 0,
+          current: num('current'), sent: num('sent'), updated: num('updated'), skipped: num('skipped'), failed: num('failed'),
+        };
+      });
+      if (!out.ok) return out;
+      const started = await this.startBslQueue(qid, out.lane);
+      return { ...out, server_started: Boolean(started.server_started || started.already_running) };
+    },
+
+    /** Port of PHP ?bsl_queue_cancel=1 (waiting rows only). */
+    async cancelBslQueueRow(queueId) {
+      const qid = String(queueId ?? '').trim();
+      let cancelledPf = '';
+      const found = await store.withLock(BSL_QUEUE_FILE, async () => {
+        const q = await this.readQueue('bsl');
+        const idx = q.entries.findIndex((e) => isPlainObject(e) && String(e.id) === qid && String(e.status ?? '') === 'waiting');
+        if (idx < 0) return false;
+        cancelledPf = String(q.entries[idx].products_file ?? '');
+        q.entries.splice(idx, 1);
+        await this.writeQueue('bsl', q);
+        return true;
+      });
+      if (found && cancelledPf) {
+        const q = await this.readQueue('bsl');
+        const stillUsed = q.entries.some((e) => isPlainObject(e) && String(e.products_file ?? '') === cancelledPf && String(e.status ?? '') !== 'done');
+        if (!stillUsed) { try { await unlink(join(store.dataDir, basename(cancelledPf))); } catch { /* ignore */ } }
+      }
+      return { ok: found, queue_id: qid };
+    },
+
+    /** Port of the PHP ?bsl_queue_add=1 handler (v10.822: send lanes 1-4). */
+    async addBslQueueFromPost(fields = {}) {
+      const F = (n) => fields?.[n];
+      const hasF = (n) => F(n) !== undefined && F(n) !== null;
+      const cn = await store.loadConnections();
+      const queueId = String(F('queue_id') ?? '').trim();
+      const totalIn = parseInt(F('total') ?? 0, 10) || 0;
+      let catId = parseInt(F('category_id') ?? 0, 10) || 0;
+      const autoCat = hasF('auto_category') && String(F('auto_category')) !== '0';
+      const titleSuffix = String(F('title_suffix') ?? '').trim();
+      const delayMs = Math.max(0, parseInt(F('delay_ms') ?? 500, 10) || 0);
+      const retryDelayMs = Math.max(0, parseInt(F('retry_delay_ms') ?? 1000, 10) || 0);
+      const productTimeoutSec = Math.max(30, Math.min(1800, parseInt(F('product_timeout_sec') ?? (cn.basalam?.product_timeout_sec ?? 180), 10) || 180));
+      const parallelN = Math.max(1, Math.min(8, parseInt(F('send_parallel_n') ?? (cn.basalam?.send_parallel_n ?? 4), 10) || 4));
+      const parallelAuto = hasF('send_parallel_auto')
+        ? String(F('send_parallel_auto')) !== '0'
+        : (cn.basalam?.send_parallel_auto === undefined || Boolean(cn.basalam.send_parallel_auto));
+      const saveCn = async (mut) => {
+        try {
+          const cnow = await store.loadConnections();
+          mut(cnow);
+          await store.saveConnections(cnow);
+          cn.basalam = cnow.basalam;
+          return cnow;
+        } catch { return null; }
+      };
+      if (hasF('parallel_profile_lanes')) {
+        await saveCn((cnow) => {
+          if (!isPlainObject(cnow.basalam)) cnow.basalam = {};
+          cnow.basalam.parallel_profile_lanes = String(F('parallel_profile_lanes')) !== '0';
+        });
+      }
+      if (queueId === '') return { ok: false, error: 'queue_id خالی' };
+      const qFileName = `bsl_queue_products_${queueId}.json`;
+      const removeQFile = async () => { try { await unlink(join(store.dataDir, qFileName)); } catch { /* ignore */ } };
+      const pKeyIn = String(F('profile_key') ?? '').trim();
+      const profiles = await store.loadProfiles();
+      let resolvedKey = '';
+      if (pKeyIn !== '') {
+        resolvedKey = store.profileResolveKey(pKeyIn, profiles)
+          || (isPlainObject(profiles[pKeyIn]) ? pKeyIn : (pKeyIn.includes('://') ? profileKey(pKeyIn) : ''));
+      }
+      let lanesEnabled = await this.lanesEnabled(cn);
+      const laneRequested = hasF('profile_lane');
+      const lane = laneRequested
+        ? bslRequestedProfileLane(F('profile_lane'))
+        : (lanesEnabled ? 'fast' : 'legacy');
+      if (laneRequested && !lanesEnabled) {
+        await saveCn((cnow) => {
+          if (!isPlainObject(cnow.basalam)) cnow.basalam = {};
+          cnow.basalam.parallel_profile_lanes = true;
+        });
+        lanesEnabled = true;
+      }
+      const profileObj = resolvedKey && isPlainObject(profiles[resolvedKey]) ? profiles[resolvedKey] : null;
+      let pNameIn = String(F('profile_name') ?? '').trim();
+      if (pNameIn === '' && profileObj) pNameIn = String(profileObj.name ?? resolvedKey);
+      else if (pNameIn === '' && pKeyIn !== '' && isPlainObject(profiles[pKeyIn])) pNameIn = String(profiles[pKeyIn].name ?? pKeyIn);
+      let detailSummary = { enabled: false, total: 0, detailed: 0 };
+      if (lane === 'detail') {
+        if (!profileObj) return { ok: false, code: 'detail_profile_required', error: 'لین ۲ فقط از پروفایل ذخیره‌شده با جزئیات استفاده می‌کند' };
+        detailSummary = extractProfileDetailSummary(profileObj);
+        if (!detailSummary.enabled) return { ok: false, code: 'detail_selectors_missing', error: 'برای لین ۲ ابتدا سلکتورهای جزئیات این پروفایل را تنظیم کنید' };
+        if (!extractProfileHasAnyDetailData(detailSummary)) {
+          return { ok: false, code: 'detail_coverage_incomplete', error: 'هیچ محصولی دادهٔ جزئیات واقعی ندارد؛ برای لین ۲ ابتدا جزئیات دست‌کم یک محصول را استخراج کنید', detail_summary: detailSummary };
+        }
+      }
+      let selectedVidsRaw = null;
+      try { selectedVidsRaw = hasF('selected_shop_vids') && String(F('selected_shop_vids')) !== '' ? JSON.parse(String(F('selected_shop_vids'))) : null; } catch { selectedVidsRaw = null; }
+      if (hasF('shop_picker_sync') && String(F('shop_picker_sync')) !== '0') {
+        const norm = Array.isArray(selectedVidsRaw) ? [...new Set(selectedVidsRaw.map((v) => parseInt(v, 10) || 0).filter((v) => v > 0))] : null;
+        const curRaw = cn.basalam?.send_shop_ids ?? null;
+        const cur = Array.isArray(curRaw) ? [...new Set(curRaw.map((v) => parseInt(v, 10) || 0).filter((v) => v > 0))] : null;
+        const s1 = norm ? [...norm].sort((a, b) => a - b) : null;
+        const s2 = cur ? [...cur].sort((a, b) => a - b) : null;
+        if (JSON.stringify(s1) !== JSON.stringify(s2)) {
+          await saveCn((cnow) => {
+            if (!isPlainObject(cnow.basalam)) cnow.basalam = {};
+            cnow.basalam.send_shop_ids = norm;
+            cnow.basalam.send_shop_ids_at = nowSec();
+          });
+        }
+      }
+      const priceExplicit = hasF('price_mode');
+      const effPriceMode = priceExplicit && ['none', 'percent', 'multiplier', 'fixed'].includes(String(F('price_mode')))
+        ? String(F('price_mode')) : String(profileObj?.priceMode ?? 'none');
+      const effPriceVal = (hasF('price_val') && String(F('price_val')) !== '')
+        ? (parseFloat(F('price_val')) || 0) : (parseFloat(profileObj?.priceVal ?? 0) || 0);
+      const effRoundPrice = (hasF('round_price') && String(F('round_price')) !== '')
+        ? String(F('round_price')) : String(profileObj?.roundPrice ?? '0');
+      const fromProfile = hasF('from_profile') && String(F('from_profile')) !== '0';
+      let items = await store.readJsonRaw(qFileName).catch(() => null);
+      if (profileObj && (!Array.isArray(items) || fromProfile)) {
+        const copy = s4ApplyQueuePriceOverrides(profileObj, {
+          title_suffix: hasF('title_suffix') ? titleSuffix : null,
+          price_mode: F('price_mode') ?? null,
+          price_val: F('price_val') ?? null,
+          round_price: F('round_price') ?? null,
+        });
+        const built = profileOrderedProducts(copy).map((p) => ({ ...p, _profile_key: resolvedKey }));
+        if (built.length) {
+          await store.writeJson(qFileName, built);
+          items = built;
+        }
+      }
+      if (!Array.isArray(items)) {
+        return { ok: false, code: fromProfile ? 'fallback_upload_needed' : 'products_file_missing', error: 'فایل محصولات یافت نشد' };
+      }
+      if (!items.length) {
+        await removeQFile();
+        return { ok: false, code: fromProfile ? 'fallback_upload_needed' : 'products_empty', error: 'محصولی برای ارسال در این پروفایل یافت نشد' };
+      }
+      let total = totalIn;
+      if (total <= 0) total = items.length;
+      if (lane === 'fast') {
+        const stripped = bslQueueProductsForLane(items, 'fast');
+        try {
+          await store.writeJson(qFileName, stripped);
+          items = stripped;
+        } catch {
+          await removeQFile();
+          return { ok: false, code: 'lane_projection_write_failed', error: 'ساخت فهرست سبکِ لین ۱ ناموفق بود؛ هیچ محصولی وارد صف نشد' };
+        }
+      }
+      const force = hasF('force') && String(F('force')) !== '0';
+      const storeProfileKey = resolvedKey || pKeyIn;
+      const matchKey = (rowKey) => {
+        const rk = String(rowKey ?? '');
+        if (rk === '' || storeProfileKey === '') return false;
+        if (rk === storeProfileKey || rk === pKeyIn) return true;
+        try { return store.profileResolveKey(rk, profiles) === storeProfileKey; } catch { return false; }
+      };
+      let fbIn = [];
+      try {
+        const parsed = hasF('fallback_cat_ids') ? JSON.parse(String(F('fallback_cat_ids'))) : null;
+        if (Array.isArray(parsed)) fbIn = parsed.map((v) => parseInt(v, 10) || 0).filter((v) => v > 0);
+      } catch { fbIn = []; }
+      if (!fbIn.length && storeProfileKey && isPlainObject(profiles[storeProfileKey])) {
+        fbIn = (Array.isArray(profiles[storeProfileKey].bslFallbackCatIds) ? profiles[storeProfileKey].bslFallbackCatIds : []).map((v) => parseInt(v, 10) || 0).filter((v) => v > 0);
+      }
+      if (!fbIn.length) fbIn = (Array.isArray(cn.basalam?.fallback_cat_ids) ? cn.basalam.fallback_cat_ids : []).map((v) => parseInt(v, 10) || 0).filter((v) => v > 0);
+      if (catId <= 0 && storeProfileKey && isPlainObject(profiles[storeProfileKey])) catId = parseInt(profiles[storeProfileKey].bslCategoryId ?? 0, 10) || 0;
+      if (catId <= 0) catId = parseInt(cn.basalam?.category_id ?? 0, 10) || 0;
+      const anyProdCat = items.some((p) => isPlainObject(p) && (parseInt(p.bsl_category_id ?? 0, 10) || 0) > 0);
+      const catError = (catId <= 0 && !autoCat && !fbIn.length && !anyProdCat)
+        ? 'ابتدا دسته‌بندی باسلام را انتخاب کنید (دستهٔ پروفایل، دستهٔ پیش‌فرض، یا تشخیص خودکار)' : '';
+      const selectedVids = Array.isArray(selectedVidsRaw) ? selectedVidsRaw : null;
+      let shopError = '';
+      let fanoutShops = [];
+      if (selectedVids && selectedVids.length === 0) {
+        shopError = 'حداقل یک غرفه را انتخاب کنید';
+      } else if (selectedVids && selectedVids.length > 0) {
+        fanoutShops = bslFanoutShopsForSelection(cn, selectedVids);
+        if (!fanoutShops.length) shopError = 'غرفهٔ انتخابی، در تنظیمات پیدا نشد';
+      } else if (hasF('send_all_shops') && String(F('send_all_shops')) !== '0') {
+        fanoutShops = bslFanoutShopsForSelection(cn, null);
+      } else {
+        fanoutShops = bslFanoutShops(cn);
+      }
+      const reqShopSendMode = hasF('shop_send_mode') ? bslNormalizeShopSendMode(F('shop_send_mode')) : bslEffectiveShopSendMode(cn);
+      if (bslNormalizeShopSendMode(cn.basalam?.shop_send_mode ?? 'serial') !== reqShopSendMode) {
+        await saveCn((cnow) => {
+          if (!isPlainObject(cnow.basalam)) cnow.basalam = {};
+          cnow.basalam.shop_send_mode = reqShopSendMode;
+        });
+      }
+      let startImm = hasF('start_immediately') && String(F('start_immediately')) !== '0';
+      const now = nowSec();
+      const locked = await store.withLock(BSL_QUEUE_FILE, async () => {
+        const q = await this.readQueue('bsl');
+        if (storeProfileKey && (lane === 'fast' || lane === 'detail')) {
+          for (const row of q.entries) {
+            if (!isPlainObject(row)) continue;
+            if (!QUEUE_ACTIVE_STATUSES.includes(String(row.status ?? ''))) continue;
+            if (!matchKey(row.profile_key)) continue;
+            const ownerLane = bslRowLane(row, lanesEnabled);
+            if (ownerLane !== 'fast' && ownerLane !== 'detail') continue;
+            if (ownerLane !== lane) {
+              return { cleanup: true, out: { ok: false, duplicate: true, code: 'profile_owned_by_other_lane', queue_id: String(row.id ?? ''), owner_lane: bslPublicLaneName(ownerLane), requested_lane: bslPublicLaneName(lane), error: 'این پروفایل در صف/توقفِ لین دیگر مالکیت دارد؛ ابتدا همان وظیفه را کامل یا حذف کنید' } };
+            }
+          }
+        }
+        if (!this._bslLaneRunning[lane]) {
+          for (const e of q.entries) {
+            if (!isPlainObject(e)) continue;
+            if (String(e.status ?? '') !== 'running' || bslRowLane(e, lanesEnabled) !== lane) continue;
+            if ((parseInt(e.total ?? 0, 10) || 0) <= 0 && e.products_file) {
+              const pf = await store.readJsonRaw(basename(String(e.products_file))).catch(() => null);
+              if (Array.isArray(pf) && pf.length) e.total = pf.length;
+            }
+            e.status = 'waiting'; e.resume_requested_at = 0;
+          }
+        }
+        if (pKeyIn && !force && ['fast', 'detail', 'legacy'].includes(lane)) {
+          for (const e of q.entries) {
+            if (!isPlainObject(e) || String(e.status ?? '') !== 'paused') continue;
+            if (!['fast', 'detail', 'legacy'].includes(bslRowLane(e, lanesEnabled))) continue;
+            if (!matchKey(e.profile_key)) continue;
+            e.status = 'done'; e.done_at = now; e.superseded = true; e.status_reason = 'جایگزین با ارسال جدید کاربر';
+          }
+        }
+        if (pKeyIn && queueDedupOn(cn) && !force && lane !== 'urgent') {
+          const scoped = lane === 'reconcile'
+            ? q.entries.filter((e) => isPlainObject(e) && bslRowLane(e, lanesEnabled) === 'reconcile')
+            : q.entries;
+          let dup = queueHasProfile(scoped, pKeyIn, queueDedupStale(cn));
+          if (!dup && resolvedKey && resolvedKey !== pKeyIn) dup = queueHasProfile(scoped, resolvedKey, queueDedupStale(cn));
+          if (dup) return { cleanup: true, out: { ok: false, duplicate: true, queue_id: String(dup.id ?? ''), error: 'این پروفایل هم‌اکنون در صف باسلام در حال اجرا یا انتظار است' } };
+        }
+        if (catError) return { cleanup: true, out: { ok: false, error: catError } };
+        if (shopError) return { cleanup: shopError !== 'غرفهٔ انتخابی، در تنظیمات پیدا نشد', out: { ok: false, error: shopError } };
+        const laneBusy = q.entries.some((e) => isPlainObject(e) && String(e.status ?? '') === 'running'
+          && (!lanesEnabled || ['legacy', lane].includes(bslRowLane(e, lanesEnabled))));
+        if (laneBusy) startImm = false;
+        const fanStatus = startImm ? 'running' : 'waiting';
+        const baseCfg = {
+          category_id: catId, auto_category: autoCat, title_suffix: titleSuffix,
+          delay_ms: delayMs, retry_delay_ms: retryDelayMs, product_timeout_sec: productTimeoutSec,
+          send_parallel_n: parallelN, send_parallel_auto: parallelAuto,
+          fallback_cat_ids: fbIn, force_all: true,
+          price_mode: effPriceMode, price_val: effPriceVal, round_price: effRoundPrice,
+          price_explicit: priceExplicit,
+        };
+        const rowBase = {
+          products_file: qFileName, total, sent: 0, updated: 0, skipped: 0, failed: 0, current: 0,
+          started_at: 0, created_at: now, done_at: 0, paused_at: 0,
+          lane, with_details: lane === 'detail', detail_summary: detailSummary,
+          profile_key: storeProfileKey, profile_name: pNameIn,
+        };
+        if (fanoutShops.length > 1 && reqShopSendMode === 'parallel') {
+          const vids = fanoutShops.map((s) => s.vendor_id);
+          const names = fanoutShops.map((s) => s.shop_name);
+          q.entries.push({
+            ...rowBase, id: queueId, status: fanStatus, started_at: startImm ? now : 0,
+            shop_send_mode: 'parallel', parallel_shop_vids: vids,
+            shop_name: `⚡ موازی (${fanoutShops.length} غرفه)`,
+            config: { ...baseCfg, send_all_shops: 0, fanout: 0, shop_send_mode: 'parallel', parallel_shop_vids: vids, parallel_shop_names: names },
+          });
+        } else if (fanoutShops.length) {
+          fanoutShops.forEach((sh, i) => {
+            const first = i === 0;
+            q.entries.push({
+              ...rowBase,
+              id: first ? queueId : `${queueId}_s${sh.vendor_id}`,
+              status: first ? fanStatus : 'waiting',
+              started_at: first && startImm ? now : 0,
+              shop_vendor_id: sh.vendor_id, shop_name: sh.shop_name, shop_is_default: Boolean(sh.is_default),
+              batch_id: queueId, shop_send_mode: 'serial',
+              config: { ...baseCfg, send_all_shops: 0, fanout: 1, shop_send_mode: 'serial', shop_vendor_id: sh.vendor_id, shop_name: sh.shop_name },
+            });
+          });
+        } else {
+          q.entries.push({
+            ...rowBase, id: queueId, status: fanStatus, started_at: startImm ? now : 0,
+            config: { ...baseCfg, send_all_shops: hasF('send_all_shops') && String(F('send_all_shops')) !== '0' ? 1 : 0 },
+          });
+        }
+        await this.writeQueue('bsl', q);
+        return {
+          out: {
+            ok: true, queue_id: queueId, lane, status: fanStatus, total, worker_pid: 0,
+            shop_send_mode: reqShopSendMode,
+            shops: fanoutShops.map((s) => s.shop_name), shop_count: fanoutShops.length,
+            position: q.entries.length, start_now: startImm, queue_count: q.entries.length,
+          },
+        };
+      });
+      if (locked.out && locked.out.ok !== true) {
+        if (locked.cleanup) await removeQFile();
+        return locked.out;
+      }
+      const out = locked.out;
+      let serverStarted = false;
+      if (startImm) await this.clearStop('bsl', queueId, lane).catch(() => {});
+      if (lanesEnabled) {
+        const kicks = await this.kickBslLanes().catch(() => ({}));
+        serverStarted = Boolean(kicks && kicks[lane]);
+      } else if (startImm) {
+        const r = await this.startBslQueue(queueId, lane).catch(() => null);
+        serverStarted = Boolean(r && (r.started || r.already_running));
+      }
+      return { ...out, server_started: serverStarted };
     },
 
     // ---------------------------------------------------------- send one (bsl)
@@ -1478,19 +2380,47 @@ export function createSendService(store, extractService, deps = {}) {
 
     // ---------------------------------------------------------- status payloads
 
-    async pollPayload(kind) {
-      const p = await this.readProgress(kind);
+    async pollPayload(kind, queueId = '') {
+      let lane = 'legacy';
+      let enabled = false;
       const q = await this.readQueue(kind);
-      p.has_more = q.entries.some((e) => isPlainObject(e) && String(e.status ?? '') === 'waiting');
+      if (kind === 'bsl') {
+        const cn = await store.loadConnections().catch(() => ({}));
+        enabled = bslParallelProfileLanesEnabled(cn, q.entries);
+        const qid = String(queueId ?? '').trim();
+        if (qid !== '') {
+          lane = await this.bslLaneForQueueId(qid, q.entries);
+        } else {
+          for (const L of ['urgent', 'fast', 'detail', 'reconcile', 'legacy']) {
+            const lp = await this.readProgress('bsl', L);
+            if (lp && lp.running) { lane = L; break; }
+          }
+        }
+      }
+      const p = await this.readProgress(kind, kind === 'bsl' ? lane : '');
+      if (kind === 'bsl') p.lane = lane;
+      p.has_more = q.entries.some((e) => isPlainObject(e) && String(e.status ?? '') === 'waiting'
+        && (kind !== 'bsl' || bslRowLane(e, enabled) === lane));
       p.queue_count = q.entries.length;
       p.retired = 0; p.retired_not_found = 0; p.retired_failed = 0; p.retired_details = [];
       // auto-recover: stuck queue with nothing running in-process
-      const runningInProc = kind === 'woo' ? this._wooRunning : this._bslRunning;
-      if (!runningInProc && !p.running) {
-        const hasRunnable = q.entries.some((e) => isPlainObject(e) && ['waiting', 'running'].includes(String(e.status ?? '')));
-        if (hasRunnable && !(await this.stopRequested(kind))) {
-          if (kind === 'woo') this.startWooQueue(''); else this.startBslQueue('');
-          p.recovered = { queue_id: p.queue_id ?? '' };
+      if (kind === 'woo') {
+        if (!this._wooRunning && !p.running) {
+          const hasRunnable = q.entries.some((e) => isPlainObject(e) && ['waiting', 'running'].includes(String(e.status ?? '')));
+          if (hasRunnable && !(await this.stopRequested(kind))) {
+            this.startWooQueue('');
+            p.recovered = { queue_id: p.queue_id ?? '' };
+          }
+        }
+      } else {
+        const anyRunning = Object.values(this._bslLaneRunning).some(Boolean);
+        if (!anyRunning && !p.running) {
+          const hasRunnable = q.entries.some((e) => isPlainObject(e) && ['waiting', 'running'].includes(String(e.status ?? '')));
+          if (hasRunnable && !(await this.stopRequested('bsl', '', lane))) {
+            const kicks = await this.kickBslLanes();
+            if (kicks && kicks[lane]) p.recovered = { queue_id: kicks[lane].queue_id, profile_lanes: kicks };
+            else if (kicks && Object.keys(kicks).length) p.recovered = { profile_lanes: kicks };
+          }
         }
       }
       return p;
@@ -1499,7 +2429,7 @@ export function createSendService(store, extractService, deps = {}) {
     async queueStatusPayload(kind) {
       const q = await this.readQueue(kind);
       const p = await this.readProgress(kind);
-      return {
+      const out = {
         ok: true,
         entries: q.entries,
         queue_count: q.entries.length,
@@ -1508,6 +2438,12 @@ export function createSendService(store, extractService, deps = {}) {
         done: q.entries.filter((e) => e.status === 'done').length,
         progress: p,
       };
+      if (kind === 'bsl') {
+        const st = await store.readJsonRaw(BSL_URGENT_INQUIRY_STATE_FILE).catch(() => null);
+        const reps = isPlainObject(st) && Array.isArray(st.inquiry_reports) ? st.inquiry_reports.filter(isPlainObject) : [];
+        out.urgent_inquiry_reports = reps.slice(-35).reverse();
+      }
+      return out;
     },
 
     async queueDetailPayload(kind, queueId) {

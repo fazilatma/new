@@ -308,14 +308,14 @@ test('v10.813 auto-resume never enqueues a user-stopped profile (checkpoint path
 
 test('v10.813 PHP parity guards: owned exemptions, heals and row-reuse markers in scraper4.php', async () => {
   const php = await readFile(new URL('../../scraper4.php', import.meta.url), 'utf8');
-  assert.ok(php.includes("const APP_VERSION = '10.821';"), 'php version parity');
+  assert.ok(php.includes("const APP_VERSION = '10.822';"), 'php version parity');
   assert.ok(php.includes('$idle <= 900'), 'php watchdog owned exemption');
   assert.ok(php.includes('!$_ownedLive'), 'php queueStatus owned exemption');
   assert.ok(php.includes('extractLockHeldForQueue($_hqid)'), 'php watchdog self-heal');
   assert.ok(php.includes("($row['status']??'')==='paused'"), 'php recordRunProgress heal');
   assert.ok(php.includes('$_bestRow'), 'php auto-resume row resolution');
-  assert.ok(php.includes("{v:'10.821'"), 'php changelog entry');
-  assert.ok(php.includes("$add('10.821'"), 'php self-audit entry');
+  assert.ok(php.includes("{v:'10.822'"), 'php changelog entry');
+  assert.ok(php.includes("$add('10.822'"), 'php self-audit entry');
   const nodeSrc = await readFile(new URL('../src/extract.mjs', import.meta.url), 'utf8');
   assert.ok(nodeSrc.includes('idle <= 900'), 'node watchdog owned exemption');
   assert.ok(nodeSrc.includes('ownerPresentQ'), 'node queueStatus owned exemption');

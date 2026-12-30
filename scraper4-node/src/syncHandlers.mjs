@@ -21,7 +21,7 @@ import { collectOosRetireItems, mergeRetireItems, profileOrderedProducts } from 
 import { bslChatMsg, bslParcelMsg } from './notify.mjs';
 
 const NOTES_FILE = 'order_notes.json';
-const LEGACY_VERSION = '10.821';
+const LEGACY_VERSION = '10.822';
 
 function nowSec() { return Math.floor(Date.now() / 1000); }
 function cpSlice(s, n) { return [...String(s ?? '')].slice(0, n).join(''); }
@@ -445,7 +445,10 @@ export async function handleSyncGet(svc, notifier, store, q, res) {
 
   // ---- polls + queues
   if (has('poll_woo')) return sendJson(res, 200, await svc.pollPayload('woo'));
-  if (has('poll_bsl')) return sendJson(res, 200, await svc.pollPayload('bsl'));
+  if (has('poll_bsl')) return sendJson(res, 200, await svc.pollPayload('bsl', q.get('queue_id') || ''));
+  if (q.get('action') === 'bsl_backend') {
+    return sendJson(res, 200, await svc.startBslQueue(q.get('queue_id') || '', q.get('lane') || ''));
+  }
   if (has('woo_stop')) return sendJson(res, 200, { ok: true, ...(await svc.requestStop('woo', q.get('queue_id') || '', '❌ ارسال ووکامرس توسط کاربر متوقف شد')), msg: 'فرآیند ووکامرس متوقف شد' });
   if (has('bsl_stop')) return sendJson(res, 200, { ok: true, ...(await svc.requestStop('bsl', q.get('queue_id') || '', '❌ ارسال باسلام توسط کاربر متوقف شد')), msg: 'فرآیند باسلام متوقف شد' });
 
@@ -461,15 +464,22 @@ export async function handleSyncGet(svc, notifier, store, q, res) {
       const profiles = await store.loadProfiles();
       const profile = profiles[pk];
       if (!isPlainObject(profile)) return sendJson(res, 200, { ok: false, error: 'پروفایل یافت نشد' });
-      const enq = await svc.enqueueSends(pk, profile, c, { trigger: 'queue_add', target: kind });
+      const enq = await svc.enqueueSends(pk, profile, c, { trigger: 'queue_add', target: kind, lane: q.get('profile_lane') || q.get('lane') || undefined });
       if (kind === 'woo' && enq.woo) svc.startWooQueue(enq.woo_id);
-      if (kind === 'bsl' && enq.bsl) svc.startBslQueue(enq.bsl_ids?.[0] || '');
+      if (kind === 'bsl' && enq.bsl) svc.startBslQueue(enq.bsl_ids?.[0] || '', enq.lane || '');
       return sendJson(res, 200, { ok: true, ...enq });
     }
     if (name.endsWith('_start_next') || name.endsWith('_start_server')) {
       const qid = q.get('queue_id') || '';
       if (kind === 'woo') return sendJson(res, 200, await svc.startWooQueue(qid));
-      return sendJson(res, 200, await svc.startBslQueue(qid));
+      if (name.endsWith('_start_next')) return sendJson(res, 200, await svc.startNextBslInLane(q.get('lane') || ''));
+      return sendJson(res, 200, await svc.startBslQueue(qid, q.get('lane') || ''));
+    }
+    if (kind === 'bsl' && name.endsWith('_restart_server')) {
+      return sendJson(res, 200, await svc.restartBslQueueRow(q.get('queue_id') || q.get('id') || ''));
+    }
+    if (kind === 'bsl' && name.endsWith('_cancel')) {
+      return sendJson(res, 200, await svc.cancelBslQueueRow(q.get('queue_id') || q.get('id') || ''));
     }
     return false;
   };
@@ -487,6 +497,8 @@ export async function handleSyncGet(svc, notifier, store, q, res) {
   if (await queueGet('bsl', 'bsl_queue_add')) return true;
   if (await queueGet('bsl', 'bsl_queue_start_next')) return true;
   if (await queueGet('bsl', 'bsl_queue_start_server')) return true;
+  if (await queueGet('bsl', 'bsl_queue_restart_server')) return true;
+  if (await queueGet('bsl', 'bsl_queue_cancel')) return true;
 
   if (has('bsl_send_one')) {
     const out = await svc.bslSendOne(q.get('profile_key') || q.get('profile') || '', q.get('key') || q.get('item_key') || '');
@@ -494,7 +506,7 @@ export async function handleSyncGet(svc, notifier, store, q, res) {
   }
   if (has('bsl_send_feedback')) {
     const qid = q.get('queue_id') || '';
-    const progress = await svc.readProgress('bsl');
+    const progress = await svc.progressForQueue('bsl', qid || '');
     const detail = qid ? await svc.queueDetailPayload('bsl', qid) : { ok: false };
     const queue = await svc.readQueue('bsl');
     const runningCount = queue.entries.filter((e) => e.status === 'running').length;
@@ -1063,6 +1075,17 @@ export async function handleSyncPost(svc, notifier, store, fields, q, res) {
   }
   if (fields.store_chat_api !== undefined && action === '') {
     return handleStoreChat(store, q, fields, res);
+  }
+  // v10.822: Basalam send lanes — the UI's primary send entry (POST form
+  // with profile_lane) and the lane worker kick used as its fallback.
+  if (q.has('bsl_queue_add')) {
+    return sendJson(res, 200, await svc.addBslQueueFromPost(fields || {}));
+  }
+  if (action === 'bsl_backend' || String(q.get('action') || '') === 'bsl_backend') {
+    const qid = f('queue_id');
+    const lane = f('lane');
+    const out = qid ? await svc.startBslQueue(qid, lane) : await svc.kickBslLanes();
+    return sendJson(res, 200, { ok: true, ...(out && typeof out === 'object' ? out : {}) });
   }
   return false;
 }

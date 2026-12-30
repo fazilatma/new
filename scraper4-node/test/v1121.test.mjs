@@ -30,12 +30,12 @@ test('v10.820 static guards: local store module, save hook, serving route, templ
   assert.ok(sfMjs.includes("q.has('s4_sf_img_file')"), 'local file route');
   assert.ok(sfMjs.includes('serveLocalProductImage'), 'local serving handler');
   assert.ok(sfMjs.includes('indexedImageName(dataDir, u)'), 'render rewrites to local copies');
-  assert.ok(sfMjs.includes("LEGACY_VERSION = '10.821'"), 'storefront version bump');
+  assert.ok(sfMjs.includes("LEGACY_VERSION = '10.822'"), 'storefront version bump');
   assert.ok(tpl.includes("String(u).charAt(0) === '?'"), 'template recognizes local URLs');
   assert.ok(tpl.includes('sfRawAttr'), 'raw fallback suppressed for local copies');
-  assert.ok(php.includes("const APP_VERSION = '10.821';"), 'php version parity');
-  assert.ok(php.includes("{v:'10.821'"), 'php changelog entry');
-  assert.ok(php.includes("$add('10.821'"), 'php self-audit entry');
+  assert.ok(php.includes("const APP_VERSION = '10.822';"), 'php version parity');
+  assert.ok(php.includes("{v:'10.822'"), 'php changelog entry');
+  assert.ok(php.includes("$add('10.822'"), 'php self-audit entry');
 });
 
 test('v10.820 collectProductImageUrls: field coverage + dedupe', () => {

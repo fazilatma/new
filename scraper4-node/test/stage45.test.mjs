@@ -413,7 +413,7 @@ test('v10.785: legacy default pages=10 migrates to unlimited once (marker-guarde
       ccc: { url: 'https://c.example/shop', products: [] },
     });
     const first = await st.migrateLegacyDefaultPagesOnce();
-    // v10.821: aaa (explicit 10) AND ccc (pages field absent — the UI
+    // v10.822: aaa (explicit 10) AND ccc (pages field absent — the UI
     // rendered it as the legacy default 10) both migrate to unlimited.
     assert.equal(first.migrated, 2);
     let profiles = await st.loadProfiles();
