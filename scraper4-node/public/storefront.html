@@ -109,6 +109,8 @@ select.sort{border:1px solid var(--line);border-radius:10px;padding:8px 10px;bac
 .pimg{aspect-ratio:1/1;background:#eef1f7;display:grid;place-items:center;overflow:hidden;position:relative}
 .pimg img{width:100%;height:100%;object-fit:cover}
 .pimg .ph{font-size:44px;color:#b6c0d4}
+.ph-d{font-size:70px;color:#b6c0d4;display:grid;place-items:center;height:100%}
+.ph-c{width:56px;height:56px;display:grid;place-items:center;background:#eef1f7;border-radius:9px;font-size:24px;flex:0 0 auto}
 .off{position:absolute;top:10px;right:10px;background:var(--accent);color:#fff;border-radius:99px;font-size:12px;font-weight:800;padding:3px 9px}
 .pbody{padding:12px 13px 14px;display:flex;flex-direction:column;gap:7px;flex:1}
 .pcat{font-size:11px;color:var(--mut)}
@@ -242,6 +244,7 @@ footer.site .wrap{display:flex;gap:18px;flex-wrap:wrap;justify-content:space-bet
     <div id="footContact"></div>
     <div><a href="/admin" style="color:#93c5fd">ورود مدیر و کاربران سیستم ← پنل مدیریت</a></div>
   </div>
+  <div id="footEnamad" style="display:none;text-align:center;margin-top:16px"></div>
 </footer>
 
 <div class="scrim" id="scrim"></div>
@@ -305,6 +308,15 @@ const NONCE = (BOOT.ajax && BOOT.ajax.cartNonce) || '';
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const faNum = (n) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[+d]);
+/* v10.819: product images load through the same-origin storefront proxy
+   (?s4_sf_img=) because marketplace CDNs refuse cross-origin hotlinks;
+   on proxy failure the raw URL is tried once, then the placeholder. */
+const SF_IMG_BASE = ((BOOT.ajax && BOOT.ajax.ajaxUrl) || '/?s4_standalone=1').split('?')[0];
+const sfImg = (u) => u ? (SF_IMG_BASE + '?s4_sf_img=' + encodeURIComponent(u)) : u;
+function __sfImgFallback(el) {
+  if (!el.dataset.fbk && el.dataset.raw) { el.dataset.fbk = '1'; el.src = el.dataset.raw; return; }
+  el.outerHTML = '<span class="' + (el.dataset.ph || 'ph') + '">🛍️</span>';
+}
 const fmt = (n) => faNum(Math.round(Number(n) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','));
 const money = (p) => (Number(p.price) > 0 ? fmt(p.price) + ' ' + esc(S.currency_symbol || 'تومان') : null);
 let toastTimer = null;
@@ -421,6 +433,8 @@ function paintChrome() {
   $('shopSub').textContent = S.shop_subtitle || '';
   $('footTitle').textContent = S.shop_title || '';
   $('footSub').textContent = S.shop_subtitle || '';
+  const fe = $('footEnamad');
+  if (fe && S.enamad_html) { fe.innerHTML = S.enamad_html; fe.style.display = ''; }
   if (S.show_top_bar) {
     $('topbar').style.display = '';
     $('tbNotice').textContent = S.top_bar_notice || '';
@@ -484,7 +498,7 @@ function cardHtml(p) {
   const price = money(p);
   const off = (S.show_special_badge && p.has_discount && p.discount_pct > 0)
     ? '<span class="off">' + faNum(p.discount_pct) + '٪ تخفیف</span>' : '';
-  const img = p.image ? '<img loading="lazy" src="' + esc(p.image) + '" alt="' + esc(p.title) + '" onerror="this.outerHTML=\'<span class=&quot;ph&quot;>🛍️</span>\'">' : '<span class="ph">🛍️</span>';
+  const img = p.image ? '<img loading="lazy" src="' + esc(sfImg(p.image)) + '" data-raw="' + esc(p.image) + '" alt="' + esc(p.title) + '" onerror="__sfImgFallback(this)">' : '<span class="ph">🛍️</span>';
   return '<article class="pcard">' +
     '<div class="pimg" data-open="' + esc(p.id) + '" style="cursor:pointer">' + off + img + '</div>' +
     '<div class="pbody"><div class="pcat">' + esc(p.category || '') + '</div>' +
@@ -543,8 +557,8 @@ function openDetail(id) {
   $('viewDetail').innerHTML =
     '<button type="button" class="back" id="dBack">← بازگشت به فروشگاه</button>' +
     '<div class="detail">' +
-      '<div><div class="dimg" id="dMain">' + (gallery[0] ? '<img src="' + esc(gallery[0]) + '" alt="">' : '<span style="font-size:70px;color:#b6c0d4">🛍️</span>') + '</div>' +
-      (gallery.length > 1 ? '<div class="thumbs">' + gallery.map((g, i) => '<img data-th="' + esc(g) + '" class="' + (i === 0 ? 'on' : '') + '" src="' + esc(g) + '" alt="">').join('') + '</div>' : '') +
+      '<div><div class="dimg" id="dMain">' + (gallery[0] ? '<img src="' + esc(sfImg(gallery[0])) + '" data-raw="' + esc(gallery[0]) + '" data-ph="ph-d" onerror="__sfImgFallback(this)" alt="">' : '<span class="ph-d">🛍️</span>') + '</div>' +
+      (gallery.length > 1 ? '<div class="thumbs">' + gallery.map((g, i) => '<img data-th="' + esc(sfImg(g)) + '" data-raw="' + esc(g) + '" class="' + (i === 0 ? 'on' : '') + '" src="' + esc(sfImg(g)) + '" onerror="this.style.display=\'none\'" alt="">').join('') + '</div>' : '') +
       '</div>' +
       '<div><div class="pcat">' + esc(p.category || '') + '</div>' +
         '<h2 style="margin:8px 0;line-height:1.8">' + esc(p.title) + '</h2>' +
@@ -568,7 +582,7 @@ function openDetail(id) {
   document.querySelectorAll('[data-th]').forEach((im) => im.addEventListener('click', () => {
     document.querySelectorAll('[data-th]').forEach((x) => x.classList.remove('on'));
     im.classList.add('on');
-    $('dMain').innerHTML = '<img src="' + esc(im.dataset.th) + '" alt="">';
+    $('dMain').innerHTML = '<img src="' + esc(im.dataset.th) + '" data-raw="' + esc(im.dataset.raw || '') + '" data-ph="ph-d" onerror="__sfImgFallback(this)" alt="">';
   }));
   $('viewDetail').querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => openDetail(el.dataset.open)));
   $('viewDetail').querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => addToCart(b.dataset.add, 1)));
@@ -606,7 +620,7 @@ function renderCart() {
     const p = PRODUCTS.find((x) => x.id === i.id);
     if (!p) return '';
     return '<div class="citem">' +
-      (p.image ? '<img src="' + esc(p.image) + '" alt="">' : '<span style="width:56px;height:56px;display:grid;place-items:center;background:#eef1f7;border-radius:9px;font-size:24px">🛍️</span>') +
+      (p.image ? '<img src="' + esc(sfImg(p.image)) + '" data-raw="' + esc(p.image) + '" data-ph="ph-c" onerror="__sfImgFallback(this)" alt="">' : '<span class="ph-c">🛍️</span>') +
       '<div class="ct">' + esc(p.title) + '<br><span style="color:var(--mut)">' + (money(p) || '—') + '</span></div>' +
       '<span class="qty"><button type="button" data-dec="' + esc(p.id) + '">−</button><span>' + faNum(i.qty) + '</span><button type="button" data-inc="' + esc(p.id) + '">+</button></span>' +
       '<button type="button" class="hbtn" data-rm="' + esc(p.id) + '" style="padding:6px 9px">🗑</button>' +

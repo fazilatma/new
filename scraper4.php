@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.818';
+const APP_VERSION = '10.819';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -31644,6 +31644,7 @@ if (isset($_POST['standalone_storefront'])) {
         'top_bar_notice' => mb_substr(trim((string)($ss['top_bar_notice'] ?? $oldSs['top_bar_notice'] ?? '')), 0, 300),
         'contact_phone' => mb_substr(trim((string)($ss['contact_phone'] ?? $oldSs['contact_phone'] ?? '')), 0, 80),
         'support_hours' => mb_substr(trim((string)($ss['support_hours'] ?? $oldSs['support_hours'] ?? '')), 0, 120),
+        'enamad_html' => array_key_exists('enamad_html', $ss) ? mb_substr(trim((string)$ss['enamad_html']), 0, 4000) : mb_substr(trim((string)($oldSs['enamad_html'] ?? '')), 0, 4000),
         'show_features_banner' => !array_key_exists('show_features_banner', $ss) || !empty($ss['show_features_banner']),
         'show_animated_stats' => !array_key_exists('show_animated_stats', $ss) || !empty($ss['show_animated_stats']),
         'show_special_badge' => !array_key_exists('show_special_badge', $ss) || !empty($ss['show_special_badge']),
@@ -57587,6 +57588,10 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.819','تصاویر محصولات در ویترین از پروکسی سرور لود می‌شوند + جای اینماد در فوتر ویترین',
+        strpos($selfSrc,'enamad_html')!==false
+        &&strpos($selfSrc,"{v:'10." . "819'")!==false
+        &&version_compare(APP_VERSION,'10.819','>='));
     $add('10.818','میلهٔ مصرف CPU سرور در باکس پالس + تفکیک ردیف‌های استخراج در تسک‌منیجر',
         strpos($selfSrc,'s4ServerCpuPercent')!==false
         &&strpos($selfSrc,'id="runtimeCpuBar"')!==false
@@ -107755,6 +107760,7 @@ let s4uaUsers=[];function s4uaEsc(x){return String(x??'').replace(/[&<>"']/g,c=>
 <label>تعداد کالا در صفحه<input id="s4StandalonePerPage" type="number" min="1" max="200"></label>
 <label>واحد قیمت<input id="s4StandaloneCurrency" type="text" maxlength="30"></label>
 <label style="grid-column:1/-1">زیرعنوان فروشگاه<input id="s4StandaloneSubtitle" type="text" maxlength="500"></label>
+<label style="grid-column:1/-1">کد اینماد (نماد اعتماد الکترونیکی — اسنیپت HTML دریافتی از سایت اینماد؛ در پایین صفحهٔ ویترین نمایش داده می‌شود)<textarea id="s4StandaloneEnamad" dir="ltr" rows="3" style="width:100%;margin-top:4px" placeholder="HTML snippet from enamad.ir (iframe / a / script)"></textarea></label>
 <label style="grid-column:1/-1">کد اسکرپر (برای استفاده از مسیر عادی؛ برای ویترین مستقل باید خالی باشد)<input id="s4StandaloneCode" type="text" dir="ltr" maxlength="180" autocomplete="off" oninput="s4StandaloneApplyStatus()" placeholder="خالی بگذارید"></label>
 <label style="grid-column:1/-1">کلید داخلی bridge پرداخت<input id="s4StandaloneBridgeSecret" type="password" dir="ltr" maxlength="500" autocomplete="new-password" placeholder="اختیاری؛ بین فرم سفارش و bridge مشترک"></label>
 </div>
@@ -107770,7 +107776,7 @@ let s4uaUsers=[];function s4uaEsc(x){return String(x??'').replace(/[&<>"']/g,c=>
 </div></div>
 <script>
 function s4StandaloneProviderPayload(prefix){return {enabled:!!document.getElementById('s4Standalone'+prefix+'Enabled')?.checked,bridge_url:(document.getElementById('s4Standalone'+prefix+'Url')?.value||'').trim(),secret:(document.getElementById('s4Standalone'+prefix+'Secret')?.value||'').trim(),merchant_id:(document.getElementById('s4Standalone'+prefix+'Merchant')?.value||'').trim(),api_key:(document.getElementById('s4Standalone'+prefix+'Api')?.value||'').trim(),terminal_id:(document.getElementById('s4Standalone'+prefix+'Terminal')?.value||'').trim()};}
-function s4StandaloneCollect(){return {enabled:!!document.getElementById('s4StandaloneEnabled')?.checked,scraper_code:(document.getElementById('s4StandaloneCode')?.value||'').trim(),payment_bridge_secret:(document.getElementById('s4StandaloneBridgeSecret')?.value||'').trim(),shop_title:(document.getElementById('s4StandaloneTitle')?.value||'').trim(),shop_subtitle:(document.getElementById('s4StandaloneSubtitle')?.value||'').trim(),accent_color:(document.getElementById('s4StandaloneAccent')?.value||'').trim(),currency_symbol:(document.getElementById('s4StandaloneCurrency')?.value||'').trim(),products_per_page:parseInt(document.getElementById('s4StandalonePerPage')?.value)||20,payment_adapters:{zarinpal:s4StandaloneProviderPayload('Zarinpal'),zibal:s4StandaloneProviderPayload('Zibal'),torobpay:s4StandaloneProviderPayload('Torobpay'),digipay:s4StandaloneProviderPayload('Digipay')}};}
+function s4StandaloneCollect(){return {enabled:!!document.getElementById('s4StandaloneEnabled')?.checked,scraper_code:(document.getElementById('s4StandaloneCode')?.value||'').trim(),payment_bridge_secret:(document.getElementById('s4StandaloneBridgeSecret')?.value||'').trim(),shop_title:(document.getElementById('s4StandaloneTitle')?.value||'').trim(),shop_subtitle:(document.getElementById('s4StandaloneSubtitle')?.value||'').trim(),enamad_html:(document.getElementById('s4StandaloneEnamad')?.value||'').trim(),accent_color:(document.getElementById('s4StandaloneAccent')?.value||'').trim(),currency_symbol:(document.getElementById('s4StandaloneCurrency')?.value||'').trim(),products_per_page:parseInt(document.getElementById('s4StandalonePerPage')?.value)||20,payment_adapters:{zarinpal:s4StandaloneProviderPayload('Zarinpal'),zibal:s4StandaloneProviderPayload('Zibal'),torobpay:s4StandaloneProviderPayload('Torobpay'),digipay:s4StandaloneProviderPayload('Digipay')}};}
 function s4StandaloneApplyStatus(){const en=!!document.getElementById('s4StandaloneEnabled')?.checked,code=(document.getElementById('s4StandaloneCode')?.value||'').trim(),b=document.getElementById('s4StandaloneBadge'),s=document.getElementById('s4StandaloneStatus');if(b){b.textContent=en&&code===''?'فعال':(en?'متوقف: کد خالی نیست':'خاموش');b.className='cst '+(en&&code===''?'on':'off');}if(s)s.innerHTML=en&&code===''?'آدرس عمومی: <code>'+s4StandaloneEsc(location.origin+location.pathname)+'</code> · مدیریت: <code>'+s4StandaloneEsc(location.origin+location.pathname+'?s4_admin=1')+'</code>':(en?'فعالسازی ذخیره شده اما تا خالی‌شدن کد، route عمومی مسدود است.':'ویترین مستقل فعال نیست.');}
 function s4StandaloneEsc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 </script>
@@ -119776,7 +119782,12 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
-  {v:'10.818', t:'📈 میلهٔ مصرف CPU سرور در باکس پالس + تفکیک ردیف‌های استخراج در تسک‌منیجر', items:[
+  {v:'10.819', t:'🖼️ رفع نیامدن تصاویر محصولات در ویترین + جای اینماد در فوتر ویترین', items:[
+'تصاویر محصولات در ویترین مستقل حالا از پروکسی داخلی سرور (?s4_sf_img=) لود می‌شوند؛ CDNهای فروشگاه‌های مبدأ (دیجی‌کالا، باسلام و…) بارگذاری مستقیمِ بین‌دامنه‌ای تصویر را با 403 رد می‌کردند و به‌جای عکس، جای‌خالی نشان داده می‌شد. اگر پروکسی هم شکست بخورد یک بار لینک مستقیم امتحان و بعد جای‌خالی نمایش داده می‌شود. این پروکسی فقط http/https را می‌پذیرد و میزبان‌های خصوصی/لوکال را برای جلوگیری از SSRF مسدود می‌کند (برای سرور تصویر داخل شبکهٔ داخلی: SCRAPER4_ALLOW_PRIVATE_IMG_PROXY=1).',
+'خواندن تصویر محصول از فیلدهای بیشتری مقاوم شد (image_url و photo و thumbnail و _list_image و گالری photos و لینک‌های پروتکل‌مبهم).',
+'در پایین صفحهٔ ویترین جای اینماد اضافه شد: در «🛍️ ویترین مستقل بدون وردپرس» فیلد «کد اینماد» هست؛ اسنیپت HTML دریافتی از سایت اینماد را آنجا بگذارید تا در فوترِ ویترین نمایش داده شود (خالی = بدون نمایش).'
+]},
+{v:'10.818', t:'📈 میلهٔ مصرف CPU سرور در باکس پالس + تفکیک ردیف‌های استخراج در تسک‌منیجر', items:[
     'در ضلع راست باکس پالسِ هدر بالای صفحه میلهٔ عمودی مصرف CPU سرور اضافه شد (نمونه‌برداری سبک سمت سرور در runtime_health؛ سبز زیر ۶۰٪، نارنجی تا ۸۵٪، قرمز بالاتر). فعال/غیرفعال‌کردن آن در «تنظیمات عمومی» با تیک «میلهٔ مصرف CPU در باکس پالس نمایش داده شود» است (پیش‌فرض روشن؛ خاموش = میله پنهان و بدون نمونه‌برداری).',
     'تسک‌منیجر: هر استخراج بک‌اند ردیف جدا با نام پروفایل دارد و کارت تجمیعیِ استخراج حذف می‌شود؛ ردیف‌های خطای نهایی و ردیف‌های پایپ‌لاینِ قدیمی‌تر از یک روز دیگر به‌صورت عملیاتِ خیالی نمایش داده نمی‌شوند.'
   ]},
@@ -131875,7 +131886,7 @@ try{const _ape=$('adminPathEnabled');if(_ape){const _v=cn.admin_path_enabled;_ap
 try{const _pcb=$('pulseCpuBarEnabled');if(_pcb){const _v2=cn.pulse_cpu_bar;_pcb.checked=!(_v2===0||_v2==='0'||_v2===false||_v2==='false');if(typeof syncPulseCpuBar==='function')syncPulseCpuBar();}}catch(e){}
 /* v10.778: hydrate the optional independent storefront without making it
    part of WooCommerce settings or silently enabling it. */
-try{const ss=cn.standalone_storefront||{},put=(id,v)=>{const e=$(id);if(e)e.value=v==null?'':String(v);},check=(id,v)=>{const e=$(id);if(e)e.checked=!!v;};check('s4StandaloneEnabled',ss.enabled);put('s4StandaloneCode',ss.scraper_code||'');put('s4StandaloneBridgeSecret',ss.payment_bridge_secret||'');put('s4StandaloneTitle',ss.shop_title||'فروشگاه آنلاین');put('s4StandaloneSubtitle',ss.shop_subtitle||'');put('s4StandaloneAccent',ss.accent_color||'#ef394e');put('s4StandaloneCurrency',ss.currency_symbol||'تومان');put('s4StandalonePerPage',ss.products_per_page||20);const pa=ss.payment_adapters||{};[['Zarinpal','zarinpal'],['Zibal','zibal'],['Torobpay','torobpay'],['Digipay','digipay']].forEach(([pre,key])=>{const a=pa[key]||{};check('s4Standalone'+pre+'Enabled',a.enabled);put('s4Standalone'+pre+'Url',a.bridge_url||'');put('s4Standalone'+pre+'Secret',a.secret||'');put('s4Standalone'+pre+'Merchant',a.merchant_id||'');put('s4Standalone'+pre+'Api',a.api_key||'');put('s4Standalone'+pre+'Terminal',a.terminal_id||'');});if(typeof s4StandaloneApplyStatus==='function')s4StandaloneApplyStatus();}catch(e){}
+try{const ss=cn.standalone_storefront||{},put=(id,v)=>{const e=$(id);if(e)e.value=v==null?'':String(v);},check=(id,v)=>{const e=$(id);if(e)e.checked=!!v;};check('s4StandaloneEnabled',ss.enabled);put('s4StandaloneCode',ss.scraper_code||'');put('s4StandaloneBridgeSecret',ss.payment_bridge_secret||'');put('s4StandaloneTitle',ss.shop_title||'فروشگاه آنلاین');put('s4StandaloneSubtitle',ss.shop_subtitle||'');put('s4StandaloneEnamad',ss.enamad_html||'');put('s4StandaloneAccent',ss.accent_color||'#ef394e');put('s4StandaloneCurrency',ss.currency_symbol||'تومان');put('s4StandalonePerPage',ss.products_per_page||20);const pa=ss.payment_adapters||{};[['Zarinpal','zarinpal'],['Zibal','zibal'],['Torobpay','torobpay'],['Digipay','digipay']].forEach(([pre,key])=>{const a=pa[key]||{};check('s4Standalone'+pre+'Enabled',a.enabled);put('s4Standalone'+pre+'Url',a.bridge_url||'');put('s4Standalone'+pre+'Secret',a.secret||'');put('s4Standalone'+pre+'Merchant',a.merchant_id||'');put('s4Standalone'+pre+'Api',a.api_key||'');put('s4Standalone'+pre+'Terminal',a.terminal_id||'');});if(typeof s4StandaloneApplyStatus==='function')s4StandaloneApplyStatus();}catch(e){}
 try{if(typeof reconAutoApplyCfg==='function') reconAutoApplyCfg(cn.recon_auto||{});}catch(e){}
 try{if(typeof catfixAutoApplyCfg==='function') catfixAutoApplyCfg(cn.catfix_auto||{});}catch(e){}
 if(w.store_url&&$('wcUrl'))$('wcUrl').value=w.store_url;if(w.consumer_key&&$('wcCK'))$('wcCK').value=w.consumer_key;if(w.consumer_secret&&$('wcCS'))$('wcCS').value=w.consumer_secret;try{const sm=w.sync_mode||'api';if($('wcModeApi'))$('wcModeApi').checked=(sm!=='direct');if($('wcModeDirect'))$('wcModeDirect').checked=(sm==='direct');if($('wcSyncFallback'))$('wcSyncFallback').value=w.sync_fallback||'api_then_direct';}catch(e){}if(w.default_status&&$('wcSt'))$('wcSt').value=w.default_status;if(w.default_category&&$('wcCat'))$('wcCat').value=w.default_category;if($('wcMS'))$('wcMS').checked=!!w.manage_stock;if(w.stock_quantity&&$('wcSQ'))$('wcSQ').value=w.stock_quantity;if($('wcPMode'))$('wcPMode').value=w.price_mode||'none';if($('wcPVal'))$('wcPVal').value=(w.price_val!==undefined?w.price_val:0);if($('wcPRound'))$('wcPRound').value=String(w.price_round||0);try{syncWcPriceUi('main');}catch(e){}if($('bsPMode'))$('bsPMode').value=b.price_mode||'none';if($('bsPVal'))$('bsPVal').value=(b.price_val!==undefined?b.price_val:0);if($('bsPRound'))$('bsPRound').value=String(b.price_round||0);try{destPricePreview('wc');destPricePreview('bs');}catch(e){}if(b.token&&$('bsTk'))$('bsTk').value=b.token;if(b.vendor_id&&$('bsVid'))$('bsVid').value=b.vendor_id;if(b.preparation_days&&$('bsPD'))$('bsPD').value=b.preparation_days;if(b.weight&&$('bsW'))$('bsW').value=b.weight;if($('bsPW')&&b.package_weight)$('bsPW').value=b.package_weight;if(b.stock&&$('bsSt'))$('bsSt').value=b.stock;// v9.80: سوییچ «اتصال غیرمستقیم» باسلام

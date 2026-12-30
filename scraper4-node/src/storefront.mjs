@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyCompression } from './httpCompress.mjs';
 
-export const LEGACY_VERSION = '10.818';
+export const LEGACY_VERSION = '10.819';
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const ORDERS_FILE = 'standalone_orders.json';
 const CHAT_FILE = 'standalone_chat.json';
@@ -92,6 +92,7 @@ export function standaloneDefaults() {
     top_bar_notice: 'ارسال سریع و تضمین اصالت کالا',
     contact_phone: '',
     support_hours: '',
+    enamad_html: '',
     show_features_banner: true,
     show_animated_stats: true,
     show_special_badge: true,
@@ -219,8 +220,14 @@ function httpUrl(v) {
   return /^https?:\/\//i.test(s) ? s : '';
 }
 function imgUrlOf(v, seen) {
+  if (Array.isArray(v)) {
+    for (const item of v) { const u = imgUrlOf(item, seen); if (u) return u; }
+    return null;
+  }
   if (typeof v === 'string') {
-    const u = httpUrl(v);
+    let s = v.trim();
+    if (s.startsWith('//')) s = 'https:' + s;
+    const u = httpUrl(s);
     if (u && !seen.has(u)) { seen.add(u); return u; }
     return null;
   }
@@ -294,9 +301,9 @@ export async function standaloneProductRows(store, cn) {
       const discount = old > price && price > 0;
       const imageSeen = new Set();
       const gallery = [];
-      const firstImg = imgUrlOf(product.image ?? product.img ?? '', imageSeen);
+      const firstImg = imgUrlOf(product.image ?? product.img ?? product.image_url ?? product.photo ?? product.thumbnail ?? product._list_image ?? '', imageSeen);
       if (firstImg) gallery.push(firstImg);
-      const galleryRaw = Array.isArray(product.gallery) ? product.gallery : (Array.isArray(product.images) ? product.images : []);
+      const galleryRaw = Array.isArray(product.gallery) ? product.gallery : (Array.isArray(product.images) ? product.images : (Array.isArray(product.photos) ? product.photos : []));
       for (const g of galleryRaw) {
         const u = imgUrlOf(g, imageSeen);
         if (u && gallery.length < 10) gallery.push(u);
@@ -1016,6 +1023,7 @@ export function bootSettings(cfg) {
     currency_symbol: String(cfg.currency_symbol || 'تومان'),
     contact_phone: String(cfg.contact_phone || ''),
     support_hours: String(cfg.support_hours || ''),
+    enamad_html: String(cfg.enamad_html || ''),
     top_bar_notice: String(cfg.top_bar_notice || ''),
     show_top_bar: truthy(b('show_top_bar', true)),
     show_features_banner: truthy(b('show_features_banner', true)),
@@ -1062,6 +1070,117 @@ export function bootSettings(cfg) {
     free_shipping_threshold: Number(cfg.free_shipping_threshold || 0),
     catalog_source: 'scraper',
   };
+}
+
+// --------------------------------------------------------------------------
+// Public storefront image proxy (v10.819)
+// Marketplace CDNs frequently refuse cross-origin <img> loads (Referer /
+// hotlink checks) and http:// images are blocked as mixed content on an
+// https:// shop, so direct product images silently degrade to the
+// placeholder in the vitrine. The admin panel already solves this with
+// its server-side ?image_proxy= fetch; the public vitrine gets the same
+// treatment via ?s4_sf_img=, with SSRF guards against private hosts.
+// --------------------------------------------------------------------------
+
+const SF_IMG_MAX_BYTES = 12 * 1024 * 1024;
+
+function sfPrivateImgHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (h.includes(':')) {
+    if (h === '::1' || h === '::') return true;
+    const mapped = h.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) return sfPrivateImgHost(mapped[1]);
+    const first = parseInt(h.split(':')[0], 16);
+    if (Number.isNaN(first)) return true;
+    if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
+    return false;
+  }
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const a = Number(m[1]); const b = Number(m[2]);
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;   // CGNAT 100.64/10
+  if (a === 169 && b === 254) return true;             // link-local
+  if (a === 172 && b >= 16 && b <= 31) return true;    // 172.16/12
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18/15 benchmarking
+  if (a >= 224) return true;                           // multicast/reserved
+  return false;
+}
+
+// Returns the normalized URL when the proxy may fetch it, else ''.
+// SCRAPER4_ALLOW_PRIVATE_IMG_PROXY=1 allows private/loopback hosts
+// (LAN-hosted image servers; used by the test-suite upstream stub).
+export function sfImgProxyAllowedUrl(raw) {
+  let s = String(raw ?? '').trim();
+  if (s.startsWith('//')) s = 'https:' + s;
+  let u;
+  try { u = new URL(s); } catch { return ''; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+  if (!u.hostname) return '';
+  const allowPrivate = String(process.env.SCRAPER4_ALLOW_PRIVATE_IMG_PROXY || '') === '1';
+  if (!allowPrivate && sfPrivateImgHost(u.hostname)) return '';
+  return u.toString();
+}
+
+function sfDetectImageMime(bytes) {
+  if (!bytes || bytes.length < 12) return null;
+  if (bytes[0] === 0xFF && bytes[1] === 0xD8) return 'image/jpeg';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) return 'image/png';
+  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  if (bytes.toString('ascii', 0, 3) === 'GIF') return 'image/gif';
+  const head = bytes.toString('utf8', 0, 256).trimStart();
+  if (head.startsWith('<svg') || head.startsWith('<?xml')) return 'image/svg+xml';
+  return null;
+}
+
+async function serveStorefrontImage(q, res) {
+  const fail = (code, msg) => { sfErr(res, msg, code); return true; };
+  let url = sfImgProxyAllowedUrl(q.get('s4_sf_img'));
+  if (!url) return fail(403, 'image url not allowed');
+  let bytes = null;
+  let upstreamType = null;
+  for (let hop = 0; hop <= 3; hop++) {
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 15000);
+      const r = await fetch(url, {
+        signal: ctl.signal, redirect: 'manual',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+          Referer: url,
+        },
+      });
+      clearTimeout(timer);
+      if (r.status >= 300 && r.status < 400) {
+        const loc = r.headers.get('location') || '';
+        const next = loc ? sfImgProxyAllowedUrl(new URL(loc, url).toString()) : '';
+        if (!next || hop === 3) return fail(404, 'image fetch failed');
+        url = next;
+        continue;
+      }
+      upstreamType = r.headers.get('content-type') || null;
+      if (!r.ok) return fail(404, 'image fetch failed');
+      const declared = Number(r.headers.get('content-length') || 0);
+      if (declared > SF_IMG_MAX_BYTES) return fail(413, 'image too large');
+      bytes = Buffer.from(await r.arrayBuffer());
+      break;
+    } catch { return fail(404, 'image fetch failed'); }
+  }
+  if (!bytes || bytes.length === 0) return fail(404, 'empty image');
+  if (bytes.length > SF_IMG_MAX_BYTES) return fail(413, 'image too large');
+  const type = sfDetectImageMime(bytes) || upstreamType || '';
+  if (!type.startsWith('image/')) return fail(404, 'not an image');
+  res.writeHead(200, {
+    'Content-Type': type,
+    'Cache-Control': 'public, max-age=86400',
+    'Content-Length': bytes.length,
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(bytes);
+  return true;
 }
 
 async function renderStorefrontPage(store, access, q, res, req) {
@@ -1310,6 +1429,9 @@ export async function handleStandaloneGet(store, access, q, res, req) {
     const cfg = standaloneConfig(cn);
     if (q.has('s4_standalone_asset')) {
       return sfErr(res, 'storefront_asset_unavailable', 404);
+    }
+    if (q.has('s4_sf_img')) {
+      return await serveStorefrontImage(q, res);
     }
     if (q.has('s4_standalone_payment') && String(q.get('s4_standalone_payment') || '') === 'callback') {
       return await paymentCallback(store, cfg, q, {}, res);

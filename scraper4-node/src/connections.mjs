@@ -229,6 +229,9 @@ function normalizeStandaloneStorefront(ss, oldSs) {
     top_bar_notice: ssStr('top_bar_notice', 300),
     contact_phone: ssStr('contact_phone', 80),
     support_hours: ssStr('support_hours', 120),
+    // Clearable-when-present: the panel always submits this field, so an
+    // explicit blank clears the badge; an absent key keeps the old value.
+    enamad_html: 'enamad_html' in ss ? substrChars(trimStr(ss.enamad_html ?? ''), 4000) : substrChars(trimStr(oldSs.enamad_html ?? ''), 4000),
     show_features_banner: boolAbsent('show_features_banner'),
     show_animated_stats: boolAbsent('show_animated_stats'),
     show_special_badge: boolAbsent('show_special_badge'),
