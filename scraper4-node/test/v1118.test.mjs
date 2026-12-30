@@ -105,7 +105,7 @@ test('v10.818 static guards (Node + PHP)', async () => {
   assert.ok(php.includes("empty($entry['resumable'])"), 'php terminal-failed filter');
   assert.ok(php.includes('$idle > 86400'), 'php pipeline history age gate');
   assert.ok(php.includes("($r['key'] ?? '') !== 'extract'"), 'php aggregate drop');
-  assert.ok(php.includes("const APP_VERSION = '10.820';"), 'php version parity');
-  assert.ok(php.includes("{v:'10.820'"), 'php changelog entry');
-  assert.ok(php.includes("$add('10.820'"), 'php self-audit entry');
+  assert.ok(php.includes("const APP_VERSION = '10.821';"), 'php version parity');
+  assert.ok(php.includes("{v:'10.821'"), 'php changelog entry');
+  assert.ok(php.includes("$add('10.821'"), 'php self-audit entry');
 });

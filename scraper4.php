@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.820';
+const APP_VERSION = '10.821';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -6020,6 +6020,30 @@ function loadProfileSummaries(): array {
     return $rows;
 }
 
+/* v10.821: complete the v10.792 pages migration on every load (mirror of
+   Node store.mjs migrateLegacyDefaultPagesOnce): profiles with missing
+   pages (UI shows them as the legacy default 10) or explicit 10 become
+   unlimited (0) once and get _pagesV792Migrated so a deliberate 10 set
+   later is preserved. Persists only when something changed. */
+function s4MigrateLegacyDefaultPages(array $profiles): array {
+    $changed = false;
+    foreach ($profiles as $k => $p) {
+        if (!is_array($p) || !empty($p['_pagesV792Migrated'])) continue;
+        $raw = $p['pages'] ?? null;
+        if ($raw === null || (is_string($raw) && trim($raw) === '') || (is_numeric($raw) && (int)$raw === 10)) {
+            $p['pages'] = 0;
+        }
+        $p['_pagesV792Migrated'] = true;
+        $profiles[$k] = $p;
+        $changed = true;
+    }
+    if ($changed && $profiles !== [] && empty($GLOBALS['_s4PagesMigrationSaving'])) {
+        $GLOBALS['_s4PagesMigrationSaving'] = true;
+        saveProfiles($profiles);
+        $GLOBALS['_s4PagesMigrationSaving'] = false;
+    }
+    return $profiles;
+}
 function loadProfiles(): array {
 $GLOBALS['_profilesCorrupt'] = false;
 s4ReclaimPluginQuotaBloat(false);
@@ -6050,7 +6074,7 @@ if (is_string($json) && trim($json) !== '') {
             }
         }
         if (is_file($corruptFile)) @unlink($corruptFile);
-        return $data;
+        return s4MigrateLegacyDefaultPages($data);
     }
 }
 
@@ -57588,6 +57612,10 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.821','تکمیل مهاجرت صفحات نامحدود برای پروفایل‌های بدون فیلد pages و ذخیره‌شدهٔ بعدی',
+        strpos($selfSrc,'_pagesV792Migrated')!==false
+        &&strpos($selfSrc,"{v:'10." . "821'")!==false
+        &&version_compare(APP_VERSION,'10.821','>='));
     $add('10.820','تصاویر محصولات در پوشهٔ product_images ذخیره و از همان‌جا در ویترین سرو می‌شوند',
         strpos($selfSrc,'enamad_html')!==false
         &&strpos($selfSrc,"{v:'10." . "820'")!==false
@@ -119786,7 +119814,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
-  {v:'10.820', t:'🗂️ تصاویر ویترین از کپی‌های ذخیره‌شدهٔ سرور، نه سایت مبدأ', items:[
+  {v:'10.821', t:'🔢 تکمیل مهاجرت صفحات نامحدود برای همهٔ پروفایل‌ها', items:[
+'مهاجرت «۱۰ صفحه ← نامحدود» (v10.792) فقط یک‌بار و فقط برای پروفایل‌هایی اجرا می‌شد که فیلد pages دقیقاً ۱۰ بود؛ پروفایل‌هایی که فیلد pages نداشتند (در پنل ۱۰ نشان داده می‌شدند) یا بعد از مهاجرت با مقدار پیش‌فرض ذخیره شده بودند روی سقف ۱۰ صفحه ماندند. حالا در هر استارت سرور همهٔ پروفایل‌ها اسکن می‌شوند: pages خالی یا ۱۰ ← نامحدود (۰) می‌شود و روی پروفایل پرچم مهاجرت زده می‌شود تا ۱۰ صفحه‌ای که عمداً بعداً تنظیم شود دست‌نخورده بماند.'
+]},
+{v:'10.820', t:'🗂️ تصاویر ویترین از کپی‌های ذخیره‌شدهٔ سرور، نه سایت مبدأ', items:[
 'تصاویر محصولات هنگام ذخیرهٔ پروفایل‌ها به‌صورت خودکار دانلود و در پوشهٔ product_images داخل دیتادیر ذخیره می‌شوند و ویترین از همان کپی‌های محلی سرو می‌کند (مسیر ?s4_sf_img_file=)؛ دیگر وابسته به هات‌لینک و در دسترس بودن CDN مبدأ نیست. تا آماده‌شدن دانلود هر تصویر، ویترین موقتاً از پروکسی سرور استفاده می‌کند.',
 'دانلود تصاویر پس‌زمینه است (حداکثر ۴ هم‌زمان) و ذخیره/استخراج را کند نمی‌کند؛ خطای موقت یک ساعت عقب می‌افتد و در بازدید بعدی ویترین دوباره تلاش می‌شود. لینک‌های خصوصی/لوکال طبق قاعدهٔ قبلی مسدود می‌مانند (SCRAPER4_ALLOW_PRIVATE_IMG_PROXY=1 برای سرور تصویر داخل شبکهٔ داخلی).'
 ]},

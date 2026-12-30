@@ -14,8 +14,8 @@ test('root scraper4.php exists, is a full file and starts with <?php', () => {
 
 test('PHP APP_VERSION is 10.819 (parity with Node HEAD)', () => {
   const m = src.match(/const APP_VERSION\s*=\s*'([^']+)'/);
-  assert.equal(m?.[1], '10.820');
-  assert.equal(src.split("const APP_VERSION = '10.820';").length - 1, 1);
+  assert.equal(m?.[1], '10.821');
+  assert.equal(src.split("const APP_VERSION = '10.821';").length - 1, 1);
 });
 
 test('updater validation markers present (matrixBuild + fixed path)', () => {
@@ -42,6 +42,6 @@ test('apix HTTP 425 remains transient alongside 408/429/5xx (PHP base already ha
 });
 
 test('10.819 recorded in PHP changelog + self-audit', () => {
-  assert.ok(src.includes("{v:'10.820'"));
-  assert.ok(src.includes("$add('10.820'"));
+  assert.ok(src.includes("{v:'10.821'"));
+  assert.ok(src.includes("$add('10.821'"));
 });

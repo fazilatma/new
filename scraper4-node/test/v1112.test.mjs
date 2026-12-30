@@ -27,10 +27,10 @@ test('v10.812 static guards: desktop tab bar sticky in Node + PHP', async () => 
     assert.ok(seg.includes('justify-content:center'), `${name}: desktop row tabs centered`);
   }
 
-  assert.match(html, /\{v:'10\.820'/);
-  assert.ok(php.includes("const APP_VERSION = '10.820';"), 'php version 10.812');
-  assert.ok(php.includes("{v:'10.820'"), 'php changelog entry');
-  assert.ok(php.includes("$add('10.820'"), 'php self-audit entry');
+  assert.match(html, /\{v:'10\.821'/);
+  assert.ok(php.includes("const APP_VERSION = '10.821';"), 'php version 10.812');
+  assert.ok(php.includes("{v:'10.821'"), 'php changelog entry');
+  assert.ok(php.includes("$add('10.821'"), 'php self-audit entry');
 });
 
 test('v10.812 served admin page carries the sticky desktop bar CSS', async () => {

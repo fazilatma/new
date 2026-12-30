@@ -35,9 +35,9 @@ test('v10.817 static guards (Node + PHP)', async () => {
   assert.ok(php.includes("'min_products_before_complete' => $num"), 'php cfg normalize');
   assert.ok(php.includes('$_snapBelowMin'), 'php backend gate');
   assert.ok(php.includes('$_snapEndProbeStreak<30'), 'php bounded probe streak');
-  assert.ok(php.includes("const APP_VERSION = '10.820';"), 'php version parity');
-  assert.ok(php.includes("{v:'10.820'"), 'php changelog entry');
-  assert.ok(php.includes("$add('10.820'"), 'php self-audit entry');
+  assert.ok(php.includes("const APP_VERSION = '10.821';"), 'php version parity');
+  assert.ok(php.includes("{v:'10.821'"), 'php changelog entry');
+  assert.ok(php.includes("$add('10.821'"), 'php self-audit entry');
 });
 
 let server;

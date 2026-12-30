@@ -1048,6 +1048,7 @@ let s4uaUsers=[];function s4uaEsc(x){return String(x??'').replace(/[&<>"']/g,c=>
 </div></div>
 <script>
 function s4StandaloneProviderPayload(prefix){return {enabled:!!document.getElementById('s4Standalone'+prefix+'Enabled')?.checked,bridge_url:(document.getElementById('s4Standalone'+prefix+'Url')?.value||'').trim(),secret:(document.getElementById('s4Standalone'+prefix+'Secret')?.value||'').trim(),merchant_id:(document.getElementById('s4Standalone'+prefix+'Merchant')?.value||'').trim(),api_key:(document.getElementById('s4Standalone'+prefix+'Api')?.value||'').trim(),terminal_id:(document.getElementById('s4Standalone'+prefix+'Terminal')?.value||'').trim()};}
+/* v10.821: pages migration scans every boot (missing/10 -> unlimited, stamped) */
 /* v10.820: vitrine images served from locally stored product_images copies */
 /* v10.819: enamad_html (Enamad badge slot in the standalone vitrine footer) */
 function s4StandaloneCollect(){return {enabled:true,scraper_code:(document.getElementById('s4StandaloneCode')?.value||'').trim(),payment_bridge_secret:(document.getElementById('s4StandaloneBridgeSecret')?.value||'').trim(),shop_title:(document.getElementById('s4StandaloneTitle')?.value||'').trim(),shop_subtitle:(document.getElementById('s4StandaloneSubtitle')?.value||'').trim(),enamad_html:(document.getElementById('s4StandaloneEnamad')?.value||'').trim(),accent_color:(document.getElementById('s4StandaloneAccent')?.value||'').trim(),currency_symbol:(document.getElementById('s4StandaloneCurrency')?.value||'').trim(),products_per_page:parseInt(document.getElementById('s4StandalonePerPage')?.value)||20,payment_adapters:{zarinpal:s4StandaloneProviderPayload('Zarinpal'),zibal:s4StandaloneProviderPayload('Zibal'),torobpay:s4StandaloneProviderPayload('Torobpay'),digipay:s4StandaloneProviderPayload('Digipay')}};}
@@ -13391,7 +13392,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.820';
+const S4_LOADED_VERSION='10.821';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13464,6 +13465,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.821', t:'🔢 تکمیل مهاجرت صفحات نامحدود برای همهٔ پروفایل‌ها', items:[
+'مهاجرت «۱۰ صفحه ← نامحدود» (v10.792) فقط یک‌بار و فقط برای پروفایل‌هایی اجرا می‌شد که فیلد pages دقیقاً ۱۰ بود؛ پروفایل‌هایی که فیلد pages نداشتند (در پنل ۱۰ نشان داده می‌شدند) یا بعد از مهاجرت با مقدار پیش‌فرض ذخیره شده بودند روی سقف ۱۰ صفحه ماندند. حالا در هر استارت سرور همهٔ پروفایل‌ها اسکن می‌شوند: pages خالی یا ۱۰ ← نامحدود (۰) می‌شود و روی پروفایل پرچم مهاجرت زده می‌شود تا ۱۰ صفحه‌ای که عمداً بعداً تنظیم شود دست‌نخورده بماند.'
+]},
 {v:'10.820', t:'🗂️ تصاویر ویترین از کپی‌های ذخیره‌شدهٔ سرور، نه سایت مبدأ', items:[
 'تصاویر محصولات هنگام ذخیرهٔ پروفایل‌ها به‌صورت خودکار دانلود و در پوشهٔ product_images داخل دیتادیر ذخیره می‌شوند و ویترین از همان کپی‌های محلی سرو می‌کند (مسیر ?s4_sf_img_file=)؛ دیگر وابسته به هات‌لینک و در دسترس بودن CDN مبدأ نیست. تا آماده‌شدن دانلود هر تصویر، ویترین موقتاً از پروکسی سرور استفاده می‌کند.',
 'دانلود تصاویر پس‌زمینه است (حداکثر ۴ هم‌زمان) و ذخیره/استخراج را کند نمی‌کند؛ خطای موقت یک ساعت عقب می‌افتد و در بازدید بعدی ویترین دوباره تلاش می‌شود. لینک‌های خصوصی/لوکال طبق قاعدهٔ قبلی مسدود می‌مانند (SCRAPER4_ALLOW_PRIVATE_IMG_PROXY=1 برای سرور تصویر داخل شبکهٔ داخلی).'

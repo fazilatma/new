@@ -487,33 +487,45 @@ export class DataStore {
   }
 
   /**
-   * One-time migration (v10.785): profiles saved with the legacy UI
-   * default `pages: 10` switch to unlimited auto mode (`pages: 0`) so
-   * extraction no longer stops after 10 listing pages. Marker-guarded:
-   * runs exactly once per data dir; a deliberate `pages: 10` set later
-   * is preserved. Returns { migrated, skipped }.
+   * Legacy-default pages migration (v10.785, completed in v10.821):
+   * profiles saved with the legacy UI default `pages: 10` switch to
+   * unlimited auto mode (`pages: 0`) so extraction no longer stops
+   * after 10 listing pages. The original one-time marker gate missed
+   * profiles whose `pages` field is ABSENT (the UI renders those as
+   * the legacy default 10, so they stayed capped forever) and
+   * profiles saved with the UI default after the marker was written.
+   * Now every boot scans: missing/10 -> 0, and each handled profile
+   * gets `_pagesV792Migrated: true` so a deliberate `pages: 10` set
+   * later is preserved. Returns { migrated, stamped, skipped }.
    */
   async migrateLegacyDefaultPagesOnce() {
     const MARKER = 'pages_unlimited_migration.json';
-    const done = await this.readJsonRaw(MARKER).catch(() => null);
-    if (isPlainObject(done) && done.done === true) return { migrated: 0, skipped: true };
-    const profiles = await this.loadProfiles();
+    const profiles = await this.loadProfiles().catch(() => ({}));
     let migrated = 0;
+    let stamped = 0;
     for (const [key, profile] of Object.entries(profiles)) {
       if (!isPlainObject(profile)) continue;
-      if (Number(profile.pages) === 10) {
+      if (profile._pagesV792Migrated === true) continue;
+      const raw = profile.pages;
+      const missing = raw === undefined || raw === null || String(raw).trim() === '';
+      if (missing || Number(raw) === 10) {
         profile.pages = 0;
-        profiles[key] = profile;
         migrated++;
       }
+      profile._pagesV792Migrated = true;
+      profiles[key] = profile;
+      stamped++;
     }
-    if (migrated > 0) await this.saveProfilesGuarded(profiles);
+    if (stamped > 0) await this.saveProfilesGuarded(profiles).catch(() => {});
+    const done = await this.readJsonRaw(MARKER).catch(() => null);
+    const prevMigrated = isPlainObject(done) && Number(done.migrated) > 0 ? Number(done.migrated) : 0;
     await this.writeJson(MARKER, {
       done: true,
       at: Math.floor(Date.now() / 1000),
-      migrated,
+      migrated: prevMigrated + migrated,
+      scanned: 'v10.821',
     }).catch(() => {});
-    return { migrated, skipped: false };
+    return { migrated, stamped, skipped: false };
   }
 
   /**

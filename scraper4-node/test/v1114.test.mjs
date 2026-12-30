@@ -45,9 +45,9 @@ test('v10.814 PHP /admin sub-address: admin-path detection skips storefront disp
     php.includes("if (!$__s4AdminPath && function_exists('s4StandaloneDispatch')) s4StandaloneDispatch();"),
     'storefront dispatch skipped for /admin',
   );
-  assert.ok(php.includes("const APP_VERSION = '10.820';"), 'php version parity');
-  assert.ok(php.includes("{v:'10.820'"), 'php changelog entry');
-  assert.ok(php.includes("$add('10.820'"), 'php self-audit entry');
+  assert.ok(php.includes("const APP_VERSION = '10.821';"), 'php version parity');
+  assert.ok(php.includes("{v:'10.821'"), 'php changelog entry');
+  assert.ok(php.includes("$add('10.821'"), 'php self-audit entry');
 });
 
 test('v10.814 Node serves admin at /admin and /scraper4.php/admin (uniform test address)', async () => {
@@ -55,7 +55,7 @@ test('v10.814 Node serves admin at /admin and /scraper4.php/admin (uniform test 
     const res = await fetch(base + path);
     assert.equal(res.status, 200, `${path} status`);
     const text = await res.text();
-    assert.ok(text.includes("S4_LOADED_VERSION='10.820'"), `${path} serves the admin shell v10.814`);
+    assert.ok(text.includes("S4_LOADED_VERSION='10.821'"), `${path} serves the admin shell v10.814`);
     assert.ok(text.includes('extractLiveProfile'), `${path} carries the live profile-name span`);
   }
 });
