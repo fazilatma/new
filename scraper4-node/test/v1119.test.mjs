@@ -3,9 +3,9 @@
 // ownership, tight storage roots) prevented apps from persisting state
 // files, so profiles/data kept "disappearing". WebConsole now fixes the
 // whole tree after every deploy and zip extract, exposes a manual
-// proj.fix_perms action + UI button, and ships a standalone CLI
-// (fix-permissions.php) for trees the PHP process cannot chmod itself.
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, chmodSync, statSync, symlinkSync, rmSync } from 'node:fs';
+// proj.fix_perms action + UI button, and ships a curl|bash one-liner
+// (fix-permissions.sh) for trees the PHP process cannot chmod itself.
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, chmodSync, statSync, symlinkSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const wc = readFileSync(new URL('../../webconsole.php', import.meta.url), 'utf8');
-const cli = readFileSync(new URL('../../fix-permissions.php', import.meta.url), 'utf8');
+const sh = readFileSync(new URL('../../fix-permissions.sh', import.meta.url), 'utf8');
+const SH_PATH = new URL('../../fix-permissions.sh', import.meta.url).pathname;
 
 test('webconsole v2.9.1: writable-tree helper defined and wired everywhere', () => {
   assert.match(wc, /define\('WCP_VERSION',\s*'2\.9\.1'\)/);
@@ -32,20 +33,24 @@ test('webconsole v2.9.1: writable-tree helper defined and wired everywhere', () 
   assert.match(wc, /data-fix-perms="\$\{p\.id\}"/);
   assert.match(wc, /'data-fix-perms',async id=>/);
   assert.match(wc, /api\('proj\.fix_perms',\{id\}\)/);
+  // failure toast points at the curl-bash helper, not a PHP file
+  assert.match(wc, /fix-permissions\.sh را با sudo اجرا کنید/);
 });
 
-test('fix-permissions.php standalone CLI mirrors the same rules', () => {
-  assert.match(cli, /function wcp_fix_tree\(string \$dir, int \$maxEntries = 200000\): array/);
-  assert.match(cli, /\? 0777 : 0666/);
-  assert.match(cli, /is_link\(\$path\)\) \{ \$res\['skipped_links'\]\+\+/);
-  assert.match(cli, /Usage: sudo php fix-permissions\.php/);
-  assert.match(cli, /Not a directory \(or a symlink, refused\)/);
+test('fix-permissions.sh curl-bash helper mirrors the same rules', () => {
+  assert.equal(existsSync(new URL('../../fix-permissions.php', import.meta.url)), false, 'php CLI replaced by curl-bash helper');
+  assert.match(sh, /curl -fsSL https:\/\/raw\.githubusercontent\.com\/fazilatma\/new\/arena\/5c1ba61d-new\/fix-permissions\.sh \| sudo bash -s --/);
+  assert.match(sh, /-type d -exec chmod 0777/);
+  assert.match(sh, /-type f -perm \/111 -exec chmod 0777/);
+  assert.match(sh, /-type f ! -perm \/111 -exec chmod 0666/);
+  assert.match(sh, /Refusing symlink target/);
+  assert.match(sh, /Refusing to chmod the filesystem root/);
 });
 
-test('fix-permissions.php live: makes read-only tree writable, never follows symlinks', () => {
-  let php = '';
-  try { php = execFileSync('which', ['php'], { encoding: 'utf8' }).trim(); } catch { /* no php CLI */ }
-  if (!php) return; // static guards above still ran; sandbox has no php binary
+test('fix-permissions.sh live: makes read-only tree writable, never follows symlinks', () => {
+  let bash = '';
+  try { bash = execFileSync('which', ['bash'], { encoding: 'utf8' }).trim(); } catch { /* no bash */ }
+  if (!bash) return; // static guards above still ran
   const base = mkdtempSync(join(tmpdir(), 'wcp-perms-'));
   try {
     const proj = join(base, 'proj');
@@ -61,9 +66,8 @@ test('fix-permissions.php live: makes read-only tree writable, never follows sym
     chmodSync(join(proj, 'sub', 'deep', 'run.sh'), 0o555);
     chmodSync(outside, 0o444);
 
-    const script = new URL('../../fix-permissions.php', import.meta.url).pathname;
-    const out = execFileSync(php, [script, proj], { encoding: 'utf8' });
-    assert.match(out, /dirs=3 files=2 failed=0 links_skipped=1/);
+    const out = execFileSync(bash, [SH_PATH, proj], { encoding: 'utf8' });
+    assert.match(out, /dirs=3 exec_files=1 files=1 links_skipped=1/);
 
     const m = (p) => statSync(p).mode & 0o777;
     assert.equal(m(proj), 0o777);
@@ -71,6 +75,12 @@ test('fix-permissions.php live: makes read-only tree writable, never follows sym
     assert.equal(m(join(proj, 'data.json')), 0o666);
     assert.equal(m(join(proj, 'sub', 'deep', 'run.sh')), 0o777, 'executable keeps x bits');
     assert.equal(m(outside), 0o444, 'symlink target must stay untouched');
+
+    // symlink as explicit target is refused with non-zero exit
+    let refused = false;
+    try { execFileSync(bash, [SH_PATH, join(proj, 'link.txt')], { encoding: 'utf8', stdio: 'pipe' }); }
+    catch (e) { refused = e.status !== 0; }
+    assert.equal(refused, true);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
