@@ -43,6 +43,8 @@ test('fix-permissions.sh curl-bash helper mirrors the same rules', () => {
   assert.match(sh, /-type d -exec chmod 0777/);
   assert.match(sh, /-type f -perm \/111 -exec chmod 0777/);
   assert.match(sh, /-type f ! -perm \/111 -exec chmod 0666/);
+  assert.match(sh, /No path given — fixing all projects under \/var\/www/);
+  assert.match(sh, /targets=\(\/var\/www\)/);
   assert.match(sh, /Refusing symlink target/);
   assert.match(sh, /Refusing to chmod the filesystem root/);
 });

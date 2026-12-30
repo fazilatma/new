@@ -10,9 +10,11 @@
 # profiles/queues/settings and data "disappears".)
 #
 # Usage (on the server, via SSH):
+#   curl -fsSL https://raw.githubusercontent.com/fazilatma/new/arena/5c1ba61d-new/fix-permissions.sh | sudo bash
+#       -> fixes ALL projects under /var/www (recursive: every folder and subfolder)
 #   curl -fsSL https://raw.githubusercontent.com/fazilatma/new/arena/5c1ba61d-new/fix-permissions.sh | sudo bash -s -- /var/www/myproject
+#       -> fixes one specific project tree
 #   sudo bash fix-permissions.sh /path/to/project [/another/path ...]
-#   sudo bash fix-permissions.sh                  # fixes the current directory tree
 #
 # Exit code: 0 = all trees fixed, 1 = at least one failure/refusal.
 
@@ -47,9 +49,14 @@ fix_tree() {
 
 targets=("$@")
 if [ "${#targets[@]}" -eq 0 ]; then
-    targets=("$PWD")
-    echo "No path given — fixing current directory tree: $PWD"
-    echo "(pass explicit paths to fix other trees)"
+    if [ -d /var/www ]; then
+        targets=(/var/www)
+        echo "No path given — fixing all projects under /var/www (recursive)"
+    else
+        targets=("$PWD")
+        echo "No path given and /var/www not found — fixing current directory tree: $PWD"
+    fi
+    echo "(pass explicit paths to fix specific trees)"
 fi
 
 status=0
