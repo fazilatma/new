@@ -300,7 +300,7 @@ test('v10.808 static guards: fetch/extractor/settings/UI + PHP parity', async ()
   assert.ok(html.includes('function snapApixSave()'), 'submenu save JS');
   assert.match(html, /\{v:'10\.808'/);
 
-  assert.ok(php.includes("const APP_VERSION = '10.817';"), 'php version 10.809');
+  assert.ok(php.includes("const APP_VERSION = '10.818';"), 'php version 10.809');
   assert.ok(php.includes('function s4SnapApixSoftBlock'), 'php detection');
   assert.ok(php.includes('function s4SnapApixCfg'), 'php cfg');
   assert.ok(php.includes("'snappshop_soft_block' => true"), 'php soft-block return');

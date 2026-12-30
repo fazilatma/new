@@ -43,7 +43,7 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.817';
+export const APP_VERSION = '10.818';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
 const PROGRESS_FILE = 'extract_progress.json';
@@ -620,6 +620,51 @@ export class ExtractService {
   /** Number of backend extractions currently running in-process. */
   parallelRunning() {
     return this.runningMap.size;
+  }
+
+  /** v10.818: one Task Manager row per backend extraction queue entry,
+   *  each with its profile name (mirrors PHP tasksProfileExtractionRows).
+   *  waiting/running/paused always; failed only when resumable — terminal
+   *  history must not show up as phantom tasks. */
+  async profileExtractionRows(now) {
+    const t = parseInt(now ?? this.now(), 10) || this.now();
+    const q = await this.readQueue().catch(() => ({ entries: [] }));
+    const rows = [];
+    for (const entry of (q.entries || [])) {
+      if (!isPlainObject(entry) || entry.sync_stage) continue;
+      const qid = String(entry.id ?? '').trim();
+      const pk = String(entry.profile_key ?? '').trim();
+      const status = String(entry.status ?? '');
+      if (qid === '' || pk === '') continue;
+      if (!['waiting', 'running', 'paused', 'failed'].includes(status)) continue;
+      if (status === 'failed' && !entry.resumable && !entry.retryable && !entry.resume_needed) continue;
+      const name = String(entry.profile_name ?? pk).trim() || pk;
+      const updated = parseInt(entry.updated_at ?? entry.started_at ?? 0, 10) || 0;
+      const age = updated > 0 ? Math.max(0, t - updated) : Number.MAX_SAFE_INTEGER;
+      const owner = this.runningMap.has(qid);
+      const activeStatus = status === 'waiting' || status === 'running';
+      const state = activeStatus ? ((!owner && age > 300) ? 'stale' : 'running') : 'stale';
+      const total = parseInt(entry.total ?? 0, 10) || 0;
+      rows.push({
+        key: `profile_extract_${md5hexOf(qid).slice(0, 20)}`,
+        title: `استخراج بک‌اند · ${name}`,
+        icon: '🔎', queue_id: qid, profile_key: pk, profile_name: name, shop_name: '',
+        tab: 'استخراج', pane: 'start', smenu: '', ai: '', el: '', open: '', resume: '',
+        resumable: Boolean(entry.resumable || entry.resume_needed || (activeStatus && state === 'stale')),
+        state,
+        percent: total > 0 ? Math.max(0, Math.min(100, Math.round(((parseInt(entry.current ?? 0, 10) || 0) * 100) / total))) : -1,
+        total, current: parseInt(entry.current ?? 0, 10) || 0,
+        phase: String(entry.phase ?? entry.resume_phase ?? 'استخراج'),
+        last: String(entry.error ?? ''),
+        started: parseInt(entry.started_at ?? 0, 10) || 0,
+        ts: updated, age, cancelled: false,
+        stoppable: activeStatus && state === 'running', stop: 'extract_stop', clearable: false,
+        stats: [], log: [],
+        profile_task: 'extract_queue', pipeline_key: '', pipeline_stage: '',
+        bulk_resumable: !entry.stopped_by_user && String(entry.paused_by ?? '') !== 'user',
+      });
+    }
+    return rows;
   }
 
   _slotForQueue(queueId) {

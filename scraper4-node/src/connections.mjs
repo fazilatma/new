@@ -303,6 +303,12 @@ export function normalizeSaveConnections(oldConnInput, post) {
     conn.admin_path_enabled = (v === 0 || v === '0' || v === false || v === 'false') ? 0 : 1;
   }
 
+  // v10.818: header pulse CPU bar switch (default on).
+  if (has('pulse_cpu_bar')) {
+    const v = post.pulse_cpu_bar;
+    conn.pulse_cpu_bar = (v === 0 || v === '0' || v === false || v === 'false') ? 0 : 1;
+  }
+
   if (has('woocommerce')) {
     const w = jsonObjectField(post, 'woocommerce') || {};
     conn.woocommerce = {

@@ -57,7 +57,7 @@ import { parseHtml, queryAllCss, queryFirstCss, queryInside, queryInsideFirst, t
 import { notifPrereq } from './notify.mjs';
 import { extractPrice } from './compat/text.mjs';
 
-export const LEGACY_VERSION = '10.817.0';
+export const LEGACY_VERSION = '10.818.0';
 const DEDUP_PROGRESS_FILE = 'dedup_progress.json';
 const DEDUP_RESULT_FILE = 'dedup_result.json';
 const DEDUP_STOP_FILE = 'dedup_stop.json';
@@ -3912,14 +3912,29 @@ async function tasksListPayload(svc) {
     rows.push(row);
   }
   // pipeline / extraction rows when services expose them
+  const extra = [];
   try {
-    const extra = [];
     if (svc.sync && typeof svc.sync.pipelineRows === 'function') {
       const pr = await svc.sync.pipelineRows(svc.store).catch(() => []);
       if (Array.isArray(pr)) extra.push(...pr);
     }
-    for (const r of extra) { r.rank = rows.length + 1; rows.push(r); }
   } catch { /* ignore */ }
+  try {
+    // v10.818: per-profile backend extraction rows (each with its profile
+    // name). When they exist, the aggregate 'extract' registry card (the
+    // shared progress file) is dropped so extraction shows only split rows.
+    if (svc.extract && typeof svc.extract.profileExtractionRows === 'function') {
+      const er = await svc.extract.profileExtractionRows(now).catch(() => []);
+      if (Array.isArray(er) && er.length) {
+        extra.push(...er);
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (rows[i].key === 'extract') rows.splice(i, 1);
+        }
+        rows.forEach((r, i) => { r.rank = i + 1; });
+      }
+    }
+  } catch { /* ignore */ }
+  for (const r of extra) { r.rank = rows.length + 1; rows.push(r); }
   const jobsRaw = await autoLoadJobs(svc.store);
   const jobs = jobsRaw.map((j) => ({ ...j, next_label: autoNextRunLabel(j, now), due: autoJobDue(j, now) }));
   const running = rows.filter((r) => r.state === 'running').length;

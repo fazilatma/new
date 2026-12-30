@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.817';
+const APP_VERSION = '10.818';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -31704,6 +31704,8 @@ if (isset($_POST['basalam'])) {
 /* v10.758: تنظیمات تریگر وب‌هوک باسلام. */
 /* v10.815: کلید زیرآدرس /admin (پیش‌فرض روشن؛ فقط 0/false صریح خاموش می‌کند) */
 if (isset($_POST['admin_path_enabled'])) $conn['admin_path_enabled'] = in_array($_POST['admin_path_enabled'], ['0', 0, false, 'false'], true) ? 0 : 1;
+/* v10.818: کلید نمایش میلهٔ CPU پالس (پیش‌فرض روشن) */
+if (isset($_POST['pulse_cpu_bar'])) $conn['pulse_cpu_bar'] = in_array($_POST['pulse_cpu_bar'], ['0', 0, false, 'false'], true) ? 0 : 1;
 if (isset($_POST['basalam_webhook_enabled'])) $conn['basalam']['webhook_enabled'] = !empty($_POST['basalam_webhook_enabled']);
 if (isset($_POST['basalam_webhook_secret'])) {
     $ws = trim((string)$_POST['basalam_webhook_secret']);
@@ -40335,11 +40337,28 @@ if (isset($_GET['app_ready'])) {
     exit;
 }
 
+/* v10.818: نمونهٔ سبک CPU سرور برای میلهٔ پالس — میانگین load یک‌دقیقه‌ای نسبت به هسته‌ها
+   (بدون sleep یا محاسبهٔ سنگین در هر درخواست). */
+function s4ServerCpuPercent(): array {
+    $l1 = 0.0;
+    if (function_exists('sys_getloadavg')) { $la = @sys_getloadavg(); if (is_array($la)) $l1 = (float)($la[0] ?? 0); }
+    $cores = 1;
+    $ci = @file_get_contents('/proc/cpuinfo');
+    if (is_string($ci) && $ci !== '') { $n = substr_count($ci, "\nprocessor"); if ($n > 0) $cores = $n; }
+    $pct = $cores > 0 ? max(0.0, min(100.0, $l1 / $cores * 100.0)) : 0.0;
+    return ['percent'=>round($pct, 1), 'process_percent'=>0, 'cores'=>$cores, 'load1'=>round($l1, 2)];
+}
 if (isset($_GET['runtime_health'])) {
     header('Content-Type: application/json; charset=UTF-8');
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     header('Pragma: no-cache');
-    echo json_encode(['ok'=>true,'version'=>APP_VERSION,'at'=>time(),'sapi'=>PHP_SAPI],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+    $rhOut = ['ok'=>true,'version'=>APP_VERSION,'at'=>time(),'sapi'=>PHP_SAPI];
+    try {
+        $cnRh = function_exists('loadConnections') ? loadConnections() : [];
+        $vRh = is_array($cnRh) ? ($cnRh['pulse_cpu_bar'] ?? 1) : 1;
+        if (!in_array($vRh, [0, '0', false, 'false'], true)) $rhOut['cpu'] = s4ServerCpuPercent();
+    } catch (Throwable $e) { /* میله بدون داده پنهان می‌ماند */ }
+    echo json_encode($rhOut,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     exit;
 }
 
@@ -46823,6 +46842,9 @@ function tasksProfilePipelineRows(int $now): array {
             if ($belongs && in_array((string)($e['status'] ?? ''), ['waiting','running'], true)
                 && $now - (int)($e['updated_at'] ?? $e['started_at'] ?? 0) < 240) { $hasOwner = true; break; }
         }
+        /* v10.818: ردیف‌های پایپ‌لاینِ قدیمی‌تر از یک روز (پایانی یا بی‌صاحب) تاریخچه‌اند، نه کارِ جاری؛
+           نمایششان در تسک‌منیجر عملیاتِ خیالی می‌ساخت درحالی‌که صف استخراج خالی بود. */
+        if($idle > 86400 && ($terminalControl || !$hasOwner)) continue;
         $state = $terminalControl || (!$hasOwner && $idle > TASKS_STALE_SEC) ? 'stale' : 'running';
         $titleName = trim((string)($pipe['profile_name'] ?? $pk)) ?: $pk;
         $stageNames = ['queued'=>'در صف worker','extract'=>'استخراج','pricing'=>'قیمت‌گذاری','send'=>'ارسال','stopped'=>'متوقف‌شده','error'=>'خطا'];
@@ -46866,6 +46888,8 @@ function tasksProfileExtractionRows(int $now):array{
         $qid=trim((string)($entry['id']??''));$pk=trim((string)($entry['profile_key']??''));
         $status=(string)($entry['status']??'');
         if($qid===''||$pk===''||!in_array($status,['waiting','running','paused','failed'],true))continue;
+        /* v10.818: خطای نهایی (غیرقابل‌ادامه) تاریخچه است، نه عملیات — در تسک‌منیجر شبح نمی‌سازد. */
+        if($status==='failed'&&empty($entry['resumable'])&&empty($entry['retryable'])&&empty($entry['resume_needed']))continue;
         /* Queue rows persist their display name; fall back to the stable key
            rather than decoding the potentially very large products file on every poll. */
         $name=trim((string)($entry['profile_name']??$pk))?:$pk;
@@ -47241,7 +47265,14 @@ if (isset($_GET['tasks_list'])) {
     $now  = time();
     /* v10.24 (۳۷الف): ترتیب دیگر ترتیبِ ثابتِ رجیستری نیست — اولویتِ کاربر است */
     $rows = tasksRowsOrdered($now);
-    foreach (array_merge(tasksProfilePipelineRows($now),tasksProfileExtractionRows($now)) as $_pipelineTask) { $_pipelineTask['rank'] = count($rows) + 1; $rows[] = $_pipelineTask; }
+    $_extractTaskRows = tasksProfileExtractionRows($now);
+    if($_extractTaskRows){
+        /* v10.818: استخراج بک‌اند فقط به‌صورت ردیف‌های تفکیک‌شدهٔ پروفایلی نشان داده می‌شود؛
+           کارت تجمیعیِ رجیستری (فایل پیشرفت مشترک) حذف می‌شود تا دوبار شمرده نشود. */
+        $rows = array_values(array_filter($rows, static function($r){ return ($r['key'] ?? '') !== 'extract'; }));
+        foreach($rows as $_ri=>$_rr) $rows[$_ri]['rank'] = $_ri + 1;
+    }
+    foreach (array_merge(tasksProfilePipelineRows($now),$_extractTaskRows) as $_pipelineTask) { $_pipelineTask['rank'] = count($rows) + 1; $rows[] = $_pipelineTask; }
 
     /* کارهای زمان‌بندی‌شدهٔ ایجنت هم بخشی از «وظایفِ پس‌زمینه»اند، ولی
        جنسشان فرق دارد: تکرارشونده‌اند و اولویت/فاصله دارند. جدا برمی‌گردند
@@ -57556,6 +57587,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.818','میلهٔ مصرف CPU سرور در باکس پالس + تفکیک ردیف‌های استخراج در تسک‌منیجر',
+        strpos($selfSrc,'s4ServerCpuPercent')!==false
+        &&strpos($selfSrc,'id="runtimeCpuBar"')!==false
+        &&strpos($selfSrc,'pulse_cpu_bar')!==false
+        &&strpos($selfSrc,"{v:'10." . "818'")!==false
+        &&version_compare(APP_VERSION,'10.818','>='));
     $add('10.750','بازدید محصول و محصول نقل‌قول‌شده هر دو پیش از پاسخ از پروفایل حل و از مبدأ تازه می‌شوند',
         s4ChatProductRefreshKind($__convQ750)==='quoted'
         &&s4ChatProductRefreshKind($__convV750)==='view'
@@ -106909,7 +106946,11 @@ app_theme_ob_start();   // v9.94: رنگ‌بندیِ انتخابیِ کارب�
 .runtime-pulse{position:relative!important;display:flex!important;align-items:center!important;justify-content:center!important;grid-template-columns:none!important;gap:0!important;transition:background .22s,border-color .22s,box-shadow .22s}
 .runtime-pulse .runtime-pulse-core,.runtime-pulse .runtime-pulse-ring{position:absolute!important;left:50%!important;top:50%!important;margin:0!important;justify-self:auto!important;transform:translate(-50%,-50%)}
 .runtime-pulse .runtime-pulse-ring{animation-name:runtimePulseCentered!important}
-.runtime-pulse .runtime-pulse-tag{position:absolute;right:3px;bottom:2px;line-height:1;min-width:10px;pointer-events:none}
+.runtime-pulse .runtime-pulse-tag{position:absolute;right:9px;bottom:2px;line-height:1;min-width:10px;pointer-events:none}
+/* v10.818: میلهٔ مصرف CPU سرور در ضلع راست باکس پالس */
+.runtime-cpu-bar{position:absolute;right:2px;top:4px;bottom:4px;width:5px;border-radius:3px;background:#1e293b;border:1px solid #334155;overflow:hidden;display:flex;align-items:flex-end;pointer-events:none}
+.runtime-cpu-fill{width:100%;height:0%;background:#22c55e;transition:height .6s ease,background .3s}
+.runtime-cpu-bar.off{display:none}
 .runtime-pulse.save-pending{background:#78350f!important;border-color:#f59e0b!important;box-shadow:inset 0 0 14px #f59e0b55}
 .runtime-pulse.save-ok{background:#14532d!important;border-color:#22c55e!important;box-shadow:inset 0 0 14px #22c55e55}
 .runtime-pulse.save-error{background:#7f1d1d!important;border-color:#ef4444!important;box-shadow:inset 0 0 14px #ef444466}
@@ -107593,7 +107634,7 @@ html[data-skin="gloss"] .progress-bar{
 <div class="hdr-tools" id="hdrTools">
 <button class="hamburger-btn" id="hamburgerBtn" onclick="toggleSettingsPanel()">☰</button>
 <button class="fullwidth-btn" id="hdrFullBtn" type="button" onclick="toggleFullSettings()" title="تمام عرض کردن منوی تنظیمات" aria-label="تمام عرض کردن منوی تنظیمات">⛶</button>
-<button class="runtime-pulse checking" id="runtimePulse" data-cron-pulse-cursor="<?= (int)cronVisualPulseRead()['latest_id'] ?>" type="button" onclick="s4RuntimeHealthCheck(true)" title="در حال بررسی وضعیت محیط اجرا" aria-label="در حال بررسی وضعیت محیط اجرا"><span class="runtime-pulse-ring" aria-hidden="true"></span><span class="runtime-pulse-core" aria-hidden="true"></span><span class="runtime-pulse-tag" id="runtimePulseTag">…</span></button>
+<button class="runtime-pulse checking" id="runtimePulse" data-cron-pulse-cursor="<?= (int)cronVisualPulseRead()['latest_id'] ?>" type="button" onclick="s4RuntimeHealthCheck(true)" title="در حال بررسی وضعیت محیط اجرا" aria-label="در حال بررسی وضعیت محیط اجرا"><span class="runtime-pulse-ring" aria-hidden="true"></span><span class="runtime-pulse-core" aria-hidden="true"></span><span class="runtime-pulse-tag" id="runtimePulseTag">…</span><span class="runtime-cpu-bar off" id="runtimeCpuBar" aria-hidden="true"><span class="runtime-cpu-fill" id="runtimeCpuFill"></span></span></button>
 <!-- v10.229: انتخاب سریع پروفایل، همیشه در نوار چسبان بالای صفحه -->
 <select class="hdr-profile-select" id="hdrProfileSelect" onchange="selectHeaderProfile(this.value)" title="انتخاب سریع پروفایل" aria-label="انتخاب سریع پروفایل"><option value="">پروفایل...</option></select>
 <button class="tasks-btn" id="tasksBtn" onclick="tmOpen()" title="مدیر وظیفه — کارهای در حال اجرا"><span aria-hidden="true">📋</span><span class="tasks-lbl">مدیر وظیفه</span><span class="tasks-sub" id="tasksSub">کارهای پس‌زمینه</span><span class="tasks-badge" id="tasksBadge">0</span></button>
@@ -109925,6 +109966,15 @@ title="چند درخواست هم‌زمان فرستاده شود (۱ تا ۱۶
 <span>زیرآدرس <span dir="ltr">/admin</span> فعال باشد</span></label>
 <div style="font-size:10px;color:#64748b;line-height:1.7;margin-bottom:10px;padding-right:21px">
 وقتی روشن است، پنل مدیریت روی مسیر <b dir="ltr">/admin</b> (و <span dir="ltr">/scraper4.php/admin</span>) هم در دسترس است؛ با برداشتن این تیک، این زیرآدرس حذف می‌شود.
+</div>
+
+<!-- v10.818: میلهٔ مصرف CPU سرور کنار پالس هدر -->
+<div style="font-size:11px;color:#fbbf24;font-weight:700;margin-bottom:5px">📈 مصرف CPU سرور</div>
+<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#e2e8f0;cursor:pointer;margin-bottom:4px">
+<input type="checkbox" id="pulseCpuBarEnabled" checked onchange="scheduleConnSave();syncPulseCpuBar()" style="width:15px;height:15px">
+<span>میلهٔ مصرف CPU در باکس پالس (هدر صفحه) نمایش داده شود</span></label>
+<div style="font-size:10px;color:#64748b;line-height:1.7;margin-bottom:10px;padding-right:21px">
+درصد مصرف CPU سرور را به‌صورت میله‌ای در ضلع راست باکس پالس بالای صفحه نشان می‌دهد (نمونه‌برداری سبک از خود سیستم، بدون بار محسوس). با برداشتن این تیک، میله پنهان می‌شود و نمونه‌برداری هم انجام نمی‌شود.
 </div>
 
 <!-- v9.93: انتخاب فونتِ کل برنامه -->
@@ -119726,6 +119776,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.818', t:'📈 میلهٔ مصرف CPU سرور در باکس پالس + تفکیک ردیف‌های استخراج در تسک‌منیجر', items:[
+    'در ضلع راست باکس پالسِ هدر بالای صفحه میلهٔ عمودی مصرف CPU سرور اضافه شد (نمونه‌برداری سبک سمت سرور در runtime_health؛ سبز زیر ۶۰٪، نارنجی تا ۸۵٪، قرمز بالاتر). فعال/غیرفعال‌کردن آن در «تنظیمات عمومی» با تیک «میلهٔ مصرف CPU در باکس پالس نمایش داده شود» است (پیش‌فرض روشن؛ خاموش = میله پنهان و بدون نمونه‌برداری).',
+    'تسک‌منیجر: هر استخراج بک‌اند ردیف جدا با نام پروفایل دارد و کارت تجمیعیِ استخراج حذف می‌شود؛ ردیف‌های خطای نهایی و ردیف‌های پایپ‌لاینِ قدیمی‌تر از یک روز دیگر به‌صورت عملیاتِ خیالی نمایش داده نمی‌شوند.'
+  ]},
   {v:'10.817', t:'🟣 گزینهٔ «حداقل محصول قبل از اتمام» برای موتور اسنپ‌شاپ (پیش‌فرض ۴۰۰۰)', items:[
     'در «تنظیمات موتور استخراج اسنپ‌شاپ» فیلد «حداقل محصول قبل از اعلام اتمام استخراج» اضافه شد (پیش‌فرض ۴۰۰۰، ۰ = غیرفعال). تا وقتی این تعداد محصول جمع نشده، سیگنال‌های پایان اسنپ‌شاپ — سقف گزارش‌شدهٔ صفحات، خطای 404 فراتر از سقف و اعلام پایان API — پایان قطعی تلقی نمی‌شوند و استخراج صفحات بعدی را کاوش می‌کند؛ در باکس زنده با «🔎 … کاوش ادامه دارد» مشخص است.',
     'برای جلوگیری از حلقهٔ بی‌نهایت روی دسته‌های کوچک، پس از ۳۰ صفحهٔ کاوشی پیاپی بدون محصول تازه پایان پذیرفته می‌شود. با خاموش‌کردن گزینه (۰) رفتار قبلی دقیقاً حفظ می‌شود.'
@@ -131818,6 +131872,7 @@ function loadConn(){fetch('',{method:'POST',body:new URLSearchParams('action=loa
 function messengerSameToggle(prefix){const same=!!$(prefix+'AllSame')?.checked;['Conversation','Orders','Visits'].forEach(s=>{const el=$(prefix+s+'ChatId');if(el){el.disabled=same;el.style.opacity=same?'.55':'1';}});}
 function applyCn(){window._connHydrated=true;const w=cn.woocommerce||{},b=cn.basalam||{};
 try{const _ape=$('adminPathEnabled');if(_ape){const _v=cn.admin_path_enabled;_ape.checked=!(_v===0||_v==='0'||_v===false||_v==='false');}}catch(e){}
+try{const _pcb=$('pulseCpuBarEnabled');if(_pcb){const _v2=cn.pulse_cpu_bar;_pcb.checked=!(_v2===0||_v2==='0'||_v2===false||_v2==='false');if(typeof syncPulseCpuBar==='function')syncPulseCpuBar();}}catch(e){}
 /* v10.778: hydrate the optional independent storefront without making it
    part of WooCommerce settings or silently enabling it. */
 try{const ss=cn.standalone_storefront||{},put=(id,v)=>{const e=$(id);if(e)e.value=v==null?'':String(v);},check=(id,v)=>{const e=$(id);if(e)e.checked=!!v;};check('s4StandaloneEnabled',ss.enabled);put('s4StandaloneCode',ss.scraper_code||'');put('s4StandaloneBridgeSecret',ss.payment_bridge_secret||'');put('s4StandaloneTitle',ss.shop_title||'فروشگاه آنلاین');put('s4StandaloneSubtitle',ss.shop_subtitle||'');put('s4StandaloneAccent',ss.accent_color||'#ef394e');put('s4StandaloneCurrency',ss.currency_symbol||'تومان');put('s4StandalonePerPage',ss.products_per_page||20);const pa=ss.payment_adapters||{};[['Zarinpal','zarinpal'],['Zibal','zibal'],['Torobpay','torobpay'],['Digipay','digipay']].forEach(([pre,key])=>{const a=pa[key]||{};check('s4Standalone'+pre+'Enabled',a.enabled);put('s4Standalone'+pre+'Url',a.bridge_url||'');put('s4Standalone'+pre+'Secret',a.secret||'');put('s4Standalone'+pre+'Merchant',a.merchant_id||'');put('s4Standalone'+pre+'Api',a.api_key||'');put('s4Standalone'+pre+'Terminal',a.terminal_id||'');});if(typeof s4StandaloneApplyStatus==='function')s4StandaloneApplyStatus();}catch(e){}
@@ -132645,6 +132700,7 @@ fd.append('basalam',JSON.stringify({enabled:1,token:$('bsTk').value.trim(),vendo
 /* v10.778: keep independent storefront settings in one namespaced object. */
 fd.append('standalone_storefront',JSON.stringify(typeof s4StandaloneCollect==='function'?s4StandaloneCollect():{}));
 fd.append('admin_path_enabled',$('adminPathEnabled')?.checked?'1':'0');
+fd.append('pulse_cpu_bar',$('pulseCpuBarEnabled')?.checked?'1':'0');
 
 // v8.06: Save AI settings
 fd.append('ai_net',JSON.stringify(getAiNet()));
@@ -143066,6 +143122,7 @@ function renderSendCard(d){
    نام‌گذاری می‌شود؛ معیار «زنده» پاسخ معتبر خود همین runtime است، نه آنلاین
    بودن مرورگر. کلیک روی چراغ یک بررسی فوری انجام می‌دهد. */
 let s4RuntimeHealthBusy=false,s4RuntimeHealthFailures=0,s4RuntimeHealthLastOk=0,s4RuntimeHealthRequest=0,s4RuntimeHealthAbort=null;
+function syncPulseCpuBar(){try{const c=document.getElementById('pulseCpuBarEnabled'),b=document.getElementById('runtimeCpuBar');if(b)b.classList.toggle('off',!!(c&&!c.checked));}catch(e){}}
 async function s4RuntimeHealthCheck(force=false){
   const el=document.getElementById('runtimePulse'),tag=document.getElementById('runtimePulseTag');if(!el)return;
   if(s4RuntimeHealthBusy){if(!force)return;try{if(s4RuntimeHealthAbort)s4RuntimeHealthAbort.abort();}catch(_e){}}
@@ -143081,6 +143138,7 @@ async function s4RuntimeHealthCheck(force=false){
     s4RuntimeHealthFailures=0;s4RuntimeHealthLastOk=Date.now();
     el.classList.remove('checking','offline');el.classList.add('online');el.dataset.checked=String(s4RuntimeHealthLastOk);if(tag)tag.textContent=short;
     el.title='● '+kind+' زنده است · PHP v'+String(d.version)+' پاسخ می‌دهد';el.setAttribute('aria-label',kind+' زنده است');
+    try{const cb=document.getElementById('runtimeCpuBar'),cf=document.getElementById('runtimeCpuFill');if(cb&&cf){const cpu=d&&d.cpu?d.cpu:null;const on=document.getElementById('pulseCpuBarEnabled');const barOn=!on||on.checked;if(cpu&&typeof cpu.percent==='number'&&barOn){cb.classList.remove('off');const p=Math.max(0,Math.min(100,cpu.percent));cf.style.height=p+'%';cf.style.background=p>=85?'#ef4444':(p>=60?'#f59e0b':'#22c55e');cb.title='مصرف CPU سرور: '+Math.round(p)+'٪';}else if(!barOn){cb.classList.add('off');}else{cf.style.height='0%';}}}catch(e){}
   }catch(e){
     if(request!==s4RuntimeHealthRequest)return;
     s4RuntimeHealthFailures++;

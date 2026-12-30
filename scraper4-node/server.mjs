@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.817).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.818).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -46,7 +46,7 @@ import { createServer as createHttpServer, request as httpRequest } from 'node:h
 import { request as httpsRequest } from 'node:https';
 import { readFile, stat } from 'node:fs/promises';
 import { copyFileSync, existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { cpus as osCpus, homedir, loadavg as osLoadavg, tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -89,7 +89,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.817';
+export const LEGACY_VERSION = '10.818';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 
 // ------------------------------------------------------------ v10.804
@@ -409,6 +409,41 @@ const COMPAT_ROUTES = {
 
 // Stage-2 GET endpoints the preserved UI polls while loading/idling.
 // Returns true when the request was handled.
+// v10.818: cheap server-CPU sampler for the header pulse bar. System
+// percent is computed from os.cpus() deltas between calls (the pulse
+// polls every 15s); process percent from process.cpuUsage(). No timers,
+// no background work — sampling happens only inside runtime_health.
+let _cpuSample = null;
+let _cpuCache = { percent: 0, process_percent: 0 };
+function serverCpuSample() {
+  try {
+    const list = osCpus();
+    let idle = 0; let total = 0;
+    for (const c of list) {
+      const t = c.times || {};
+      idle += t.idle || 0;
+      total += (t.user || 0) + (t.nice || 0) + (t.sys || 0) + (t.idle || 0) + (t.irq || 0);
+    }
+    const pu = process.cpuUsage();
+    const proc = (pu.user || 0) + (pu.system || 0);
+    const now = Date.now();
+    if (_cpuSample && now - _cpuSample.t >= 400) {
+      const dt = now - _cpuSample.t;
+      const dTotal = total - _cpuSample.total;
+      const dIdle = idle - _cpuSample.idle;
+      if (dTotal > 0) _cpuCache.percent = Math.round(Math.max(0, Math.min(100, (1 - dIdle / dTotal) * 100)) * 10) / 10;
+      _cpuCache.process_percent = Math.round(Math.max(0, Math.min(100, (proc - _cpuSample.proc) / (10 * dt))) * 10) / 10;
+    }
+    _cpuSample = { t: now, idle, total, proc };
+    return {
+      percent: _cpuCache.percent,
+      process_percent: _cpuCache.process_percent,
+      cores: list.length,
+      load1: Math.round((osLoadavg()[0] || 0) * 100) / 100,
+    };
+  } catch { return { percent: 0, process_percent: 0, cores: 1, load1: 0 }; }
+}
+
 async function handleStage2Get(store, q, res, extract) {
   const disk = await diskMeta();
   if (q.has('load_profile')) {
@@ -416,13 +451,21 @@ async function handleStage2Get(store, q, res, extract) {
     return true;
   }
   if (q.has('runtime_health')) {
-    sendJson(res, 200, {
+    const rhOut = {
       ...getRuntimeHealth(LEGACY_VERSION),
       data_dir: store._dataDirInfo?.dir || store.dataDir || DATA_DIR_STATE.dir,
       data_source: store._dataDirInfo?.source || DATA_DIR_STATE.source,
       data_writable: Boolean(store._dataDirInfo?.writable),
       last_write_error: store._lastWriteError || null,
-    });
+    };
+    // v10.818: pulse CPU bar data — only sampled while the general
+    // settings toggle is on (default on; explicit 0/false disables).
+    try {
+      const cnRh = await store.loadConnections().catch(() => ({}));
+      const vRh = cnRh && typeof cnRh === 'object' ? cnRh.pulse_cpu_bar : undefined;
+      if (!(vRh === 0 || vRh === '0' || vRh === false || vRh === 'false')) rhOut.cpu = serverCpuSample();
+    } catch { /* ignore */ }
+    sendJson(res, 200, rhOut);
     return true;
   }
   if (q.has('code_update_status')) {
