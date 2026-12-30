@@ -7,7 +7,7 @@
 error_reporting(E_ALL & ~E_NOTICE & ~E_WARNING & ~E_DEPRECATED);
 ini_set('display_errors', '0');
 @set_time_limit(300);
-define('WCP_VERSION', '2.9.0');
+define('WCP_VERSION', '2.9.1');
 function wcp_is_dir_writable(string $dir): bool {
     if (!is_dir($dir)) {
         if (!@mkdir($dir, 0777, true) && !is_dir($dir)) return false;
@@ -27,6 +27,38 @@ function wcp_is_dir_writable(string $dir): bool {
         return true;
     }
     return @is_writable($dir);
+}
+/**
+ * v2.9.1: recursively make a tree writable — dirs 0777, files 0666
+ * (executables keep their x bit at 0777). Symlinks are never followed.
+ * Project folders that arrive read-only (zip/tar modes, foreign
+ * ownership, 0700 storage roots) made apps unable to persist their
+ * state files, so profiles/queues kept "disappearing". Failures are
+ * counted, not fatal (mixed ownership trees are common on shared hosts).
+ */
+function wcp_make_tree_writable(string $dir, int $maxEntries = 50000): array {
+    $res = ['dirs'=>0,'files'=>0,'failed'=>0,'skipped_links'=>0,'capped'=>false];
+    if (!is_dir($dir) || is_link($dir)) { $res['failed']++; return $res; }
+    $stack = [$dir]; $seen = 0;
+    while ($stack) {
+        $d = array_pop($stack);
+        if (@chmod($d, 0777)) $res['dirs']++; else $res['failed']++;
+        $items = @scandir($d);
+        if (!is_array($items)) { $res['failed']++; continue; }
+        foreach ($items as $it) {
+            if ($it === '.' || $it === '..') continue;
+            if (++$seen > $maxEntries) { $res['capped'] = true; break 2; }
+            $path = $d . '/' . $it;
+            if (is_link($path)) { $res['skipped_links']++; continue; }
+            if (is_dir($path)) { $stack[] = $path; continue; }
+            if (is_file($path)) {
+                $mode = @fileperms($path);
+                $target = ($mode !== false && ($mode & 0111)) ? 0777 : 0666;
+                if (@chmod($path, $target)) $res['files']++; else $res['failed']++;
+            }
+        }
+    }
+    return $res;
 }
 function wcp_put_contents(string $path, string $content, bool $lock = false, int $flags = 0): bool {
     if (substr($path, -3) === '.sh' || substr($path, -4) === '.env' || substr($path, -5) === '.json' || substr($path, -4) === '.txt') {
@@ -1298,6 +1330,12 @@ function proj_perform_deploy(array $p, ?string &$commitOut = null): array {
         }
     }
 
+    // v2.9.1: freshly copied trees can arrive read-only (tar/zip modes,
+    // foreign ownership) — make the whole deploy tree writable so the
+    // app can persist its state files (profiles, queues, uploads).
+    $permFix = wcp_make_tree_writable($dest);
+    cli_log('[perms] writable tree fixed: ' . json_encode($permFix));
+
     // Build .env text
     $finalEnv = $shouldPreserve ? $existingEnv : [];
     if (!empty($p['port'])) {
@@ -2029,7 +2067,7 @@ function handle_api() {
     case 'fs.unzip':
         $z=safe_path((string)$in['zip']);$dest=safe_new_path((string)$in['dest']);if(!class_exists('ZipArchive'))jout(false,null,'Install the PHP zip extension for checked ZIP extraction');$zip=new ZipArchive();if($zip->open($z)!==true)jout(false,null,'Cannot open ZIP');
         for($i=0;$i<$zip->numFiles;$i++){$name=str_replace('\\','/',$zip->getNameIndex($i));$ops=0;$attr=0;$zip->getExternalAttributesIndex($i,$ops,$attr);if($name===''||$name[0]==='/'||preg_match('~(^|/)\.\.(/|$)|^[a-zA-Z]:~',$name)||(($attr>>16)&0170000)===0120000)throw new RuntimeException('Unsafe ZIP entry');$target=norm_path($dest.'/'.$name);$parent=$target;while(!file_exists($parent)&&dirname($parent)!==$parent)$parent=dirname($parent);if(is_link($parent)||is_link($target))throw new RuntimeException('ZIP target contains a symlink');}
-        if(!is_dir($dest))mkdir($dest,0755,true);$ok=$zip->extractTo($dest);$zip->close();jout($ok,['dest'=>$dest],$ok?null:'Extraction failed');
+        if(!is_dir($dest))mkdir($dest,0755,true);$ok=$zip->extractTo($dest);$zip->close();$permFix=$ok?wcp_make_tree_writable($dest):null;jout($ok,['dest'=>$dest,'perms'=>$permFix],$ok?null:'Extraction failed');
     case 'fs.search': jout(true,['results'=>fs_search((string)$in['path'],(string)$in['q'],!empty($in['content']))]);
     case 'fs.du':
         $p=safe_path((string)$in['path']);preg_match('/^(\d+)/',trim(sh_ok('du -sb -- '.esc($p))),$m);jout(true,['bytes'=>(int)($m[1]??0),'path'=>$p]);
@@ -2107,6 +2145,11 @@ function handle_api() {
         $path=proj_managed_path((string)($in['name']??($old['name']??'project')),$id?:wcp_random(5));if(file_exists($path)||is_link($path))jout(false,null,'Managed destination already exists; refusing to reuse it.');jout(true,['path'=>$path]);
     case 'proj.preflight':
         $p=proj_find(proj_all(),(string)($in['id']??''));if(!$p)jout(false,null,'Project not found');jout(true,proj_preflight($p));
+    case 'proj.fix_perms':
+        $p=proj_find(proj_all(),(string)($in['id']??''));if(!$p)jout(false,null,'Project not found');
+        $fp=trim((string)($p['deploy_path']??''));if($fp==='')$fp=proj_resolve_deploy_path($p);
+        if(!is_dir($fp))jout(false,null,'Project folder does not exist: '.$fp);
+        jout(true,['path'=>$fp,'perms'=>wcp_make_tree_writable($fp)]);
     case 'proj.deploy':
         $p=proj_find(proj_all(),(string)$in['id']);if(!$p)jout(false,null,'Project not found');$job=job_create('deploy','دیپلوی: '.$p['name'],['project_id'=>$p['id']]);job_start($job);jout(true,['job'=>$job['id']]);
     case 'proj.service':
@@ -5430,6 +5473,7 @@ async function renderProj(){try{projectList=(await api('proj.list')).projects;co
         <button class="btn sm" data-restart="${p.id}" title="راه‌اندازی مجدد سرویس">🔄 ری‌استارت</button>
       `:''}
       <button class="btn pri sm" data-deploy="${p.id}" title="دانلود آخرین کدها، نصب پکیج‌ها و اجرای بیلد">🚀 نصب و بیلد</button>
+      <button class="btn sm" data-fix-perms="${p.id}" title="همهٔ پوشه‌ها و فایل‌های این پروژه را قابل‌نوشتن می‌کند (رفع مشکل پریدن پروفایل‌ها و داده‌ها)">🔧 تعمیر دسترسی‌ها</button>
       ${p.service?`
         <button class="btn sm" data-log="${esc(p.service.job)}" title="مشاهده لاگ‌های خروجی کنسول">📜 لاگ زنده</button>
         <button class="btn sm" data-copylog="${esc(p.service.job)}" title="کپی سریع کل لاگ">📋 کپی لاگ</button>
@@ -5455,7 +5499,7 @@ async function renderProj(){try{projectList=(await api('proj.list')).projects;co
     finally{cronBtn.disabled=false;cronBtn.textContent='⏰ دیده‌بان کران‌جاب (۱ دقیقه‌ای)';}
   };$('#padd').onclick=()=>projectDlg(null);$('#preset-new').onclick=()=>projectDlg(presetProject($('#project-preset').value));$('#project-filter').oninput=e=>v.querySelectorAll('.project-card').forEach(c=>c.classList.toggle('hide',!c.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase())));actions(v,'data-check',projectPreflight);
  actions(v,'data-toggle-update',async id=>{try{const d=await api('proj.toggle_auto_update',{id});if(d.auto_update){if(d.poll?.triggered?.length>0){toast(`🚀 به‌روزرسانی خودکار فعال شد؛ کامیت جدید (${d.poll.triggered[0].remote_commit}) در حال نصب است.`,'ok');openJob(d.poll.triggered[0].job_id,'دیپلوی خودکار');}else{toast('به‌روزرسانی خودکار با موفقیت فعال شد (بررسی منظم برنچ)','ok');}}else{toast('به‌روزرسانی خودکار غیرفعال شد','warn');}renderProj();}catch(e){toast(e.message,'err')}});
- actions(v,'data-check-update',async id=>{try{toast('در حال بررسی مخزن گیت‌هاب...','acc');const d=await api('proj.check_update',{id});if(d.has_update){if(await confirmDlg(`نسخه جدید (${d.remote_commit}) در شاخه ${d.branch} یافت شد (نسخه فعلی: ${d.local_commit}). هم‌اکنون نصب شود؟`)){const dep=await api('proj.deploy',{id});openJob(dep.job,'دیپلوی و به‌روزرسانی پروژه');}}else{toast(`پروژه با شاخه ${d.branch} (کامیت ${d.remote_commit||d.local_commit}) کاملاً به‌روز است`,'ok');}}catch(e){toast(e.message,'err')}});actions(v,'data-export',id=>projectExport(projectList.find(p=>p.id===id)));$('#pref').onclick=renderProj;if($('#proj-ports-btn'))$('#proj-ports-btn').onclick=openPortsSheet;actions(v,'data-deploy',async id=>{if(!await confirmDlg('فایل‌های پروژه به‌روزرسانی شوند؟ از داده‌ها بکاپ داشته باشید.'))return;const d=await api('proj.deploy',{id});openJob(d.job,'دیپلوی پروژه')});for(const action of ['start','stop','restart'])actions(v,'data-'+action,async id=>{const d=await api('proj.service',{id,action});renderProj();if(d?.job)openJob(d.job,'سرویس')});actions(v,'data-log',id=>openJob(id,'لاگ سرویس'));actions(v,'data-copylog',async jid=>{try{toast('در حال دریافت لاگ...','acc');const d=await api('jobs.log',{id:jid,offset:0});const txt=d.b64?decode(d.b64):'';await copyText(txt,'لاگ سرویس پروژه با موفقیت کپی شد');}catch(e){toast(e.message,'err')}});actions(v,'data-edit',id=>projectDlg(projectList.find(p=>p.id===id)));actions(v,'data-files',id=>{switchTab('files');navFm(projectList.find(p=>p.id===id).deploy_path)});actions(v,'data-del',async id=>{if(await confirmDlg('پروفایل حذف و سرویس آن متوقف شود؟ فایل‌ها باقی می‌مانند.')){await api('proj.delete',{id});renderProj()}})}catch(e){toast(e.message,'err')}}
+ actions(v,'data-check-update',async id=>{try{toast('در حال بررسی مخزن گیت‌هاب...','acc');const d=await api('proj.check_update',{id});if(d.has_update){if(await confirmDlg(`نسخه جدید (${d.remote_commit}) در شاخه ${d.branch} یافت شد (نسخه فعلی: ${d.local_commit}). هم‌اکنون نصب شود؟`)){const dep=await api('proj.deploy',{id});openJob(dep.job,'دیپلوی و به‌روزرسانی پروژه');}}else{toast(`پروژه با شاخه ${d.branch} (کامیت ${d.remote_commit||d.local_commit}) کاملاً به‌روز است`,'ok');}}catch(e){toast(e.message,'err')}});actions(v,'data-export',id=>projectExport(projectList.find(p=>p.id===id)));$('#pref').onclick=renderProj;if($('#proj-ports-btn'))$('#proj-ports-btn').onclick=openPortsSheet;actions(v,'data-deploy',async id=>{if(!await confirmDlg('فایل‌های پروژه به‌روزرسانی شوند؟ از داده‌ها بکاپ داشته باشید.'))return;const d=await api('proj.deploy',{id});openJob(d.job,'دیپلوی پروژه')});for(const action of ['start','stop','restart'])actions(v,'data-'+action,async id=>{const d=await api('proj.service',{id,action});renderProj();if(d?.job)openJob(d.job,'سرویس')});actions(v,'data-log',id=>openJob(id,'لاگ سرویس'));actions(v,'data-copylog',async jid=>{try{toast('در حال دریافت لاگ...','acc');const d=await api('jobs.log',{id:jid,offset:0});const txt=d.b64?decode(d.b64):'';await copyText(txt,'لاگ سرویس پروژه با موفقیت کپی شد');}catch(e){toast(e.message,'err')}});actions(v,'data-edit',id=>projectDlg(projectList.find(p=>p.id===id)));actions(v,'data-fix-perms',async id=>{try{const d=await api('proj.fix_perms',{id});const q=d.perms||{};toast('دسترسی‌ها اصلاح شد: '+String(q.dirs||0)+' پوشه، '+String(q.files||0)+' فایل'+((q.failed||0)?(' · '+String(q.failed)+' ناموفق (مالکیت متفاوت؟ با اسکریپت fix-permissions.php و sudo اجرا کنید)'):''),'ok')}catch(e){toast(e.message,'err')}});actions(v,'data-files',id=>{switchTab('files');navFm(projectList.find(p=>p.id===id).deploy_path)});actions(v,'data-del',async id=>{if(await confirmDlg('پروفایل حذف و سرویس آن متوقف شود؟ فایل‌ها باقی می‌مانند.')){await api('proj.delete',{id});renderProj()}})}catch(e){toast(e.message,'err')}}
 // Import is data-only: it never saves, deploys, evaluates, or starts commands.
 const PROJECT_JSON_MAX_BYTES=256*1024;
 function parseProjectJson(text){
