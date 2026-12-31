@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.823';
+const APP_VERSION = '10.824';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -57612,6 +57612,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.824','آپدیت درجا در نسخهٔ نود با git برای نصب‌های کلون‌شده (هلپر)',
+        strpos($selfSrc,"{v:'10." . "824'")!==false
+        &&version_compare(APP_VERSION,'10.824','>='));
     $add('10.823','رفع فعال‌نشدن تیک «ادامهٔ همهٔ خودکار» در تسک منیجر نود',
         strpos($selfSrc,'tasks_auto_resume_toggle')!==false
         &&strpos($selfSrc,"{v:'10." . "823'")!==false
@@ -119824,6 +119827,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.824', t:'🔄 آپدیت درجا در نسخهٔ نود از روی گیت (نصب‌های هلپر)', items:[
+'علت خطای «deploy.php کنار برنامه نیست»: در نود، نصب‌کنندهٔ داخلی عمداً غیرفعال بود و چکِ وجود deploy.php هم اشتباهاً روی پوشهٔ دیتا انجام می‌شد.',
+'رفع: اگر نصب کلون گیت باشد (مثل نصب با install-helper.sh)، دکمهٔ نصب برنچ را از گیت fetch و checkout می‌کند؛ فایل‌های دیتا دست نمی‌خورند و پردازه برای اجرای نسخهٔ جدید ری‌استارت می‌شود. درخت کاری کثیف آپدیت را لغو می‌کند.',
+]},
   {v:'10.823', t:'🐞 رفع فعال‌نشدن تیک «ادامهٔ همهٔ خودکار» در تسک منیجر', items:[
 'علت: در نسخهٔ نود، هندلر تاگلِ «ادامهٔ همهٔ خودکار» فقط در مسیر GET تعریف شده بود و درخواست POST رابط که مقدار enabled را در بدنه می‌فرستد به آن نمی‌رسید؛ پس هر کلیک، false ذخیره می‌کرد و تیک با پول بعدی برمی‌گشت.',
 'رفع: شاخهٔ tasks_auto_resume_toggle به هندلر POST نود اضافه شد؛ enabled از بدنه یا کوئری خوانده می‌شود و نتیجهٔ واقعی ذخیره به رابط برمی‌گردد. مسیر PHP از قبل درست بود.',

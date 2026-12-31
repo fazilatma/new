@@ -7,7 +7,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { inflateSync, deflateSync } from 'node:zlib';
 import { existsSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFile as execFileCb } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fetchHtml, fetchHtmlRenderHealth, fetchHtmlSmart, renderCfg, snapApixNormalizeCfg, snapApixSetConfig, snapApixStateSnapshot } from './fetch.mjs';
 import { normalizeInputUrl } from './compat/urls.mjs';
 import { buildPageUrlCustom } from './compat/pagination.mjs';
@@ -30,8 +33,40 @@ import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORT
 import { wpSiteConfig, wpSiteStatus, wpRestAuthOptions, wpListPlugins, wpInstallFromOrg, wpSetPluginStatus, wpDeletePlugin, wpInstallPluginZip, wpOrgSearch, isValidPluginSlug, sanitizePluginPath, isZipBuffer, wpErrorFa, wpZipErrorFa } from './wpPlugins.mjs';
 import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.823';
+const LEGACY_VERSION = '10.824';
 const VC_FILE = '.versioncheck.json';
+// v10.824: app root (where server.mjs lives) + git-checkout detection for
+// the in-place Node updater. This module sits in <appRoot>/src/.
+const APP_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+function vcGitRoot() {
+  for (const cand of [dirname(APP_ROOT), APP_ROOT]) {
+    try { if (existsSync(join(cand, '.git'))) return cand; } catch { /* ignore */ }
+  }
+  return '';
+}
+const execFileAsync = promisify(execFileCb);
+async function vcGit(cwd, args, timeoutMs = 120000) {
+  const r = await execFileAsync('git', ['-c', 'safe.directory=*', ...args], {
+    cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
+  });
+  return { stdout: String(r.stdout || ''), stderr: String(r.stderr || '') };
+}
+async function vcReadVersionAfterUpdate(gitRoot) {
+  const tries = [
+    join(gitRoot, 'scraper4-node', 'src', 'extract.mjs'),
+    join(gitRoot, 'scraper4.php'),
+    join(APP_ROOT, 'src', 'extract.mjs'),
+  ];
+  for (const p of tries) {
+    try {
+      const txt = await readFile(p, 'utf8');
+      const m = txt.match(/(?:APP_VERSION|LEGACY_VERSION)\s*=\s*'([^']+)'/);
+      if (m) return m[1];
+    } catch { /* try next */ }
+  }
+  return '';
+}
+let vcUpdateInFlight = false;
 const BACKUP_CFG_FILE = '.backup-config.json';
 const BACKUP_LOG_FILE = '.backup-log.json';
 const BACKUP_DIR = '_backups';
@@ -109,10 +144,16 @@ async function writeTextAtomic(store, name, text, mode = null) {
   return target;
 }
 function serverFilePath(store) {
-  const a = join(store.dataDir, 'server.mjs');
-  if (existsSync(a)) return a;
-  const b = join(store.dataDir, '..', 'server.mjs');
-  return b;
+  // v10.824: also look next to the running code — with a stable S4_DATA_DIR
+  // outside the checkout (install-helper), dataDir-only guesses miss
+  // server.mjs and the version-check local id/size came out empty.
+  const cands = [
+    join(store.dataDir, 'server.mjs'),
+    join(APP_ROOT, 'server.mjs'),
+    join(store.dataDir, '..', 'server.mjs'),
+  ];
+  for (const c of cands) if (existsSync(c)) return c;
+  return join(APP_ROOT, 'server.mjs');
 }
 async function serverFileMeta(store) {
   const p = serverFilePath(store);
@@ -291,7 +332,7 @@ async function vcPublicSettings(store, cfg) {
   out.deploy_token = '';
   out.has_gh_token = String(cfg.github_token || '') !== '';
   out.has_dep_token = String(cfg.deploy_token || '') !== '';
-  out.deploy_present = existsSync(join(store.dataDir, basename(String(cfg.deploy_file || 'deploy.php'))));
+  out.deploy_present = existsSync(join(APP_ROOT, basename(String(cfg.deploy_file || 'deploy.php'))));
   out.self_name = basename(meta.path);
   out.local_id = meta.sha.slice(0, 8);
   out.local_size = meta.size;
@@ -2754,7 +2795,7 @@ async function handleVcCheck(store, q, res) {
     branches: probe.rows,
     branch_errors: probe.errors,
     path: cfg.path,
-    deploy_ready: String(cfg.deploy_token || '') !== '' && existsSync(join(store.dataDir, basename(String(cfg.deploy_file || 'deploy.php')))),
+    deploy_ready: String(cfg.deploy_token || '') !== '' && existsSync(join(APP_ROOT, basename(String(cfg.deploy_file || 'deploy.php')))),
     deploy_file: basename(String(cfg.deploy_file || 'deploy.php')),
   };
   if (probe.tokenRejected) out.token_rejected = true;
@@ -2811,15 +2852,23 @@ async function handleVcFiles(store, q, fields, res) {
 async function handleVcDeployInfo(store, res) {
   const cfg = await vcLoad(store);
   const file = basename(String(cfg.deploy_file || 'deploy.php'));
-  const present = existsSync(join(store.dataDir, file));
+  // v10.824: PHP checks __DIR__ (next to scraper4.php); Node must check the
+  // app root, not the (possibly external) data dir.
+  const present = existsSync(join(APP_ROOT, file));
+  const gitRoot = vcGitRoot();
   const out = {
     ok: present,
     file,
     token: String(cfg.deploy_token || ''),
     nonce: '',
     can_self_update: String(cfg.deploy_token || '') !== '',
+    git_update: gitRoot !== '',
   };
-  if (!present) out.error = `فایل ${file} کنار برنامه نیست`;
+  if (!present) {
+    out.error = gitRoot !== ''
+      ? 'این نصب deploy.php ندارد؛ رمز نصب‌کننده را در تنظیمات وارد کنید تا آپدیت داخلی از روی گیت انجام شود'
+      : `فایل ${file} کنار برنامه نیست`;
+  }
   return sendJson(res, out);
 }
 async function handleVcSettings(store, q, fields, res) {
@@ -2882,6 +2931,65 @@ async function handleCodeUpdate(store, q, fields, res, req) {
   if (requested !== '' && !vcIsAllowedUpdateBranch(requested, allowed)) {
     return sendJson(res, { ok: false, http: 403, error: 'branch_not_configured' }, 403);
   }
+
+  // v10.824: real in-place update for git-checkout installs (e.g. installed
+  // by install-helper.sh, which clones with git): fetch the branch,
+  // fast-forward the checkout, then exit so the supervisor (systemd
+  // Restart=always / WebConsole watchdog) restarts us on the new code.
+  // Untracked files — and with S4_DATA_DIR, ALL runtime data outside the
+  // checkout — are never touched; a dirty tracked tree aborts cleanly
+  // instead of discarding local edits.
+  const gitRoot = vcGitRoot();
+  if (gitRoot) {
+    if (vcUpdateInFlight) {
+      return sendJson(res, { ok: false, http: 409, error: 'update_in_progress' }, 409);
+    }
+    const branch = requested || String(cfg.branch || allowed[0] || '').trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) || branch.includes('..')) {
+      return sendJson(res, { ok: false, http: 400, error: 'invalid_branch' }, 400);
+    }
+    vcUpdateInFlight = true;
+    try {
+      const dirty = (await vcGit(gitRoot, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim();
+      if (dirty) {
+        return sendJson(res, {
+          ok: false, http: 409, error: 'git_worktree_dirty',
+          detail: 'درخت کاری گیت تغییرات محلیِ ردیابی‌شده دارد؛ برای از دست نرفتن ویرایش‌ها آپدیت لغو شد:\n' + dirty.slice(0, 400),
+        }, 409);
+      }
+      await vcGit(gitRoot, ['fetch', '--depth', '1', 'origin', branch]);
+      const newSha = (await vcGit(gitRoot, ['rev-parse', 'FETCH_HEAD'])).stdout.trim();
+      const curSha = (await vcGit(gitRoot, ['rev-parse', 'HEAD'])).stdout.trim();
+      if (newSha !== '' && newSha === curSha) {
+        return sendJson(res, {
+          ok: true, updated: false, same: true, version: LEGACY_VERSION,
+          branch, restart_required: false, sha: newSha.slice(0, 12),
+        });
+      }
+      await vcGit(gitRoot, ['checkout', '-B', branch, 'FETCH_HEAD']);
+      if (!existsSync(join(APP_ROOT, 'server.mjs'))) {
+        return sendJson(res, { ok: false, http: 500, error: 'git_update_failed', detail: 'server.mjs پس از آپدیت پیدا نشد؛ آپدیت ناقص است و باید دستی بررسی شود' }, 500);
+      }
+      const newVersion = await vcReadVersionAfterUpdate(gitRoot);
+      const sent = sendJson(res, {
+        ok: true, updated: true, changed: true,
+        version: LEGACY_VERSION, to_version: newVersion,
+        branch, sha: newSha.slice(0, 12), from_sha: curSha.slice(0, 12),
+        restart_required: true,
+        detail: 'کد از گیت به‌روز شد و این پردازه برای اجرای نسخهٔ جدید ری‌استارت می‌شود؛ اگر سرویس با systemd یا نگهبان وب‌کنسول اجرا شده باشد خودکار بالا می‌آید، وگرنه دوباره اجرا کنید.',
+      });
+      setTimeout(() => process.exit(0), 700);
+      return sent;
+    } catch (e) {
+      const detail = String(e?.stderr || e?.stdout || e?.message || e).slice(0, 600);
+      return sendJson(res, { ok: false, http: 502, error: 'git_update_failed', detail }, 502);
+    } finally {
+      vcUpdateInFlight = false;
+    }
+  }
+
+  // No git checkout (zip/tar install): keep the metadata probe so the UI
+  // can still show how far behind it is, then guide to a git-based update.
   const probeCfg = { ...cfg, branches: requested ? [requested] : allowed };
   const probe = await vcProbeBranches(probeCfg);
   const picked = requested ? (probe.rows[0] || null) : vcPickTargetBranch(cfg, probe.rows);
@@ -2897,11 +3005,12 @@ async function handleCodeUpdate(store, q, fields, res, req) {
   }
   return sendJson(res, {
     ok: false, http: 422, error: 'node_self_update_unavailable',
-    detail: 'در نسخهٔ Node، به‌روزرسانیِ درجا با فایل PHP انجام نمی‌شود؛ کد را از گیت‌هاب روی سرور به‌روزرسانی کنید (git pull / deploy).',
+    detail: 'این نصب کلون گیت نیست؛ آپدیت درجا ممکن نیست. با install-helper.sh (کلون گیت) نصب کنید یا روی سرور git pull بگیرید.',
     branch: picked.branch,
     remote_sha: String(picked.sha || '').slice(0, 12),
   }, 422);
 }
+
 async function phpRuntimeApply(store, fields, req) {
   const cfg = await vcLoad(store);
   const expected = String(cfg.deploy_token || '').trim();
