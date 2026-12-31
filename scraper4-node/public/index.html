@@ -13392,7 +13392,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.822';
+const S4_LOADED_VERSION='10.823';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13465,6 +13465,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.823', t:'🐞 رفع فعال‌نشدن تیک «ادامهٔ همهٔ خودکار» در تسک منیجر', items:[
+'علت: در نسخهٔ نود، هندلر تاگلِ «ادامهٔ همهٔ خودکار» فقط در مسیر GET تعریف شده بود و درخواست POST رابط که مقدار enabled را در بدنه می‌فرستد به آن نمی‌رسید؛ پس هر کلیک، false ذخیره می‌کرد و تیک با پول بعدی برمی‌گشت.',
+'رفع: شاخهٔ tasks_auto_resume_toggle به هندلر POST نود اضافه شد؛ enabled از بدنه یا کوئری خوانده می‌شود و نتیجهٔ واقعی ذخیره به رابط برمی‌گردد. مسیر PHP از قبل درست بود.',
+]},
 {v:'10.822', t:'🛣️ مهاجرت لین‌های ۲ تا ۴ ارسال باسلام به نود', items:[
 'لین ۲ (ارسال با جزئیات) در نود کامل شد: دکمهٔ ارسال با profile_lane صف می‌سازد، لین ۱ فقط عکس فهرست را می‌فرستد (حذف جزئیات هنگام صف‌سازی) و ردیف‌های لین ۲ برچسب with_details و خلاصهٔ پوشش جزئیات دارند.',
 'لین ۳ (ارسال سریع/فوری) و لین ۴ (برابر‌سازی) در صف‌ساز نود نشستند؛ برابر‌سازی سلول از جدول شروع حالا واقعاً وارد لین ۴ می‌شود و گزارش‌های استعلام لین ۳ در وضعیت صف نمایش داده می‌شوند.',

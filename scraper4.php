@@ -423,7 +423,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.822';
+const APP_VERSION = '10.823';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -57612,6 +57612,10 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.823','رفع فعال‌نشدن تیک «ادامهٔ همهٔ خودکار» در تسک منیجر نود',
+        strpos($selfSrc,'tasks_auto_resume_toggle')!==false
+        &&strpos($selfSrc,"{v:'10." . "823'")!==false
+        &&version_compare(APP_VERSION,'10.823','>='));
     $add('10.822','مهاجرت لین‌های ۲ تا ۴ ارسال باسلام (با جزئیات/فوری/برابر‌سازی) به نود',
         strpos($selfSrc,'function bslQueueProductsForLane')!==false
         &&strpos($selfSrc,'function bslPeriodicBalancedLane')!==false
@@ -119820,6 +119824,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.823', t:'🐞 رفع فعال‌نشدن تیک «ادامهٔ همهٔ خودکار» در تسک منیجر', items:[
+'علت: در نسخهٔ نود، هندلر تاگلِ «ادامهٔ همهٔ خودکار» فقط در مسیر GET تعریف شده بود و درخواست POST رابط که مقدار enabled را در بدنه می‌فرستد به آن نمی‌رسید؛ پس هر کلیک، false ذخیره می‌کرد و تیک با پول بعدی برمی‌گشت.',
+'رفع: شاخهٔ tasks_auto_resume_toggle به هندلر POST نود اضافه شد؛ enabled از بدنه یا کوئری خوانده می‌شود و نتیجهٔ واقعی ذخیره به رابط برمی‌گردد. مسیر PHP از قبل درست بود.',
+]},
   {v:'10.822', t:'🛣️ مهاجرت لین‌های ۲ تا ۴ ارسال باسلام به نود', items:[
 'لین ۲ (ارسال با جزئیات) در نود کامل شد: دکمهٔ ارسال با profile_lane صف می‌سازد، لین ۱ فقط عکس فهرست را می‌فرستد (حذف جزئیات هنگام صف‌سازی) و ردیف‌های لین ۲ برچسب with_details و خلاصهٔ پوشش جزئیات دارند.',
 'لین ۳ (ارسال سریع/فوری) و لین ۴ (برابر‌سازی) در صف‌ساز نود نشستند؛ برابر‌سازی سلول از جدول شروع حالا واقعاً وارد لین ۴ می‌شود و گزارش‌های استعلام لین ۳ در وضعیت صف نمایش داده می‌شوند.',

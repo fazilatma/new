@@ -57,7 +57,7 @@ import { parseHtml, queryAllCss, queryFirstCss, queryInside, queryInsideFirst, t
 import { notifPrereq } from './notify.mjs';
 import { extractPrice } from './compat/text.mjs';
 
-export const LEGACY_VERSION = '10.822.0';
+export const LEGACY_VERSION = '10.823.0';
 const DEDUP_PROGRESS_FILE = 'dedup_progress.json';
 const DEDUP_RESULT_FILE = 'dedup_result.json';
 const DEDUP_STOP_FILE = 'dedup_stop.json';
@@ -4448,12 +4448,13 @@ export async function handleAiGet(svc, notifier, q, res) {
     }
     if (has(q, 'tasks_auto_resume_toggle')) {
       const on = truthy(getParam(q, null, 'on')) || truthy(getParam(q, null, 'enabled'));
+      let saved = false;
       await store.withLock('connections.json', async () => {
         const cn = await store.loadConnections().catch(() => ({}));
         cn.auto_resume_all_cron = !!on;
-        await store.saveConnections(cn).catch(() => {});
+        saved = await store.saveConnections(cn).then(() => true).catch(() => false);
       });
-      return sendJson(res, { ok: true, auto_resume_all_enabled: !!on });
+      return sendJson(res, { ok: saved, auto_resume_all_enabled: !!on });
     }
     if (has(q, 'tasks_resume')) {
       const key = String(getParam(q, null, 'key') || getParam(q, null, 'task') || '');
@@ -4879,6 +4880,22 @@ export async function handleAiPost(svc, notifier, q, fields, res) {
       for (const k of Object.keys(fields)) {
         if (!q.has(k)) q.set(k, String(fields[k] ?? ''));
       }
+    }
+    // Task Manager auto-resume-all toggle (v10.823): the UI POSTs
+    // `enabled` in the FormData body (PHP reads $_POST['enabled']), but
+    // the only Node branch lived in handleAiGet, which never sees a POST
+    // body — so every click saved nothing and the ~2.5s tasks poll
+    // re-rendered the checkbox unchecked. This POST branch (fields were
+    // merged into q above) makes the toggle stick, like PHP.
+    if (has(q, 'tasks_auto_resume_toggle')) {
+      const on = truthy(getParam(q, fields, 'on')) || truthy(getParam(q, fields, 'enabled'));
+      let saved = false;
+      await store.withLock('connections.json', async () => {
+        const cn = await store.loadConnections().catch(() => ({}));
+        cn.auto_resume_all_cron = !!on;
+        saved = await store.saveConnections(cn).then(() => true).catch(() => false);
+      });
+      return sendJson(res, { ok: saved, auto_resume_all_enabled: !!on });
     }
     if (has(q, 'ai_keys_add')) {
       const provider = String(getParam(q, fields, 'provider') || '');
