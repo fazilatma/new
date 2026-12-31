@@ -17,7 +17,7 @@ const sh = readFileSync(new URL('../../fix-permissions.sh', import.meta.url), 'u
 const SH_PATH = new URL('../../fix-permissions.sh', import.meta.url).pathname;
 
 test('webconsole v2.9.1: writable-tree helper defined and wired everywhere', () => {
-  assert.match(wc, /define\('WCP_VERSION',\s*'2\.9\.1'\)/);
+  assert.match(wc, /define\('WCP_VERSION',\s*'2\.9\.2'\)/);
   assert.match(wc, /function wcp_make_tree_writable\(string \$dir, int \$maxEntries = 50000\): array/);
   // dirs always 0777, files 0666 (executables keep x at 0777)
   assert.match(wc, /chmod\(\$d, 0777\)/);

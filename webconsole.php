@@ -2,12 +2,14 @@
 /** WebConsole Pro — standalone VPS console, based on the supplied source.
  * PHP 7.4+. Use HTTPS and a non-root PHP account. Protect .wconsole_data
  * in the web-server configuration (Nginx does not read .htaccess).
- * Jobs are detached, but reboot startup still requires an OS supervisor.
+ * Jobs are detached; the built-in Linux-cron watchdog (every minute +
+ * @reboot, auto-installed on service start) keeps auto_start projects
+ * alive across crashes and reboots - no external supervisor needed.
  */
 error_reporting(E_ALL & ~E_NOTICE & ~E_WARNING & ~E_DEPRECATED);
 ini_set('display_errors', '0');
 @set_time_limit(300);
-define('WCP_VERSION', '2.9.1');
+define('WCP_VERSION', '2.9.2');
 function wcp_is_dir_writable(string $dir): bool {
     if (!is_dir($dir)) {
         if (!@mkdir($dir, 0777, true) && !is_dir($dir)) return false;
@@ -1028,6 +1030,34 @@ function proj_resolve_deploy_path(array $p, ?array $existing = null): string {
     if (!is_dir($path)) @mkdir($path, 0777, true);
     return safe_path($path);
 }
+function wcp_is_scraper4_node_project(array $p): bool {
+    $deployDir = proj_resolve_deploy_path($p);
+    if ($deployDir === '') return false;
+    $sub = trim((string)($p['subfolder'] ?? ''), '/');
+    $candidates = [
+        $deployDir . '/scraper4-node/server.mjs',
+        $deployDir . '/server.mjs',
+    ];
+    if ($sub !== '') {
+        $candidates[] = $deployDir . '/' . $sub . '/scraper4-node/server.mjs';
+        $candidates[] = $deployDir . '/' . $sub . '/server.mjs';
+    }
+    foreach ($candidates as $cand) if (is_file($cand)) return true;
+    return strpos((string)($p['start_cmd'] ?? ''), 'server.mjs') !== false && is_dir($deployDir . '/scraper4-node');
+}
+function wcp_scraper_data_dir(array $p): string {
+    // v2.9.2: ONE stable data directory per project, outside every deploy
+    // target, so a redeploy into a fresh folder (new version/port name)
+    // can never orphan the profiles/settings again. Node's own
+    // resolveDataDir() migrates existing state files here on first start.
+    // A user-set S4_DATA_DIR in the project env always wins (handled by
+    // the env merge order in proj_runtime_env / deploy .env builder).
+    if (!wcp_is_scraper4_node_project($p)) return '';
+    $dir = DATA_DIR . '/scraper4-data/' . gh_slug((string)$p['id']);
+    if (is_link($dir) || (!is_dir($dir) && !@mkdir($dir, 0777, true))) return '';
+    @chmod($dir, 0777);
+    return wcp_is_dir_writable($dir) ? $dir : '';
+}
 function proj_runtime_env(array $p): array {
     $base = DATA_DIR . '/runtime/' . gh_slug((string)$p['id']);
     foreach ([$base, $base . '/home', $base . '/cache', $base . '/tmp'] as $dir) {
@@ -1047,6 +1077,8 @@ function proj_runtime_env(array $p): array {
     $defaults['UVICORN_PORT'] = $port;
     $defaults['WEB_PORT'] = $port;
     $defaults['PORT_NUMBER'] = $port;
+    $scraperDataDir = wcp_scraper_data_dir($p);
+    if ($scraperDataDir !== '') $defaults['S4_DATA_DIR'] = $scraperDataDir;
     if (isset($p['env']['NPM_CONFIG_CACHE'])) unset($defaults['npm_config_cache']);
     return array_merge($defaults, $p['env'] ?? []);
 }
@@ -1259,6 +1291,18 @@ function proj_perform_deploy(array $p, ?string &$commitOut = null): array {
         'extract_report_*.json', 'extract_staging_*.json', '*.tmp.*',
         '*_progress.json', '*_result.json', '*_stop.json',
         '_predeploy_snapshots/',
+        // v2.9.2 audit: every runtime state file/dir the apps actually
+        // write (extracted from scraper4.php + scraper4-node/src), which
+        // the older list missed and rsync --delete wiped on each deploy
+        // (local product images, lane progress/temp/stop files, urgent
+        // inquiry state, ai/task/sync state, caches, logs, prompts).
+        'product_images/', '.s4-urgent-inquiry-state.json',
+        'bsl_*.json', 'bsl_progress_*.json', '*_stop_signal.json',
+        '*_temp.json', '*_state.json', '*_log.json', '*_prompt.json', '*_cache*.json',
+        '.scraper4-*.json', 'settings_*.json',
+        'aicontent_items.json', 'backup_latest.json', 'ders.json', 'last_notification_check.json',
+        'live_feed.json', 'manifest.json', 'procurement_center.json', 'sync_pipeline.json',
+        'tasks_order.json', 'tasks_stop_all_last.json',
     ];
     // v10.793 ANTI-WIPE: scraper4 runtime state (profiles.json,
     // connections.json, queues, ...) must NEVER be deleted by a deploy —
@@ -1288,20 +1332,36 @@ function proj_perform_deploy(array $p, ?string &$commitOut = null): array {
     // state (kept inside the deploy dir, last 3). The post-deploy
     // verify below restores profiles.json from it if it ever goes
     // missing — a deploy must never silently lose the profiles again.
-    $predeploySnapProfiles = '';
-    if ($isScraperProject && is_file($dest . '/profiles.json') && filesize($dest . '/profiles.json') > 0) {
-        $predeploySnapDir = $dest . '/_predeploy_snapshots/' . date('Ymd_His');
-        @mkdir($predeploySnapDir, 0777, true);
-        foreach ($scraperStateExcludes as $stateFile) {
-            if (strpos($stateFile, '*') !== false || substr($stateFile, -1) === '/') continue;
-            $statePath = $dest . '/' . $stateFile;
-            if (is_file($statePath)) @copy($statePath, $predeploySnapDir . '/' . $stateFile);
+    $predeploySnapshots = [];
+    if ($isScraperProject) {
+        // v2.9.2: state may live at the repo root (PHP layout) OR in
+        // scraper4-node/ (Node layout). The old snapshot only checked
+        // $dest/profiles.json, so Node projects got no snapshot at all.
+        $stateDirs = [$dest];
+        if (is_dir($dest . '/scraper4-node')) $stateDirs[] = $dest . '/scraper4-node';
+        $snapTs = date('Ymd_His');
+        $snapMade = false;
+        foreach ($stateDirs as $stateDir) {
+            if (!is_file($stateDir . '/profiles.json') || filesize($stateDir . '/profiles.json') === 0) continue;
+            $label = $stateDir === $dest ? 'root' : basename($stateDir);
+            $predeploySnapDir = $dest . '/_predeploy_snapshots/' . $snapTs . '/' . $label;
+            @mkdir($predeploySnapDir, 0777, true);
+            foreach ($scraperStateExcludes as $stateFile) {
+                if (strpos($stateFile, '*') !== false || substr($stateFile, -1) === '/') continue;
+                $statePath = $stateDir . '/' . $stateFile;
+                if (is_file($statePath)) @copy($statePath, $predeploySnapDir . '/' . $stateFile);
+            }
+            if (is_file($predeploySnapDir . '/profiles.json')) {
+                $predeploySnapshots[] = ['label' => $label, 'snap' => $predeploySnapDir . '/profiles.json', 'dest' => $stateDir . '/profiles.json'];
+                $snapMade = true;
+            }
         }
-        $predeploySnapProfiles = $predeploySnapDir . '/profiles.json';
-        cli_log("[deploy] pre-deploy scraper state snapshot: $predeploySnapDir");
-        $snapDirs = glob($dest . '/_predeploy_snapshots/*', GLOB_ONLYDIR) ?: [];
-        sort($snapDirs);
-        while (count($snapDirs) > 3) { $oldSnap = array_shift($snapDirs); sh('rm -rf -- ' . esc($oldSnap)); }
+        if ($snapMade) {
+            cli_log('[deploy] pre-deploy scraper state snapshot: ' . $dest . '/_predeploy_snapshots/' . $snapTs);
+            $snapDirs = glob($dest . '/_predeploy_snapshots/*', GLOB_ONLYDIR) ?: [];
+            sort($snapDirs);
+            while (count($snapDirs) > 3) { $oldSnap = array_shift($snapDirs); sh('rm -rf -- ' . esc($oldSnap)); }
+        }
     }
 
     if (which('rsync')) {
@@ -1322,11 +1382,10 @@ function proj_perform_deploy(array $p, ?string &$commitOut = null): array {
     // v10.793 post-deploy verify (anti-wipe): if profiles.json went
     // missing during this deploy but the pre-deploy snapshot has it,
     // restore it right away.
-    if ($predeploySnapProfiles !== '' && is_file($predeploySnapProfiles)) {
-        $destProfiles = $dest . '/profiles.json';
-        if (!is_file($destProfiles) || filesize($destProfiles) === 0) {
-            @copy($predeploySnapProfiles, $destProfiles);
-            cli_log('[deploy][anti-wipe] profiles.json missing after deploy — restored from pre-deploy snapshot');
+    foreach ($predeploySnapshots as $snapInfo) {
+        if (is_file($snapInfo['snap']) && (!is_file($snapInfo['dest']) || filesize($snapInfo['dest']) === 0)) {
+            @copy($snapInfo['snap'], $snapInfo['dest']);
+            cli_log('[deploy][anti-wipe] profiles.json restored from pre-deploy snapshot (' . $snapInfo['label'] . ')');
         }
     }
 
@@ -1349,6 +1408,8 @@ function proj_perform_deploy(array $p, ?string &$commitOut = null): array {
         $finalEnv['UVICORN_PORT'] = $portStr;
         $finalEnv['WEB_PORT'] = $portStr;
     }
+    $scraperDataDirEnv = wcp_scraper_data_dir($p);
+    if ($scraperDataDirEnv !== '' && !isset($p['env']['S4_DATA_DIR'])) $finalEnv['S4_DATA_DIR'] = $scraperDataDirEnv;
     foreach ($p['env'] ?? [] as $k => $v) {
         $finalEnv[$k] = (string)$v;
     }
@@ -2156,6 +2217,16 @@ function handle_api() {
         $p = proj_find(proj_all(), (string)$in['id']);
         if (!$p) jout(false, null, 'Project not found');
         $act = $in['action'] ?? 'start';
+        // v2.9.2: Start/Stop define the desired state. auto_start projects
+        // are kept alive by the PHP watchdog + Linux cron (incl. @reboot);
+        // stopping clears auto_start so the watchdog leaves it down.
+        $desired = ($act === 'stop') ? false : true;
+        if ((bool)($p['auto_start'] ?? false) !== $desired) {
+            $list = proj_all();
+            foreach ($list as &$x) { if ($x['id'] === $p['id']) { $x['auto_start'] = $desired; $p['auto_start'] = $desired; } }
+            unset($x);
+            proj_save_all($list);
+        }
         if (in_array($act, ['stop', 'restart'], true)) cli_stop_service($p['id']);
         if ($act === 'stop') jout(true);
         if (empty($p['start_cmd'])) jout(false, null, 'Start command is empty');
@@ -2426,19 +2497,31 @@ function proj_preflight(array $p): array {
     return ['ok' => !in_array(false, array_column($checks, 'ok'), true), 'checks' => $checks];
 }
 function proj_install_cron(): array {
+    // v2.9.2: three idempotent lines —
+    //   * * * * *  --auto-update      (git update polling, as before)
+    //   * * * * *  --ensure-services  (restart dead auto_start services)
+    //   @reboot    --ensure-services  (start services right after boot)
     $php = wcp_php_cli();
     $self = __FILE__;
-    $cronLine = "* * * * * " . $php . " -d register_argc_argv=1 " . $self . " --auto-update --wcp-data-dir=" . base64_encode(DATA_DIR) . " >/dev/null 2>&1";
+    $dd = base64_encode(DATA_DIR);
+    $suffix = ' >/dev/null 2>&1';
+    $lineUpdate = '* * * * * ' . $php . ' -d register_argc_argv=1 ' . $self . ' --auto-update --wcp-data-dir=' . $dd . $suffix;
+    $lineEnsure = '* * * * * ' . $php . ' -d register_argc_argv=1 ' . $self . ' --ensure-services --wcp-data-dir=' . $dd . $suffix;
+    $lineReboot = '@reboot ' . $php . ' -d register_argc_argv=1 ' . $self . ' --ensure-services --wcp-data-dir=' . $dd . $suffix;
     $current = sh_ok('crontab -l 2>/dev/null');
-    if (strpos($current, '--auto-update') !== false) {
-        return ['installed' => true, 'line' => $cronLine, 'msg' => 'کران‌جاب آپدیت خودکار قبلاً در سیستم فعال شده است.'];
+    $missing = [];
+    if (strpos($current, '--auto-update') === false) $missing[] = $lineUpdate;
+    if (strpos($current, '--ensure-services') === false) $missing[] = $lineEnsure;
+    if (!preg_match('/^@reboot\b[^\n]*--ensure-services/m', $current)) $missing[] = $lineReboot;
+    if (!$missing) {
+        return ['installed' => true, 'line' => $lineEnsure, 'lines' => [$lineUpdate, $lineEnsure, $lineReboot], 'msg' => 'دیده‌بان کران‌جاب لینوکس قبلاً فعال است (آپدیت خودکار + نگهبان سرویس هر دقیقه + اجرای پس از ریبوت).'];
     }
-    $newCron = trim($current . "\n" . $cronLine) . "\n";
+    $newCron = trim($current . "\n" . implode("\n", $missing)) . "\n";
     $tmp = tempnam(sys_get_temp_dir(), 'wc_cr_');
     file_put_contents($tmp, $newCron);
     $out = sh("crontab " . esc($tmp) . " 2>&1", $rc);
     @unlink($tmp);
-    return ['installed' => $rc === 0, 'line' => $cronLine, 'msg' => $rc === 0 ? 'دیده‌بان کران‌جاب لینوکس (هر ۱ دقیقه) با موفقیت فعال شد.' : 'خطا در نصب کران‌جاب: ' . $out];
+    return ['installed' => $rc === 0, 'line' => $lineEnsure, 'lines' => $missing, 'msg' => $rc === 0 ? 'دیده‌بان کران‌جاب لینوکس فعال شد: آپدیت خودکار، نگهبان سرویس (هر ۱ دقیقه) و اجرای خودکار پس از ریبوت.' : 'خطا در نصب کران‌جاب: ' . $out];
 }
 
 function proj_poll_auto_updates(): array {
@@ -2484,6 +2567,47 @@ function proj_poll_auto_updates(): array {
     return ['triggered' => $triggered, 'count' => count($triggered)];
 }
 
+
+function proj_ensure_services(): array {
+    // v2.9.2 cron watchdog: (re)start every auto_start project whose
+    // service watchdog is not running. Runs from the Linux cron every
+    // minute and once at @reboot, so projects survive crashes, OOM
+    // kills and server reboots without any external supervisor.
+    // Projects with a running deploy are skipped (the deploy restarts
+    // the service itself); a manually stopped project has auto_start
+    // cleared by proj.service, so it stays stopped.
+    $lockFile = CACHE_DIR . '/ensure-services.lock';
+    $lockHandle = null;
+    if (!wcp_acquire_lock($lockFile, $lockHandle)) {
+        return ['started' => [], 'count' => 0, 'locked' => true];
+    }
+    $started = [];
+    try {
+        $deployRunning = [];
+        foreach (glob(JOBS_DIR . '/*.json') ?: [] as $jf) {
+            $j = json_decode((string)@file_get_contents($jf), true);
+            if ($j && ($j['type'] ?? '') === 'deploy' && job_status($j)['status'] === 'running') {
+                $deployRunning[(string)($j['params']['project_id'] ?? '')] = true;
+            }
+        }
+        foreach (proj_all() as $p) {
+            if (empty($p['auto_start']) || empty($p['start_cmd'])) continue;
+            if (!empty($deployRunning[(string)$p['id']])) continue;
+            $svc = proj_service_job($p);
+            if ($svc && job_status($svc)['status'] === 'running') continue;
+            try {
+                cli_start_service($p);
+                $started[] = (string)$p['id'];
+                cli_log('[ensure] Service restarted for project ' . ($p['name'] ?? $p['id']) . ' (' . $p['id'] . ')');
+            } catch (Throwable $e) {
+                cli_log('[ensure] Failed to start ' . ($p['name'] ?? $p['id']) . ': ' . $e->getMessage());
+            }
+        }
+    } finally {
+        wcp_release_lock($lockFile, $lockHandle);
+    }
+    return ['started' => $started, 'count' => count($started), 'locked' => false];
+}
 
 function cli_deploy(array $job): int {
     $p = proj_find(proj_all(), $job['params']['project_id'] ?? '');
@@ -2536,6 +2660,7 @@ function cli_start_service(array $p) {
     $job = job_create('service', 'سرویس: ' . $p['name'], ['project_id' => $p['id']]);
     job_start($job);
     cli_log('Service job ' . $job['id'] . ' started');
+    try { proj_install_cron(); } catch (Throwable $e) { /* best effort: the Linux cron watchdog is optional */ }
     return $job;
 }
 
@@ -2968,6 +3093,18 @@ function wcp_cli(array $argv) {
         @set_time_limit(300);
         $res = proj_poll_auto_updates();
         echo "[auto-update] Checked projects. Triggered " . $res['count'] . " deployments.\n";
+        try {
+            $ens = proj_ensure_services();
+            echo "[ensure] Started " . $ens['count'] . " service(s)" . (!empty($ens['locked']) ? " (another pass running; skipped)" : "") . ".\n";
+        } catch (Throwable $e) {
+            echo "[ensure] Failed: " . $e->getMessage() . "\n";
+        }
+        exit(0);
+    }
+    if (in_array('--ensure-services', $argv, true)) {
+        @set_time_limit(300);
+        $ens = proj_ensure_services();
+        echo "[ensure] Started " . $ens['count'] . " service(s)" . (!empty($ens['locked']) ? " (another pass running; skipped)" : "") . ".\n";
         exit(0);
     }
     if(isset($argv[1])&&strpos($argv[1],'--bgjob=')===0){
@@ -4103,7 +4240,7 @@ async function renderDash(){
         </div>
         <div class="card dash-daemon-info">
           <h3>وضعیت سیستم پس‌زمینه</h3>
-          <p class="hint">سیستم پس‌زمینه با PHP CLI Daemon فعال است. برای پایداری خودکار پس از راه‌اندازی مجدد VPS، می‌توانید سرویس systemd ثبت کنید.</p>
+          <p class="hint">سیستم پس‌زمینه با نگهبان PHP CLI Daemon فعال است و دیده‌بان کران‌جاب لینوکس (هر ۱ دقیقه + پس از ریبوت) سرویس‌ها را پس از خطا یا ریبوت سرور خودکار بازیابی می‌کند.</p>
           <div class="row"><span class="tag ok">نسخه ${esc(__BOOT.v)}</span><span class="tag acc">پوسته: ${esc(__BOOT.theme||'dark')}</span></div>
         </div>
       </div>
@@ -5420,7 +5557,7 @@ function getProjectWebUrl(p){
   return `${proto}//${host}:${port}/`;
 }
 
-async function renderProj(){try{projectList=(await api('proj.list')).projects;const v=$('#v-proj');v.innerHTML='<div class="card"><h3>مدیریت پروژه‌ها</h3><button class="btn pri" id="padd">+ پروژه جدید</button><button class="btn" id="pref">به‌روزرسانی</button><button class="btn" id="project-cron" title="فعال‌سازی دیده‌بان کران‌جاب لینوکس برای آپدیت خودکار حتی در حالت بسته بودن مرورگر">⏰ دیده‌بان کران‌جاب (۱ دقیقه‌ای)</button><button class="btn" id="project-storage">فضای نصب پروژه‌ها</button><button class="btn" id="proj-ports-btn" title="مشاهده و آزادسازی پورت‌های شبکه">🔌 پورت‌های فعال سرور</button><p class="appearance-note hint">نصب‌های جدید از ریشه اختصاصی پروژه‌ها استفاده می‌کنند، نه /var/www. ابتدا «فضای نصب پروژه‌ها» را یک‌بار آماده و آزمایش کنید. مسیرهای قبلی بدون تأیید شما تغییر نمی‌کنند.</p><p class="hint">نگهبان PHP تا زمانی که پردازش آن زنده باشد، سرویس را بازیابی می‌کند. راه‌اندازی پس از بوت نیازمند systemd است. هم‌زمان دو نگهبان برای یک پروژه اجرا نکنید.</p></div>'+'<div class="view-tools"><input class="inp" id="project-filter" aria-label="فیلتر پروژه" placeholder="جستجوی نام، ریپو یا وضعیت پروژه…"><select class="mini" id="project-preset"><option value="scraper4">Scraper4 (Direct Server)</option><option value="scraper4-deployer">Scraper4 + Deployer</option><option value="node">Node.js</option><option value="static">Static</option></select><button class="btn" id="preset-new">ساخت از الگو</button></div>'+projectList.map(p=>{
+async function renderProj(){try{projectList=(await api('proj.list')).projects;const v=$('#v-proj');v.innerHTML='<div class="card"><h3>مدیریت پروژه‌ها</h3><button class="btn pri" id="padd">+ پروژه جدید</button><button class="btn" id="pref">به‌روزرسانی</button><button class="btn" id="project-cron" title="فعال‌سازی دیده‌بان کران‌جاب لینوکس برای آپدیت خودکار حتی در حالت بسته بودن مرورگر">⏰ دیده‌بان کران‌جاب (۱ دقیقه‌ای)</button><button class="btn" id="project-storage">فضای نصب پروژه‌ها</button><button class="btn" id="proj-ports-btn" title="مشاهده و آزادسازی پورت‌های شبکه">🔌 پورت‌های فعال سرور</button><p class="appearance-note hint">نصب‌های جدید از ریشه اختصاصی پروژه‌ها استفاده می‌کنند، نه /var/www. ابتدا «فضای نصب پروژه‌ها» را یک‌بار آماده و آزمایش کنید. مسیرهای قبلی بدون تأیید شما تغییر نمی‌کنند.</p><p class="hint">نگهبان PHP سرویس را پس از خروج بازیابی می‌کند و دیده‌بان کران‌جاب لینوکس (هر ۱ دقیقه + پس از ریبوت) آن را دائمی نگه می‌دارد — بدون نیاز به systemd. با دکمهٔ «توقف»، سرویس کاملاً متوقف می‌شود و نگهبان آن را برنمی‌گرداند.</p></div>'+'<div class="view-tools"><input class="inp" id="project-filter" aria-label="فیلتر پروژه" placeholder="جستجوی نام، ریپو یا وضعیت پروژه…"><select class="mini" id="project-preset"><option value="scraper4">Scraper4 (Direct Server)</option><option value="scraper4-deployer">Scraper4 + Deployer</option><option value="node">Node.js</option><option value="static">Static</option></select><button class="btn" id="preset-new">ساخت از الگو</button></div>'+projectList.map(p=>{
   const isRunning=p.service?.status==='running';
   const webUrl=getProjectWebUrl(p);
   return `
