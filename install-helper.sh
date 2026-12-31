@@ -186,22 +186,36 @@ port_busy() { # port_busy PORT -> 0 if something listens on it
     return 1
 }
 
-git_sync() { # git_sync DIR — clone fresh or fast-forward an existing checkout in place
+git_sync() { # git_sync DIR - clone fresh or sync an existing checkout to origin/$BRANCH
     local dir="$1"
     if [ -d "$dir/.git" ]; then
         info "Updating existing checkout in $dir (data files are not touched)..."
-        git -C "$dir" fetch origin "$BRANCH" >/dev/null 2>&1 || true
-        git -C "$dir" checkout -q "$BRANCH" >/dev/null 2>&1 || true
-        if ! git -C "$dir" pull --ff-only -q >/dev/null 2>&1; then
-            warn "git pull --ff-only failed in $dir (local modifications?). Keeping the files as they are."
+        git -C "$dir" fetch -q --depth 1 origin "$BRANCH" || { err "git fetch failed in $dir - check the network/remote and re-run."; return 1; }
+        local dirty; dirty="$(git -C "$dir" status --porcelain --untracked-files=no 2>/dev/null)"
+        if [ -n "$dirty" ]; then
+            warn "Local modifications to tracked code files in $dir will be reset to origin/$BRANCH (untracked/data files are kept):"
+            printf '%s\n' "$dirty" | sed 's/^/    /' | head -n 20
         fi
+        if ! git -C "$dir" checkout -q -B "$BRANCH" FETCH_HEAD 2>/dev/null; then
+            git -C "$dir" reset --hard -q FETCH_HEAD || { err "Could not reset $dir to origin/$BRANCH."; return 1; }
+            git -C "$dir" checkout -q -B "$BRANCH" FETCH_HEAD 2>/dev/null || true
+        fi
+        git -C "$dir" reset --hard -q FETCH_HEAD || { err "Could not reset $dir to origin/$BRANCH."; return 1; }
+    elif [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
+        warn "$dir already exists without .git (previous manual/rsync install?). Adopting it in place:"
+        warn "  code files will be replaced with origin/$BRANCH; untracked files (your data) are kept."
+        git -C "$dir" init -q || return 1
+        git -C "$dir" remote add origin "$REPO_URL" 2>/dev/null || git -C "$dir" remote set-url origin "$REPO_URL" || true
+        git -C "$dir" fetch -q --depth 1 origin "$BRANCH" || { err "git fetch failed in $dir - check the network/remote and re-run."; return 1; }
+        git -C "$dir" reset --hard -q FETCH_HEAD || { err "Could not reset $dir to origin/$BRANCH."; return 1; }
+        git -C "$dir" checkout -q -B "$BRANCH" FETCH_HEAD 2>/dev/null || true
     else
         info "Cloning $REPO_URL (branch $BRANCH) into $dir ..."
         git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$dir" || return 1
     fi
+    info "Code synced: $(git -C "$dir" log -1 --format='%h %s' 2>/dev/null)."
     return 0
 }
-
 write_unit() { # write_unit variant port dir datadir
     local variant="$1" port="$2" dir="$3" datadir="$4"
     local f; f="$(unit_file "$variant")"
@@ -285,12 +299,31 @@ EOF
     fi
 }
 
-verify_health() { # verify_health variant port -> 0 healthy
-    local variant="$1" port="$2" i body
+checkout_version() { # checkout_version variant dir -> version in the checkout, or empty
+    local variant="$1" dir="$2" f=""
+    if [ "$variant" = node ]; then f="$dir/scraper4-node/server.mjs"; else f="$dir/scraper4.php"; fi
+    [ -f "$f" ] || return 0
+    grep -m1 -oE "(LEGACY_VERSION|APP_VERSION) = '[0-9.]+'" "$f" 2>/dev/null | grep -oE '[0-9.]+' | head -n1
+}
+
+verify_health() { # verify_health variant port dir -> 0 healthy at the checkout version
+    local variant="$1" port="$2" dir="$3" i body ver expected=""
+    expected="$(checkout_version "$variant" "$dir")"
     for i in 1 2 3; do
         body="$(curl -fsS --max-time 10 "http://127.0.0.1:$port/?runtime_health=1" 2>/dev/null || true)"
         case "$body" in
-            *'"ok":true'*) ok "Health check passed on port $port ($variant)."; return 0 ;;
+            *'"ok":true'*|*'"ok": true'*)
+                ver="$(printf '%s' "$body" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+                if [ -n "$expected" ] && [ -n "$ver" ] && [ "$ver" != "$expected" ]; then
+                    err "Port $port reports version $ver, but the checkout in $dir is $expected."
+                    err "The update did NOT take effect on the running process. Likely causes:"
+                    err "  - another instance (not scraper4-$variant.service) owns port $port: ss -ltnp | grep :$port"
+                    err "  - the unit runs a different directory: systemctl cat scraper4-$variant"
+                    return 1
+                fi
+                ok "Health check passed on port $port ($variant, version ${ver:-unknown})."
+                return 0
+                ;;
         esac
         sleep 2
     done
@@ -298,7 +331,6 @@ verify_health() { # verify_health variant port -> 0 healthy
     journalctl -u "scraper4-$variant" -n 20 --no-pager 2>/dev/null | sed 's/^/    /'
     return 1
 }
-
 valid_port() {
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
@@ -358,10 +390,16 @@ install_variant() { # install_variant php|node
     fi
     ok "Service scraper4-$variant is running and enabled at boot."
     write_cron "$variant" "$port"
-    verify_health "$variant" "$port" || true
+    if ! verify_health "$variant" "$port" "$dir"; then
+        err "Install aborted at verification: the service was (re)started, but it is not serving the checkout version (see above)."
+        err "Fix the cause, then re-run install - your data directory is untouched either way."
+        return 1
+    fi
 
     printf '\nScraper4 %s is installed:\n' "$variant"
     printf '  URL:        http://<server-ip>:%s/\n' "$port"
+    local ver; ver="$(checkout_version "$variant" "$dir")"
+    [ -n "$ver" ] && printf '  Version:    %s\n' "$ver"
     if [ "$variant" = node ]; then
         printf '  App dir:    %s/scraper4-node\n' "$dir"
         printf '  Data dir:   %s (kept across updates/reboots)\n' "$datadir"
@@ -508,9 +546,10 @@ Options:
 Env overrides: S4_UNIT_DIR (default /etc/systemd/system), S4_CRON_DIR
 (default /etc/cron.d), S4_HELPER_BRANCH, S4_HELPER_REPO, S4_HELPER_URL.
 
-Data safety: code updates (re-running install) run 'git pull --ff-only' in the
-existing checkout — untracked data files are never touched. For Node, all
-runtime data is pinned to --data-dir via S4_DATA_DIR, completely outside the
+Data safety: code updates (re-running install) fetch origin/$BRANCH and reset
+the tracked code files to its tip in the existing checkout (a previous
+non-git install directory is adopted in place); untracked data files
+are never touched. For Node, all runtime data is pinned to --data-dir via S4_DATA_DIR, completely outside the
 code directory, so profiles/settings/queues survive updates and reboots.
 EOF
 }

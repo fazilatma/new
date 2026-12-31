@@ -63,8 +63,12 @@ test('install-helper.sh: English menu 1-5 + permanence features are present', ()
   assert.match(sh, /\?cron_run=1/);
   // health verification after install
   assert.match(sh, /runtime_health=1/);
-  // updates never touch data: ff-only pull in the existing checkout
-  assert.match(sh, /pull --ff-only/);
+  // updates never touch data: tracked code reset to the fetched tip,
+  // untracked files kept; version-verified after restart (a failed
+  // update must never again pass silently — user stayed on v10.818)
+  assert.match(sh, /reset --hard -q FETCH_HEAD/);
+  assert.match(sh, /did NOT take effect/);
+  assert.match(sh, /checkout_version/);
   // guarded deletes only (uninstall --purge), root required
   assert.match(sh, /--purge/);
   assert.match(sh, /rm -rf "\$path"/);
