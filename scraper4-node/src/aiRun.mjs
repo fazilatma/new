@@ -57,7 +57,7 @@ import { parseHtml, queryAllCss, queryFirstCss, queryInside, queryInsideFirst, t
 import { notifPrereq } from './notify.mjs';
 import { extractPrice } from './compat/text.mjs';
 
-export const LEGACY_VERSION = '10.839.0';
+export const LEGACY_VERSION = '10.840.0';
 const DEDUP_PROGRESS_FILE = 'dedup_progress.json';
 const DEDUP_RESULT_FILE = 'dedup_result.json';
 const DEDUP_STOP_FILE = 'dedup_stop.json';

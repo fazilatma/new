@@ -102,11 +102,11 @@ test('v10.837 bulk transfer core intact (step machine, dedupe, endpoint)', () =>
   assert.ok(php.includes('function wooBulkPeriodicTick('), 'periodic tick present');
 });
 
-test('v10.837 pins: scraper bumped, plugin unchanged at v13.3.53', () => {
-  assert.match(php, /const APP_VERSION = '10\.839';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.839'/);
-  assert.ok(php.includes("$add('10.839'"), 'php self-audit has the 10.837 entry');
-  assert.ok(php.includes("{v:'10.839'"), 'php UI changelog has the 10.837 entry');
-  assert.ok(ui.includes("{v:'10.839'"), 'node UI changelog has the 10.837 entry');
-  assert.match(plugin, /Version:\s*13\.3\.53/);
+test('v10.837 pins: scraper bumped, plugin unchanged at v13.3.54', () => {
+  assert.match(php, /const APP_VERSION = '10\.840';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.840'/);
+  assert.ok(php.includes("$add('10.840'"), 'php self-audit has the 10.837 entry');
+  assert.ok(php.includes("{v:'10.840'"), 'php UI changelog has the 10.837 entry');
+  assert.ok(ui.includes("{v:'10.840'"), 'node UI changelog has the 10.837 entry');
+  assert.match(plugin, /Version:\s*13\.3\.54/);
 });

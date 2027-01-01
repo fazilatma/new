@@ -115,15 +115,15 @@ test('v13.3.50 ajax meta accepts visit fields; native product visits count in to
 });
 
 test('v13.3.50 pins: plugin version bump + identical deploy copy', () => {
-  assert.match(plugin, /Version:\s*13\.3\.53/);
-  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.53';"), 'panel fallback version');
+  assert.match(plugin, /Version:\s*13\.3\.54/);
+  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.54';"), 'panel fallback version');
   assert.equal(pluginDeploy, plugin, 'deploy copy identical');
 });
 
 test('v10.834 pins: scraper version bump + changelogs', () => {
-  assert.match(php, /const APP_VERSION = '10\.839';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.839'/);
-  assert.ok(php.includes("$add('10.839'"), 'php self-audit has the 10.834 entry');
-  assert.ok(php.includes("{v:'10.839'"), 'php UI changelog has the 10.834 entry');
-  assert.ok(ui.includes("{v:'10.839'"), 'node UI changelog has the 10.834 entry');
+  assert.match(php, /const APP_VERSION = '10\.840';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.840'/);
+  assert.ok(php.includes("$add('10.840'"), 'php self-audit has the 10.834 entry');
+  assert.ok(php.includes("{v:'10.840'"), 'php UI changelog has the 10.834 entry');
+  assert.ok(ui.includes("{v:'10.840'"), 'node UI changelog has the 10.834 entry');
 });

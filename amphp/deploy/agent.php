@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.53
+ * Version: 13.3.54
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -7956,6 +7956,53 @@ class Scraper_Auto_Shop_Plugin {
 	}
 
 	/** The connection IP is validated; browser metadata is untrusted. Never send URL queries or cookies. */
+	/**
+	 * v13.3.54: آیا بازدیدکننده ربات/خزنده است؟ (فقط برای سرکوب اعلان‌ها؛ آمار دست‌نخورده می‌ماند)
+	 * UAهای خزنده‌ها و کلاینت‌های غیرمرورگری + رنج‌های IP مستندِ خزنده‌های گوگل/بینگ/…
+	 * (مثلاً 66.249.74.x مال Googlebot است، حتی اگر UA جعلیِ کروم اندروید بفرستد).
+	 *
+	 * @param array|null $server
+	 * @return bool
+	 */
+	public static function visitor_is_bot( $server = null ) {
+		$server = is_array( $server ) ? $server : $_SERVER;
+		$ua = substr( (string) ( $server['HTTP_USER_AGENT'] ?? '' ), 0, 1000 );
+		if ( trim( $ua ) === '' ) {
+			return true; // مرورگر واقعی UA خالی نمی‌فرستد؛ beacon فقط از مرورگر می‌آید
+		}
+		if ( preg_match( '/bot|crawler|spider|slurp|headless|lighthouse|facebookexternalhit|fetcher|monitor|scanner|curl\/|wget\/|python-requests|python-urllib|go-http-client|java\/|scrapy|mechanize/i', $ua ) ) {
+			return true;
+		}
+		$ip = trim( (string) ( $server['REMOTE_ADDR'] ?? '' ) );
+		if ( ! filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
+			return false;
+		}
+		$ip_long = ip2long( $ip );
+		if ( $ip_long === false ) {
+			return false;
+		}
+		$ip_long = (int) sprintf( '%u', $ip_long );
+		/* رنج‌های IP خزنده‌های تأییدشده (دفاع در برابر UA جعلی) */
+		$ranges = array(
+			array( '66.249.64.0', 19 ),  // Googlebot verified crawl range
+			array( '74.125.0.0', 16 ),   // Google crawler/fetcher infrastructure
+			array( '209.85.128.0', 17 ), // Google crawler infrastructure
+			array( '157.55.0.0', 16 ),   // Bingbot crawl cluster (Microsoft)
+			array( '207.46.0.0', 16 ),   // Bingbot crawl cluster (Microsoft)
+			array( '5.255.0.0', 16 ),    // Yandex bot pool
+			array( '220.181.0.0', 16 ),  // Baiduspider pool
+			array( '123.125.0.0', 16 ),  // Baiduspider pool
+		);
+		foreach ( $ranges as $range ) {
+			$net = (int) sprintf( '%u', ip2long( $range[0] ) );
+			$mask = $range[1] === 0 ? 0 : ( ( 0xFFFFFFFF << ( 32 - (int) $range[1] ) ) & 0xFFFFFFFF );
+			if ( ( $ip_long & $mask ) === ( $net & $mask ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	public static function visitor_notice_details( $meta, $server = null ) {
 		$server = is_array( $server ) ? $server : $_SERVER;
 		$ua = substr( (string) ( $server['HTTP_USER_AGENT'] ?? '' ), 0, 1000 );
@@ -8087,6 +8134,11 @@ class Scraper_Auto_Shop_Plugin {
 
 		$setting_key = $key_map[ $event_type ] ?? '';
 		if ( empty( $setting_key ) || empty( $settings[ $setting_key ] ) ) {
+			return;
+		}
+
+		/* v13.3.54: اعلان رویدادهای مبتنی بر ردیاب برای ربات‌ها ارسال نمی‌شود (سفارش واقعی هرگز سرکوب نمی‌شود). */
+		if ( in_array( $event_type, array( 'site_visit', 'product_view', 'add_to_cart', 'checkout_step' ), true ) && self::visitor_is_bot() ) {
 			return;
 		}
 
@@ -13849,7 +13901,7 @@ public static function get_embedded_storefront_assets() {
 		$woo_direct_ready = $woo_has_wc && $woo_enabled && in_array( $woo_sync_mode, array( 'direct', 'auto' ), true );
 		$scraper_direct_url = plugins_url( 'scraper4.php', __FILE__ );
 		/* v13.3.46: نسخهٔ افزونه از هدر همین فایل خوانده و در پنل نوشته می‌شود (نشان قبلی v13.3.32 ثابت و کهنه بود) */
-		$amphp_plugin_version = '13.3.53';
+		$amphp_plugin_version = '13.3.54';
 		if ( function_exists( 'get_file_data' ) ) {
 			$amphp_plugin_data = get_file_data( __FILE__, array( 'Version' => 'Version' ), 'plugin' );
 			if ( ! empty( $amphp_plugin_data['Version'] ) ) { $amphp_plugin_version = (string) $amphp_plugin_data['Version']; }
@@ -16546,7 +16598,7 @@ public static function get_embedded_storefront_assets() {
 									<input type="checkbox" name="notif_event_site_visit" value="1" <?php checked( ! empty( $opts['notif_event_site_visit'] ) ); ?> style="width:18px; height:18px; accent-color:#2563eb; margin-top:2px;">
 									<div>
 										<strong style="font-size:0.92rem; color:#0f172a; display:block;">🌐 اعلان بازدید از سایت</strong>
-										<span style="font-size:0.78rem; color:#64748b;">ارسال نوع صفحه، دستگاه، مرورگر، سیستم‌عامل، زبان، دامنه ارجاع و IP کامل اتصال به پیام‌رسان؛ IP ممکن است متعلق به پراکسی باشد و ارجاع ممکن است در دسترس نباشد. اعلان‌های بسیار نزدیک ممکن است ادغام شوند. بازدید از صفحهٔ محصول ووکامرس (قالب بومی) با نام، قیمت و لینک محصول و با برچسب «صفحه محصول ووکامرس» اعلام می‌شود.</span>
+										<span style="font-size:0.78rem; color:#64748b;">ارسال نوع صفحه، دستگاه، مرورگر، سیستم‌عامل، زبان، دامنه ارجاع و IP کامل اتصال به پیام‌رسان؛ IP ممکن است متعلق به پراکسی باشد و ارجاع ممکن است در دسترس نباشد. اعلان‌های بسیار نزدیک ممکن است ادغام شوند. بازدید از صفحهٔ محصول ووکامرس (قالب بومی) با نام، قیمت و لینک محصول و با برچسب «صفحه محصول ووکامرس» اعلام می‌شود. بازدید ربات‌ها و خزنده‌ها (گوگل، بینگ و…) اعلان ارسال نمی‌کند.</span>
 									</div>
 								</label>
 
