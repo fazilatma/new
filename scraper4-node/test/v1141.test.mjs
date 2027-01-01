@@ -1,4 +1,4 @@
-// v10.836 / plugin v13.3.52 — WP-Cron also pings admin-added cron
+// v10.836 / plugin v13.3.53 — WP-Cron also pings admin-added cron
 // addresses, right after the default scraper4.php?cron_run=1 one.
 //
 // User request: «در داخل افزونه وردپرس از کران جاب وردپرس برای ارسال
@@ -43,7 +43,7 @@ const ajaxNowBody = () => slice(plugin,
   'public static function ajax_run_wpcron_now()',
   'public static function get_wpcron_status_info(', 'ajax-now');
 
-test('v13.3.52 extra URL list: http/https only, deduped, default excluded, capped at 20', () => {
+test('v13.3.53 extra URL list: http/https only, deduped, default excluded, capped at 20', () => {
   const body = helperBody();
   assert.ok(body.includes("preg_split( '/[\\r\\n]+/', $raw )"), 'one URL per line');
   assert.ok(body.includes('parse_url( $url )'), 'URL parsed before acceptance');
@@ -54,7 +54,7 @@ test('v13.3.52 extra URL list: http/https only, deduped, default excluded, cappe
   assert.ok(body.includes('$default => true'), 'default address pre-seeded as excluded');
 });
 
-test('v13.3.52 every cron run pings default address first, then the extras', () => {
+test('v13.3.53 every cron run pings default address first, then the extras', () => {
   const body = executeBody();
   assert.ok(body.includes("plugins_url( 'scraper4.php?cron_run=1', __FILE__ )"), 'default URL from real plugin path');
   assert.ok(plugin.includes("add_action( 'scraper_auto_shop_cron_sync', array( __CLASS__, 'execute_scraper_cron_job' ) )"), 'WP-Cron hook registered');
@@ -66,14 +66,14 @@ test('v13.3.52 every cron run pings default address first, then the extras', () 
   assert.ok(body.includes("'extra_count'"), 'extra count recorded');
 });
 
-test('v13.3.52 extra URLs persist through main save and autosave', () => {
+test('v13.3.53 extra URLs persist through main save and autosave', () => {
   assert.match(plugin, /'wp_cron_extra_urls'\s*=> sanitize_textarea_field\( \$_POST\['wp_cron_extra_urls'\]/);
   assert.ok(plugin.includes("'checkout_success_msg', 'wp_cron_interval', 'wp_cron_extra_urls',"), 'autosave map includes the key');
   assert.ok(plugin.includes("'checkout_success_msg', 'wp_cron_extra_urls' ), true )"), 'autosave sanitizes it as textarea');
   assert.ok(plugin.includes("'wp_cron_extra_urls' => '',") || plugin.includes("'wp_cron_extra_urls'          => '',"), 'default setting registered');
 });
 
-test('v13.3.52 panel card shows default URL, extra textarea and last-run extra summary', () => {
+test('v13.3.53 panel card shows default URL, extra textarea and last-run extra summary', () => {
   assert.ok(plugin.includes('آدرس پیش‌فرض کرون:'), 'default URL row');
   assert.ok(plugin.includes("$wpcron_info['default_url']"), 'default URL rendered');
   assert.ok(plugin.includes('name="wp_cron_extra_urls"'), 'extra URLs textarea');
@@ -86,16 +86,16 @@ test('v13.3.52 panel card shows default URL, extra textarea and last-run extra s
   assert.ok(ajax.includes("'extra_count' => isset( $res['extra_count'] )"), 'Run-Now response carries extra summary');
 });
 
-test('v13.3.52 pins: plugin version bump + identical deploy copy', () => {
-  assert.match(plugin, /Version:\s*13\.3\.52/);
-  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.52';"), 'panel fallback version');
+test('v13.3.53 pins: plugin version bump + identical deploy copy', () => {
+  assert.match(plugin, /Version:\s*13\.3\.53/);
+  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.53';"), 'panel fallback version');
   assert.equal(pluginDeploy, plugin, 'deploy copy identical');
 });
 
 test('v10.836 pins: scraper version bump + changelogs', () => {
-  assert.match(php, /const APP_VERSION = '10\.837';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.837'/);
-  assert.ok(php.includes("$add('10.837'"), 'php self-audit has the 10.836 entry');
-  assert.ok(php.includes("{v:'10.837'"), 'php UI changelog has the 10.836 entry');
-  assert.ok(ui.includes("{v:'10.837'"), 'node UI changelog has the 10.836 entry');
+  assert.match(php, /const APP_VERSION = '10\.838';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.838'/);
+  assert.ok(php.includes("$add('10.838'"), 'php self-audit has the 10.836 entry');
+  assert.ok(php.includes("{v:'10.838'"), 'php UI changelog has the 10.836 entry');
+  assert.ok(ui.includes("{v:'10.838'"), 'node UI changelog has the 10.836 entry');
 });

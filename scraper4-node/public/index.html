@@ -13434,7 +13434,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.837';
+const S4_LOADED_VERSION='10.838';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13507,6 +13507,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.838', t:'⚡ انتقال یکجا: مستقیم در افزونه، batch در مستقل', items:[
+'در نسخهٔ PHP/افزونه، انتقال یکجا در حالت افزونه بدون API و مستقیم انجام می‌شود و در حالت مستقل با درخواست batch ووکامرس (تا ۱۰۰ محصول) بسیار سریع‌تر شد.',
+'در Node انتقال یکجا هنوز پورت نشده است (endpoint_not_migrated_yet) — تغییری نکرده.',
+]},
 {v:'10.837', t:'🧹 حذف یکبارهٔ فقط محصولات یک پروفایل', items:[
 'دکمهٔ 🧹 کنار کپی/حذف پروفایل در جدول تفکیک پروفایل‌های تب شروع اضافه شد؛ فقط محصولات همان پروفایل حذف می‌شود و خود پروفایل و تنظیماتش می‌ماند. در Node هم زنده تست شد (حذف با کلید و با آدرس؛ پروفایل‌های دیگر سالم).',
 'انتقال یکجا در Node هنوز پورت نشده است (پاسخ endpoint_not_migrated_yet)؛ در نسخهٔ PHP و حالت افزونه فعال است و ایراد توقف آن رفع شد.',

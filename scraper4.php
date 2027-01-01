@@ -428,7 +428,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.837';
+const APP_VERSION = '10.838';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -52665,6 +52665,14 @@ function wooBulkWriteJson(string $file, array $data): bool {
     return true;
 }
 /** در حالت مستقیم: محصولی با همین _amphp_product_key در ووکامرس هست؟ */
+/** v10.838: ترتیب مؤثر انتقال یکجا — داخل وردپرس همیشه «مستقیم» اول (بدون API/HTTP)؛ خارج از وردپرس batch. */
+function wooBulkEffectiveOrder(array $w): array {
+    if (!function_exists('wooDirectAvailable') || !wooDirectAvailable()) return ['api-batch'];
+    $mode = function_exists('wooSyncMode') ? wooSyncMode($w) : 'api';
+    $fb = function_exists('wooSyncFallback') ? wooSyncFallback($w) : 'api_then_direct';
+    if ($mode === 'api' && $fb === 'none') return ['api-batch']; // کاربر صریحاً API-only خواسته است
+    return $fb === 'none' ? ['direct'] : ['direct', 'api'];
+}
 function wooBulkDirectExistingId(string $key): int {
     if ($key === '' || !function_exists('wooDirectAvailable') || !wooDirectAvailable()
         || !class_exists('WP_Query') || !class_exists('WooCommerce')) return 0;
@@ -52716,7 +52724,7 @@ function wooBulkStateOut(array $st, array $extra = []): array {
 }
 
 /** درخواست REST ووکامرس: در حالت افزونه داخلی (rest_do_request، بدون HTTP)، وگرنه cURL. */
-function wooBulkRestRequest(array $w, string $method, string $route, ?array $body = null): array {
+function wooBulkRestRequest(array $w, string $method, string $route, ?array $body = null, int $timeout = 60): array { // v10.838: timeout برای batch
     if (function_exists('wooDirectAvailable') && wooDirectAvailable() && function_exists('rest_do_request')) {
         try {
             $req = new WP_REST_Request(strtoupper($method), '/wc/v3/' . ltrim($route, '/'));
@@ -52738,7 +52746,7 @@ function wooBulkRestRequest(array $w, string $method, string $route, ?array $bod
         || trim((string)($w['consumer_secret'] ?? '')) === '') {
         return ['ok' => false, 'code' => 0, 'error' => 'missing_woo_api_keys'];
     }
-    return wooReq((string)$w['store_url'], (string)$w['consumer_key'], (string)$w['consumer_secret'], strtoupper($method), ltrim($route, '/'), $body);
+    return wooReq((string)$w['store_url'], (string)$w['consumer_key'], (string)$w['consumer_secret'], strtoupper($method), ltrim($route, '/'), $body, $timeout);
 }
 
 /** تعریف ویژگی‌های والد روی محصول متغیر در مسیر مستقیم (REST در create/update خودکار ست می‌کند). */
@@ -52768,7 +52776,7 @@ function wooBulkDirectParentAttributes(int $productId, array $varAttrs): bool {
 }
 
 /** همگام‌سازی تنوع‌های یک محصول منتقل‌شده (batch؛ همان منطق wooSyncProductVariations با ترانسپورت داخلی/REST). */
-function wooBulkSyncVariations(array $w, int $productId, array $varAttrs, array $varRows): array {
+function wooBulkSyncVariations(array $w, int $productId, array $varAttrs, array $varRows, bool $brandNew = false): array { // v10.838: $brandNew
     if ($productId <= 0 || !$varRows) return ['ok' => true, 'synced' => 0];
     if (function_exists('wooDirectAvailable') && wooDirectAvailable()) {
         wooBulkDirectParentAttributes($productId, $varAttrs);
@@ -52785,7 +52793,7 @@ function wooBulkSyncVariations(array $w, int $productId, array $varAttrs, array 
         return implode('|', $parts);
     };
     $existingBySig = [];
-    $exRes = wooBulkRestRequest($w, 'GET', 'products/' . $productId . '/variations?per_page=100');
+    $exRes = $brandNew ? ['ok' => false, 'body' => []] : wooBulkRestRequest($w, 'GET', 'products/' . $productId . '/variations?per_page=100'); // v10.838: محصول تازه تنوعی ندارد؛ GET اضافه حذف شد
     if (!empty($exRes['ok']) && is_array($exRes['body'])) {
         foreach ($exRes['body'] as $ev) {
             if (!is_array($ev) || empty($ev['id'])) continue;
@@ -52823,10 +52831,12 @@ function wooBulkTransferStep(array $state, int $chunk): array {
     $profiles = loadProfiles();
     $sentMap = wooBulkReadJson(WOO_BULK_SENT_FILE, []);
     $events = [];
+    $jobs = [];
     $keys = (array)($state['profiles'] ?? []);
     $withImages = !empty($state['with_images']);
     $onlyNew = !empty($state['only_new']);
     $budget = max(1, $chunk);
+    // فاز ۱ (v10.838): جمع‌آوری payloadهای این دسته — کرسر و بودجه دقیقاً مثل قبل
     while ($budget > 0 && (int)$state['p'] < count($keys)) {
         $pk = (string)$keys[(int)$state['p']];
         $profile = $profiles[$pk] ?? null;
@@ -52887,29 +52897,79 @@ function wooBulkTransferStep(array $state, int $chunk): array {
                     $varAttrs = [];
                 }
             }
-            $r = wooUpsertWithMode($w, $wp, null, $key);
-            if (!empty($r['ok']) && $varRows) {
-                $vid = (int)($r['body']['id'] ?? ($r['id'] ?? ($r['product_id'] ?? 0)));
-                $vr = wooBulkSyncVariations($w, $vid, (array)$varAttrs, $varRows);
-                if (empty($vr['ok'])) {
-                    $state['errors'][] = ['title' => mb_substr($title, 0, 80), 'error' => 'تنوع‌ها همگام نشد: ' . mb_substr((string)($vr['error'] ?? 'خطا'), 0, 160)];
-                    if (count($state['errors']) > 100) $state['errors'] = array_slice($state['errors'], -100);
-                }
-            }
+            $jobs[] = ['title' => $title, 'key' => $key, 'wp' => $wp, 'varAttrs' => $varAttrs, 'varRows' => $varRows];
         } catch (Throwable $e) {
-            $r = ['ok' => false, 'error' => $e->getMessage()];
-        }
-        if (!empty($r['ok'])) {
-            $id = (int)($r['body']['id'] ?? ($r['id'] ?? ($r['product_id'] ?? 0)));
-            $via = (string)($r['via'] ?? 'api');
-            if (!empty($r['updated'])) $state['updated']++; else $state['ok']++;
-            $events[] = ['k' => !empty($r['updated']) ? 'upd' : 'ok', 't' => $title];
-            $sentMap[$key] = ['id' => $id, 'at' => time(), 'via' => $via];
-        } else {
             $state['fail']++;
             $events[] = ['k' => 'fail', 't' => $title];
-            $state['errors'][] = ['title' => mb_substr($title, 0, 80), 'error' => mb_substr((string)($r['error'] ?? 'خطا'), 0, 200)];
+            $state['errors'][] = ['title' => mb_substr($title, 0, 80), 'error' => mb_substr($e->getMessage(), 0, 200)];
             if (count($state['errors']) > 100) $state['errors'] = array_slice($state['errors'], -100);
+        }
+    }
+    // فاز ۲ (v10.838): ارسال دسته — مستقیم در وردپرس، وگرنه یک درخواست batch
+    $order = wooBulkEffectiveOrder($w);
+    if (empty($state['via']['transport'])) {
+        $state['via'] = is_array($state['via'] ?? null) ? $state['via'] : [];
+        $state['via']['transport'] = implode('+', $order);
+        $state['via']['order'] = $order;
+    }
+    $recordOk = static function (array $job, int $id, string $via, bool $updated) use (&$state, &$events, &$sentMap): void {
+        if ($updated) $state['updated']++; else $state['ok']++;
+        $events[] = ['k' => $updated ? 'upd' : 'ok', 't' => $job['title']];
+        $sentMap[$job['key']] = ['id' => $id, 'at' => time(), 'via' => $via];
+    };
+    $recordFail = static function (array $job, string $err) use (&$state, &$events): void {
+        $state['fail']++;
+        $events[] = ['k' => 'fail', 't' => $job['title']];
+        $state['errors'][] = ['title' => mb_substr($job['title'], 0, 80), 'error' => mb_substr($err !== '' ? $err : 'خطا', 0, 200)];
+        if (count($state['errors']) > 100) $state['errors'] = array_slice($state['errors'], -100);
+    };
+    $syncVars = static function (array $job, int $vid, bool $brandNew) use ($w, &$state): void {
+        if (empty($job['varRows']) || $vid <= 0) return;
+        $vr = wooBulkSyncVariations($w, $vid, (array)$job['varAttrs'], (array)$job['varRows'], $brandNew);
+        if (empty($vr['ok'])) {
+            $state['errors'][] = ['title' => mb_substr($job['title'], 0, 80), 'error' => 'تنوع‌ها همگام نشد: ' . mb_substr((string)($vr['error'] ?? 'خطا'), 0, 160)];
+            if (count($state['errors']) > 100) $state['errors'] = array_slice($state['errors'], -100);
+        }
+    };
+    $sendOne = static function (array $job, array $wEff) use (&$state, $recordOk, $recordFail, $syncVars): void {
+        try { $r = wooUpsertWithMode($wEff, $job['wp'], null, $job['key']); }
+        catch (Throwable $e) { $r = ['ok' => false, 'error' => $e->getMessage()]; }
+        if (!empty($r['ok'])) {
+            $id = (int)($r['body']['id'] ?? ($r['id'] ?? ($r['product_id'] ?? 0)));
+            $recordOk($job, $id, (string)($r['via'] ?? 'direct'), !empty($r['updated']));
+            $syncVars($job, $id, empty($r['updated']));
+        } else {
+            $recordFail($job, (string)($r['error'] ?? 'خطا'));
+        }
+    };
+    if ($jobs && $order[0] === 'direct') {
+        $wEff = $w;
+        $wEff['sync_mode'] = 'direct';
+        $wEff['sync_fallback'] = ($order === ['direct']) ? 'none' : 'direct_then_api';
+        foreach ($jobs as $job) $sendOne($job, $wEff);
+    } elseif ($jobs) {
+        $create = [];
+        foreach ($jobs as $job) $create[] = $job['wp'];
+        $br = wooBulkRestRequest($w, 'POST', 'products/batch', ['create' => $create], 120);
+        $items = is_array($br['body']['create'] ?? null) ? $br['body']['create'] : null;
+        if (!empty($br['ok']) && is_array($items)) {
+            foreach ($jobs as $i2 => $job) {
+                $item = $items[$i2] ?? null;
+                if (is_array($item) && !empty($item['id']) && empty($item['code'])) {
+                    $id = (int)$item['id'];
+                    $recordOk($job, $id, 'api-batch', false);
+                    $syncVars($job, $id, true);
+                } else {
+                    $msg = is_array($item) ? (string)($item['message'] ?? ($item['error'] ?? '')) : '';
+                    $recordFail($job, $msg !== '' ? $msg : ('خطای batch ووکامرس (کد ' . (int)($br['code'] ?? 0) . ')'));
+                }
+            }
+        } elseif ((int)($br['code'] ?? 0) === 404 || (int)($br['code'] ?? 0) === 405) {
+            foreach ($jobs as $job) $sendOne($job, $w); // فروشگاه بدون batch — مسیر تکی قبلی
+        } else {
+            $errTxt = (string)($br['error'] ?? '');
+            if ($errTxt === '' && is_array($br['body'] ?? null)) $errTxt = (string)($br['body']['message'] ?? '');
+            foreach ($jobs as $job) $recordFail($job, 'batch ناموفق (کد ' . (int)($br['code'] ?? 0) . ')' . ($errTxt !== '' ? ': ' . $errTxt : ''));
         }
     }
     if ($events) {
@@ -53009,7 +53069,8 @@ function wooBulkPeriodicTick(string $source = 'cron'): array {
                 'ok' => 0, 'updated' => 0, 'skip' => 0, 'fail' => 0, 'errors' => [], 'log' => [], 'current_profile' => '',
                 'current' => '', 'started_at' => $now, 'updated_at' => $now,
                 'via' => ['plugin_mode' => $directOk,
-                          'order' => function_exists('wooSyncAttemptOrder') ? wooSyncAttemptOrder($w) : []],
+                          'order' => wooBulkEffectiveOrder($w),
+                          'transport' => implode('+', wooBulkEffectiveOrder($w))],
             ];
             $sch['last_run'] = $now;
             wooBulkWriteJson(WOO_BULK_SCHEDULE_FILE, $sch);
@@ -53262,7 +53323,8 @@ if (isset($_GET['woo_bulk_transfer'])) {
                 'current' => '', 'started_at' => time(), 'updated_at' => time(),
                 'via' => [
                     'plugin_mode' => $directOk,
-                    'order' => function_exists('wooSyncAttemptOrder') ? wooSyncAttemptOrder($w) : [],
+                    'order' => wooBulkEffectiveOrder($w),
+                    'transport' => implode('+', wooBulkEffectiveOrder($w)),
                 ],
             ];
             if ($total > 0) {
@@ -58353,6 +58415,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.838','انتقال یکجا مستقیم و سریع: در افزونه بدون API (CRUD داخلی) + batch در حالت مستقل',
+        strpos($selfSrc,"{v:'10." . "838'")!==false
+        &&version_compare(APP_VERSION,'10.838','>='));
     $add('10.837','دکمهٔ حذف یکبارهٔ فقط محصولات هر پروفایل در جدول تفکیک پروفایل‌های تب شروع + رفع گم‌شدن توقف در انتقال یکجا (وسط دسته و در تیک دوره‌ای)',
         strpos($selfSrc,"{v:'10." . "837'")!==false
         &&version_compare(APP_VERSION,'10.837','>='));
@@ -113017,7 +113082,7 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
 <div class="sres hidden" id="wR"></div>
 <div style="margin-top:10px;background:#0f172a;border:1px solid #475569;border-radius:8px;padding:10px">
 <div style="font-weight:700;font-size:13px;color:#fbbf24">⚡ انتقال یکجای محصولات ذخیره‌شده به ووکامرس</div>
-<div style="font-size:11px;color:#94a3b8;margin:4px 0 8px;line-height:1.9">همهٔ محصولات ذخیره‌شدهٔ پروفایل را از روی دیسک (بدون آپلود مرورگر) در دسته‌های کوچک منتقل می‌کند. در <b>حالت افزونه</b> با API مستقیم ووکامرس و بدون HTTP انجام می‌شود و بسیار سریع است؛ در غیر این صورت با REST ووکامرس. عکس شاخص و گالری و <b>تنوع‌ها</b> (قیمت و موجودی هر ترکیب) هم منتقل می‌شوند. تیک «انتشار مستقیم» محصولات را منتشر می‌کند تا در سایت برای بازدیدکننده <b>۴۰۴</b> ندهند (وضعیت پیش‌نویس ۴۰۴ می‌دهد). بستن مرورگر وسط کار اشکالی ندارد — ادامه با بارگذاری صفحه از سر گرفته می‌شود.</div>
+<div style="font-size:11px;color:#94a3b8;margin:4px 0 8px;line-height:1.9">همهٔ محصولات ذخیره‌شدهٔ پروفایل را از روی دیسک (بدون آپلود مرورگر) در دسته‌های کوچک منتقل می‌کند. در <b>حالت افزونه</b> مستقیم با CRUD ووکامرس (درون وردپرس، بدون HTTP و بدون API) انجام می‌شود؛ در حالت مستقل هم هر دسته با <b>یک درخواست batch</b> ووکامرس (تا ۱۰۰ محصول) ساخته می‌شود، نه محصول‌به‌محصول. عکس شاخص و گالری و <b>تنوع‌ها</b> (قیمت و موجودی هر ترکیب) هم منتقل می‌شوند. تیک «انتشار مستقیم» محصولات را منتشر می‌کند تا در سایت برای بازدیدکننده <b>۴۰۴</b> ندهند (وضعیت پیش‌نویس ۴۰۴ می‌دهد). بستن مرورگر وسط کار اشکالی ندارد — ادامه با بارگذاری صفحه از سر گرفته می‌شود.</div>
 <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:11px">
 <label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="wbAllProfiles"> همهٔ پروفایل‌ها</label>
 <label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="wbImages" checked> همراه تصویر</label>
@@ -120715,6 +120780,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.838', t:'⚡ انتقال یکجا مستقیم و سریع — بدون API در افزونه', items:[
+'در حالت افزونه (پنل وردپرس)، انتقال یکجا حالا همیشه با CRUD مستقیم ووکامرس درون وردپرس انجام می‌شود — بدون HTTP و بدون API — مگر اینکه در تنظیمات صریحاً حالت API-only انتخاب شده باشد. قبلاً پیش‌فرض روی API بود و انتقال دسته‌ای کند و پررفت‌وآمد بود.',
+'در حالت مستقل (اسکریپر PHP جدا از وردپرس)، محصولات هر دسته با یک درخواست products/batch ووکامرس (تا ۱۰۰ محصول در یک درخواست) ساخته می‌شوند، نه یک درخواست جدا برای هر محصول؛ تنوع‌های محصول تازه هم بدون درخواست اضافیِ خواندن اختلاف ثبت می‌شوند. فروشگاه‌های بدون batch خودکار به مسیر تکی قبلی برمی‌گردند.',
+'همگام‌سازی مستقیم قدیمی افزونه («همگام‌سازی و درج در دیتابیس») با کلید پایدار _amphp_product_key هم‌سو شد تا با «فقط منتقل‌نشده‌ها»ی انتقال یکجا تداخل و دوباره‌کاری نداشته باشد.',
+]},
   {v:'10.837', t:'🧹 حذف یکبارهٔ فقط محصولات یک پروفایل + رفع توقف انتقال یکجا', items:[
 'در جدول «تفکیک محصولات پروفایل‌ها» در تب شروع، کنار دکمه‌های کپی و حذف پروفایل، دکمهٔ 🧹 اضافه شد: با تأیید، فقط محصولات ذخیره‌شدهٔ همان پروفایل یکجا حذف می‌شوند؛ خود پروفایل و تنظیماتش باقی می‌ماند و محصولات پروفایل‌های دیگر دست نمی‌خورند. اگر همان پروفایل در ویرایشگر فعال باشد، فهرست روی صفحه هم خالی می‌شود.',
 'بازبینی زندهٔ انتقال یکجا (کارت تب ارسال و حالت افزونه داخل وردپرس): قرارداد شروع/ادامه/توقف/حذف همه/دوره‌ای سالم بود؛ ایراد «توقف وسط دسته گم می‌شد» رفع شد — توقف حالا بدون قفل هم اثر می‌کند، هنگام نوشتن نتیجهٔ دسته حفظ می‌شود و تیک دوره‌ای هم بین دسته‌ها آن را چک می‌کند.',
@@ -138430,7 +138500,8 @@ function wooBulkRender(d){
   if(d.elapsed_sec>0)txt+=' | ⏱ '+wooBulkFmtDur(d.elapsed_sec);
   if(!d.done&&d.eta_sec>0)txt+=' | ~'+wooBulkFmtDur(d.eta_sec)+' مانده';
   $('wbSS').textContent=txt;
-  if(d.via&&d.via.plugin_mode)$('wbMode').textContent='⚡ حالت افزونه: مستقیم، بدون API';
+  if(d.via&&d.via.plugin_mode)$('wbMode').textContent='⚡ حالت افزونه: مستقیم (CRUD داخلی)، بدون API';
+  else if(d.via&&d.via.transport)$('wbMode').textContent='مسیر انتقال یکجا: '+d.via.transport;
   else if(d.via&&d.via.order&&d.via.order.length)$('wbMode').textContent='مسیر ارسال: '+d.via.order.join(' ← ');
   $('wbErr').innerHTML=(d.errors||[]).map(e=>'❌ '+wooBulkEsc(e.title)+' — '+wooBulkEsc(e.error)).join('<br>');
   wooBulkRenderLog('wbLog',d.log);

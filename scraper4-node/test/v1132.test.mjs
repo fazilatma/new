@@ -27,7 +27,7 @@ const webconsole = readFileSync(new URL('../../webconsole.php', import.meta.url)
 test('v10.827 live status: event log + timing in transfer step and StateOut', () => {
   assert.match(php, /const WOO_BULK_DELETE_STATE_FILE = __DIR__ \. '\/woo_bulk_delete_state\.json'/);
   // ring-buffer log collected during the chunk
-  assert.match(php, /\$events\[\] = \['k' => !empty\(\$r\['updated'\]\) \? 'upd' : 'ok', 't' => \$title\];/);
+  assert.match(php, /\$events\[\] = \['k' => \$updated \? 'upd' : 'ok', 't' => \$job\['title'\]\];/);
   assert.match(php, /\$events\[\] = \['k' => 'fail', 't' => \$title\];/);
   assert.match(php, /\$state\['log'\] = array_slice\(array_merge\(\(array\)\(\$state\['log'\] \?\? \[\]\), \$events\), -40\);/);
   // current profile tracking
@@ -75,8 +75,8 @@ test('v10.827 delete-all: guarded chunked deletion (direct + REST batch)', () =>
 });
 
 test('v10.827 pins: version bump + changelogs + deploy safety', () => {
-  assert.match(php, /const APP_VERSION = '10\.837';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.837'/);
+  assert.match(php, /const APP_VERSION = '10\.838';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.838'/);
   assert.ok(php.includes("$add('10.827'"), 'php self-audit has the 10.827 entry');
   assert.ok(php.includes("{v:'10.827'"), 'php UI changelog has the 10.827 entry');
   assert.ok(ui.includes("{v:'10.827'"), 'node UI changelog has the 10.827 entry');

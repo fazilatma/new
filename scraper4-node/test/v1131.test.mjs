@@ -42,7 +42,7 @@ test('v10.826 variations: bulk step sends variable products + batch variation sy
   assert.match(php, /\$wp\['type'\] = 'variable';/);
   assert.match(php, /\$wp\['attributes'\] = \$varAttrs;/);
   // after a successful upsert, variations are synced and failures surfaced
-  assert.match(php, /wooBulkSyncVariations\(\$w, \$vid, \(array\)\$varAttrs, \$varRows\)/);
+  assert.match(php, /wooBulkSyncVariations\(\$w, \$vid, \(array\)\$job\['varAttrs'\], \(array\)\$job\['varRows'\], \$brandNew\)/);
   assert.match(php, /تنوع‌ها همگام نشد/);
   // old caveat copy is gone; card now says variations are included
   assert.ok(!php.includes('(برای تنوع از «ارسال ووکامرس» معمولی استفاده کنید)'), 'old no-variations caveat removed from the card');
@@ -66,8 +66,8 @@ test('v10.826 publish tick: anti-404 control in the panel (bulk card + settings 
 });
 
 test('v10.826 pins: version bump + changelogs', () => {
-  assert.match(php, /const APP_VERSION = '10\.837';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.837'/);
+  assert.match(php, /const APP_VERSION = '10\.838';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.838'/);
   assert.ok(php.includes("$add('10.826'"), 'php self-audit has the 10.826 entry');
   assert.ok(php.includes("{v:'10.826'"), 'php UI changelog has the 10.826 entry');
   assert.ok(ui.includes("{v:'10.826'"), 'node UI changelog has the 10.826 entry');

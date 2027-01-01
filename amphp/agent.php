@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.52
+ * Version: 13.3.53
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -3187,14 +3187,28 @@ class Scraper_Auto_Shop_Plugin {
 			}
 
 			$existing_id = 0;
-			$existing = get_posts( array(
-				'post_type'   => 'product',
-				'title'       => $title,
-				'post_status' => 'any',
-				'numberposts' => 1,
-			) );
-			if ( ! empty( $existing ) && isset( $existing[0]->ID ) ) {
-				$existing_id = (int) $existing[0]->ID;
+			/* v13.3.53: اول کلید پایدار _amphp_product_key (همان امضای انتقال یکجای اسکرپر)، بعد عنوان. */
+			if ( (string) ( $p['key'] ?? '' ) !== '' ) {
+				$mexist = get_posts( array(
+					'post_type'      => 'product',
+					'post_status'    => 'any',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+					'no_found_rows'  => true,
+					'meta_query'     => array( array( 'key' => '_amphp_product_key', 'value' => (string) $p['key'] ) ),
+				) );
+				if ( ! empty( $mexist ) ) { $existing_id = (int) $mexist[0]; }
+			}
+			if ( $existing_id === 0 ) {
+				$existing = get_posts( array(
+					'post_type'   => 'product',
+					'title'       => $title,
+					'post_status' => 'any',
+					'numberposts' => 1,
+				) );
+				if ( ! empty( $existing ) && isset( $existing[0]->ID ) ) {
+					$existing_id = (int) $existing[0]->ID;
+				}
 			}
 
 			$post_data = array(
@@ -3238,6 +3252,7 @@ class Scraper_Auto_Shop_Plugin {
 				update_post_meta( $product_id, '_stock_status', 'instock' );
 				update_post_meta( $product_id, '_amphp_sync_via', 'direct' );
 				if ( isset( $p['id'] ) && ( $p['source'] ?? '' ) === 'scraper' ) { update_post_meta( $product_id, '_amphp_profile_id', (string) $p['id'] ); }
+				if ( (string) ( $p['key'] ?? '' ) !== '' ) { update_post_meta( $product_id, '_amphp_product_key', (string) $p['key'] ); } // v13.3.53
 				update_post_meta( $product_id, '_amphp_sync_at', time() );
 				if ( $cat !== '' ) {
 					wp_set_object_terms( $product_id, $cat, 'product_cat' );
@@ -13834,7 +13849,7 @@ public static function get_embedded_storefront_assets() {
 		$woo_direct_ready = $woo_has_wc && $woo_enabled && in_array( $woo_sync_mode, array( 'direct', 'auto' ), true );
 		$scraper_direct_url = plugins_url( 'scraper4.php', __FILE__ );
 		/* v13.3.46: نسخهٔ افزونه از هدر همین فایل خوانده و در پنل نوشته می‌شود (نشان قبلی v13.3.32 ثابت و کهنه بود) */
-		$amphp_plugin_version = '13.3.52';
+		$amphp_plugin_version = '13.3.53';
 		if ( function_exists( 'get_file_data' ) ) {
 			$amphp_plugin_data = get_file_data( __FILE__, array( 'Version' => 'Version' ), 'plugin' );
 			if ( ! empty( $amphp_plugin_data['Version'] ) ) { $amphp_plugin_version = (string) $amphp_plugin_data['Version']; }
@@ -16748,6 +16763,7 @@ public static function get_embedded_storefront_assets() {
 								</button>
 								<span id="syncWooStatus" style="font-size:0.88rem; font-weight:700;"></span>
 							</div>
+							<div style="font-size:0.8rem;color:#64748b;margin-top:6px;line-height:1.8">💡 برای انتقال دسته‌ای محصولات ذخیره‌شدهٔ پروفایل‌ها با پیشرفت زنده و کرسر (و توقف امن)، از کارت «⚡ انتقال یکجا» در تب ارسالِ اسکرپر استفاده کنید — در حالت افزونه مستقیم و بدون API اجرا می‌شود. این دکمهٔ قدیمی همهٔ محصولات را در یک درخواست اجرا می‌کند.</div>
 							<!-- v13.2 / v10.103: صف کارت‌محصول همگام مستقیم -->
 							<div id="amphpDirectSyncQueue" style="display:none; margin-top:16px; border:1px solid #cbd5e1; border-radius:14px; overflow:hidden; background:#0f172a;">
 								<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 14px; background:#1e293b; border-bottom:1px solid #334155; flex-wrap:wrap;">
