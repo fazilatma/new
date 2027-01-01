@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.838).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.839).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -90,7 +90,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.838';
+export const LEGACY_VERSION = '10.839';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 
 // ------------------------------------------------------------ v10.804
@@ -588,6 +588,10 @@ async function handleExtractGet(extract, q, res) {
   }
   if (q.has('extract_queue_clear_done')) {
     sendJson(res, 200, await extract.queueClearDone());
+    return true;
+  }
+  if (q.has('extract_queue_cleanup_settings')) {
+    sendJson(res, 200, await extract.queueCleanupSettings({ every_hours: q.get('every_hours'), run_now: q.get('run_now') }));
     return true;
   }
   if (q.has('extract_stop')) {

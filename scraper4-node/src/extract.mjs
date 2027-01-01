@@ -43,9 +43,10 @@ import { isDigikalaUrl, isEmallsUrl, isSnappshopUrl, parseListByEngine } from '.
 import { basalamBestSellersProfileKey, basalamBestSellersProfileUrl } from './profiles.mjs';
 import { isPlainObject } from './store.mjs';
 
-export const APP_VERSION = '10.838';
+export const APP_VERSION = '10.839';
 const AUTO_RESUME_WINDOW = 3600;
 const QUEUE_FILE = 'extract_queue.json';
+const QUEUE_CLEANUP_FILE = 'extract_queue_cleanup.json'; // v10.839: periodic cleanup of finished queue rows
 const PROGRESS_FILE = 'extract_progress.json';
 const WORKER_QUEUE_FILE = 'worker_queue.json';
 const STOP_FILE = 'extract_stop_signal.json';
@@ -3292,6 +3293,7 @@ export class ExtractService {
 
   async cronTick() {
     const resumed = await this.autoResume('cron', false);
+    await this.queueCleanupTick(false).catch(() => {}); // v10.839: periodic finished-row cleanup
     const cn = await this.store.loadConnections();
     const profiles = await this.store.loadProfiles();
     const syncState = (await this.store.readJsonRaw('sync_state.json')) || {};
@@ -3773,9 +3775,12 @@ export class ExtractService {
     }
     void dirty;
     const ar = await this.autoResume('queue_status', true);
+    // v10.839: periodic cleanup of finished rows (default hourly) on the queue poll
+    const cleanupRes = await this.queueCleanupTick(false).catch(() => ({ ok: false }));
     queue = await this.readQueue();
     progress = await this.readProgress();
-    return { ok: true, entries: queue.entries, progress, auto_resume: ar?.resumed ?? [], extract_task_concurrency: extractConcurrencyOf(cn), extract_running: this.runningMap.size };
+    const cleanupSettings = await this.queueCleanupRead();
+    return { ok: true, entries: queue.entries, progress, auto_resume: ar?.resumed ?? [], extract_task_concurrency: extractConcurrencyOf(cn), extract_running: this.runningMap.size, queue_cleanup: { ...this.queueCleanupOut(cleanupSettings, queue), removed_now: cleanupRes?.removed ?? 0 } };
   }
 
   async extractReport(queueId) {
@@ -3818,6 +3823,79 @@ export class ExtractService {
       await this.clearStopSignal(qid);
     }
     return { ok: true, removed };
+  }
+
+  // v10.839: periodic cleanup of finished extract-queue rows (default hourly; 0 = off).
+  // "Finished" = done/failed/superseded — the same set as the manual clear-done button.
+  // Paused (resumable) rows are never removed.
+  async queueCleanupRead() {
+    const dflt = { every_hours: 1, last_run: 0, last_removed: 0, updated_at: 0 };
+    const s = await this.store.readJsonRaw(QUEUE_CLEANUP_FILE).catch(() => null);
+    const out = { ...dflt, ...(isPlainObject(s) ? s : {}) };
+    out.every_hours = Math.max(0, Math.min(24, parseInt(out.every_hours ?? 1, 10) || 0));
+    return out;
+  }
+
+  queueCleanupOut(s, queue) {
+    const every = Math.max(0, Math.min(24, parseInt(s?.every_hours ?? 1, 10) || 0));
+    const last = parseInt(s?.last_run ?? 0, 10) || 0;
+    const next = every > 0 && last > 0 ? Math.max(0, last + every * 3600 - this.now()) : 0;
+    let finished = 0;
+    for (const e of queue?.entries ?? []) {
+      if (e && ['done', 'failed', 'superseded'].includes(String(e.status ?? ''))) finished++;
+    }
+    return { every_hours: every, last_run: last, last_removed: parseInt(s?.last_removed ?? 0, 10) || 0, next_in_sec: next, finished_count: finished };
+  }
+
+  async queueCleanupTick(force = false) {
+    const s = await this.queueCleanupRead();
+    const every = s.every_hours;
+    if (every <= 0 && !force) return { ok: true, skipped: 'disabled' };
+    const now = this.now();
+    const last = parseInt(s.last_run ?? 0, 10) || 0;
+    if (!force && last > 0 && now - last < every * 3600) return { ok: true, skipped: 'not_due', next_in_sec: last + every * 3600 - now };
+    let removed = 0;
+    const removedIds = [];
+    await this.store.withLock(QUEUE_FILE, async () => {
+      const q = await this.readQueue();
+      const before = q.entries.length;
+      const cutoff = every > 0 ? now - every * 3600 : 0; // v10.839: only finished rows older than one interval are removed (a just-finished row stays visible)
+      q.entries = q.entries.filter((e) => {
+        if (e && ['done', 'failed', 'superseded'].includes(String(e.status ?? ''))) {
+          const finAt = parseInt(e.done_at ?? e.updated_at ?? 0, 10) || 0;
+          if (force || finAt <= 0 || finAt <= cutoff) { removedIds.push(String(e.id ?? '')); return false; }
+        }
+        return true;
+      });
+      removed = before - q.entries.length;
+      if (removed > 0) await this.store.writeJson(QUEUE_FILE, q);
+    });
+    for (const rid of removedIds) {
+      if (rid !== '') { try { await unlink(this.store.filePath(this.reportFile(rid))); } catch { /* ignore */ } }
+    }
+    s.last_run = now;
+    s.last_removed = removed;
+    s.updated_at = now;
+    await this.store.writeJson(QUEUE_CLEANUP_FILE, s).catch(() => {});
+    return { ok: true, ran: true, removed };
+  }
+
+  async queueCleanupSettings(fields = {}) {
+    const s = await this.queueCleanupRead();
+    const ev = fields.every_hours;
+    if (ev !== undefined && ev !== '' && ev !== null) {
+      s.every_hours = Math.max(0, Math.min(24, parseInt(ev, 10) || 0));
+      s.updated_at = this.now();
+      await this.store.writeJson(QUEUE_CLEANUP_FILE, s).catch(() => {});
+    }
+    let removed = 0;
+    if (fields.run_now) {
+      const r = await this.queueCleanupTick(true);
+      removed = r.removed ?? 0;
+    }
+    const fresh = await this.queueCleanupRead();
+    const queue = await this.readQueue();
+    return { ok: true, removed, settings: this.queueCleanupOut(fresh, queue) };
   }
 
   async queueClearDone() {

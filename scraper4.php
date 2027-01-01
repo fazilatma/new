@@ -271,6 +271,7 @@ const AUTO_LOG_KEEP      = 50;    // چند اجرای آخرِ هر کار نگ
 const AUTO_MAX_PER_TICK  = 2;     // سقفِ کارهای اجراشده در هر تیکِ کران
 const EXTRACT_STOP_FILE = __DIR__ . '/extract_stop_signal.json';
 const EXTRACT_QUEUE_FILE = __DIR__ . '/extract_queue.json';
+const EXTRACT_QUEUE_CLEANUP_FILE = __DIR__ . '/extract_queue_cleanup.json'; // v10.839: تنظیمات پاکسازی دوره‌ای ردیف‌های تمام‌شدهٔ صف استخراج
 /* v10.183: صفِ عملیاتِ worker دائمیِ سرور. وقتی server.sh با worker بالا باشد،
    درخواست‌های سنگین وب فقط job می‌سازند و پردازهٔ CLI دائمی آن‌ها را اجرا می‌کند. */
 const WORKER_QUEUE_FILE = __DIR__ . '/worker_queue.json';
@@ -428,7 +429,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.838';
+const APP_VERSION = '10.839';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -1339,6 +1340,69 @@ return $q;
  *  همان پروفایل فقط کار تکراری می‌سازد و در بدترین حالت دو پردازش موازی
  *  روی یک فهرست محصولات.
  * ===================================================================== */
+
+/* =====================================================================
+ *  v10.839: پاکسازی دوره‌ای ردیف‌های تمام‌شدهٔ صف استخراج
+ *  پیش‌فرض هر ۱ ساعت؛ ۰ یعنی خاموش. «تمام‌شده» = همان معنای دکمهٔ 🧹 دستی:
+ *  done / failed / superseded (ردیف pausedِ قابل‌ادامه هرگز حذف نمی‌شود).
+ * ===================================================================== */
+function extractQueueCleanupRead(): array {
+    $d = ['every_hours' => 1, 'last_run' => 0, 'last_removed' => 0, 'updated_at' => 0];
+    if (!function_exists('wooBulkReadJson')) return $d;
+    $st = wooBulkReadJson(EXTRACT_QUEUE_CLEANUP_FILE, []);
+    $out = array_merge($d, is_array($st) ? $st : []);
+    $out['every_hours'] = max(0, min(24, (int)($out['every_hours'] ?? 1)));
+    return $out;
+}
+function extractQueueCleanupWrite(array $st): bool {
+    if (!function_exists('wooBulkWriteJson')) return false;
+    $st['updated_at'] = time();
+    return wooBulkWriteJson(EXTRACT_QUEUE_CLEANUP_FILE, $st);
+}
+function extractQueueCleanupOut(array $st, ?array $queue = null): array {
+    $every = max(0, min(24, (int)($st['every_hours'] ?? 1)));
+    $last = (int)($st['last_run'] ?? 0);
+    $next = 0;
+    if ($every > 0 && $last > 0) $next = max(0, $last + $every * 3600 - time());
+    $finished = 0;
+    if ($queue !== null) foreach ((array)($queue['entries'] ?? []) as $e) {
+        if (is_array($e) && in_array((string)($e['status'] ?? ''), ['done', 'failed', 'superseded'], true)) $finished++;
+    }
+    return ['every_hours' => $every, 'last_run' => $last, 'last_removed' => (int)($st['last_removed'] ?? 0),
+            'next_in_sec' => $next, 'finished_count' => $finished];
+}
+function extractQueueCleanupTick(bool $force = false): array {
+    $st = extractQueueCleanupRead();
+    $every = (int)$st['every_hours'];
+    if ($every <= 0 && !$force) return ['ok' => true, 'skipped' => 'disabled'];
+    $now = time();
+    $last = (int)($st['last_run'] ?? 0);
+    if (!$force && $last > 0 && ($now - $last) < $every * 3600) return ['ok' => true, 'skipped' => 'not_due'];
+    $queue = extractReadQueue();
+    $removedIds = [];
+    $kept = [];
+    $cutoff = $every > 0 ? $now - $every * 3600 : 0; // v10.839: فقط ردیفِ تمام‌شدهٔ قدیمی‌تر از یک بازه پاک می‌شود تا ردیفِ تازه بعد از اجرا بماند
+    foreach ((array)($queue['entries'] ?? []) as $e) {
+        if (is_array($e) && in_array((string)($e['status'] ?? ''), ['done', 'failed', 'superseded'], true)) {
+            $finAt = (int)($e['done_at'] ?? ($e['updated_at'] ?? 0));
+            if ($force || $finAt <= 0 || $finAt <= $cutoff) {
+                $removedIds[] = (string)($e['id'] ?? '');
+                continue;
+            }
+        }
+        $kept[] = $e;
+    }
+    $removed = count($removedIds);
+    if ($removed > 0) {
+        $queue['entries'] = array_values($kept);
+        extractWriteQueue($queue);
+        foreach ($removedIds as $rid) if ($rid !== '') @unlink(extractReportFile($rid));
+    }
+    $st['last_run'] = $now;
+    $st['last_removed'] = $removed;
+    extractQueueCleanupWrite($st);
+    return ['ok' => true, 'ran' => true, 'removed' => $removed];
+}
 
 /** وضعیت‌هایی که یعنی «هنوز تمام نشده» */
 function queueActiveStatuses(): array {
@@ -32661,7 +32725,12 @@ foreach((array)($queue['entries']??[])as$_ownerRow){
 }
 foreach($_retryOwners as$_ownerPk=>$_owner)extractQueueSupersedeOlderPausedRows((string)$_ownerPk,(string)$_owner['id']);
 $queue=extractReadQueue();
-echo json_encode(['ok'=>true,'entries'=>$queue['entries'],'progress'=>$progress,'auto_resume'=>$_arQueueRes['resumed']??[]],JSON_UNESCAPED_UNICODE);
+/* v10.839: پاکسازی دوره‌ای ردیف‌های تمام‌شده (پیش‌فرض هر ۱ ساعت) روی poll صف */
+$_exqCleanupRes = function_exists('extractQueueCleanupTick') ? extractQueueCleanupTick(false) : ['ok' => true];
+if (!empty($_exqCleanupRes['ran']) && (int)($_exqCleanupRes['removed'] ?? 0) > 0) $queue = extractReadQueue();
+$_exqCleanupOut = extractQueueCleanupOut(extractQueueCleanupRead(), $queue);
+$_exqCleanupOut['removed_now'] = (int)($_exqCleanupRes['removed'] ?? 0);
+echo json_encode(['ok'=>true,'entries'=>$queue['entries'],'progress'=>$progress,'auto_resume'=>$_arQueueRes['resumed']??[],'queue_cleanup'=>$_exqCleanupOut],JSON_UNESCAPED_UNICODE);
 exit;
 }
 
@@ -32711,6 +32780,23 @@ foreach($queue['entries'] as $e){
 $queue['entries']=array_values(array_filter($queue['entries'],fn($e)=>!in_array(($e['status']??''),['done','failed','superseded'],true)));
 extractWriteQueue($queue);
 echo json_encode(['ok'=>true,'removed'=>$before-count($queue['entries'])],JSON_UNESCAPED_UNICODE);exit;
+}
+
+/* v10.839: تنظیم پاکسازی دوره‌ای ردیف‌های تمام‌شدهٔ صف استخراج (پیش‌فرض ۱ ساعت؛ ۰=خاموش) + run_now=1 برای اجرای فوری */
+if(isset($_GET['extract_queue_cleanup_settings'])){
+header('Content-Type: application/json; charset=UTF-8');
+$st=extractQueueCleanupRead();
+$reqEvery=$_POST['every_hours'] ?? $_GET['every_hours'] ?? null;
+if($reqEvery!==null&&$reqEvery!==''){
+    $st['every_hours']=max(0,min(24,(int)$reqEvery));
+    extractQueueCleanupWrite($st);
+}
+$removed=0;
+if(!empty($_POST['run_now'])||!empty($_GET['run_now'])){
+    $tickRes=extractQueueCleanupTick(true);
+    $removed=(int)($tickRes['removed']??0);
+}
+echo json_encode(['ok'=>true,'removed'=>$removed,'settings'=>extractQueueCleanupOut(extractQueueCleanupRead(),extractReadQueue())],JSON_UNESCAPED_UNICODE);exit;
 }
 
 if(isset($_GET['extract_stop'])){
@@ -42697,6 +42783,10 @@ if(function_exists('s4ThirdPartyExplorerTick')){
 /* v10.828: انتقال دوره‌ای محصولات ذخیره‌شده به ووکامرس (اگر در کارت انتقال یکجا فعال شده باشد) */
 if(function_exists('wooBulkPeriodicTick')){
     try{$GLOBALS['_wooBulkPeriodic']=wooBulkPeriodicTick($_cronVisualKind.'_cron');}catch(Throwable $_wbp){$GLOBALS['_wooBulkPeriodic']=['ok'=>false,'error'=>$_wbp->getMessage()];}
+}
+/* v10.839: پاکسازی دوره‌ای ردیف‌های تمام‌شدهٔ صف استخراج */
+if(function_exists('extractQueueCleanupTick')){
+    try{$GLOBALS['_extractQueueCleanup']=extractQueueCleanupTick(false);}catch(Throwable $_eqc){$GLOBALS['_extractQueueCleanup']=['ok'=>false,'error'=>$_eqc->getMessage()];}
 }
 /* v10.643: extraction owns an independent flock, so it must not wait even to
    acquire .cron_run.lock. An older matrix/network request may legitimately
@@ -58415,6 +58505,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.839','پاکسازی دوره‌ای ردیف‌های تمام‌شدهٔ صف استخراج با پیش‌فرض هر ۱ ساعت',
+        strpos($selfSrc,"{v:'10." . "839'")!==false
+        &&version_compare(APP_VERSION,'10.839','>='));
     $add('10.838','انتقال یکجا مستقیم و سریع: در افزونه بدون API (CRUD داخلی) + batch در حالت مستقل',
         strpos($selfSrc,"{v:'10." . "838'")!==false
         &&version_compare(APP_VERSION,'10.838','>='));
@@ -112189,6 +112282,19 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
                             <span id="exqLive" style="font-size:9px;color:#4ade80;align-self:center;display:none" title="صف خودش تازه می‌شود — نیازی به کلیک نیست">● زنده</span>
                         </div>
                     </div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;color:#94a3b8;margin-bottom:6px">
+                        <span>🧹 پاکسازی خودکار ردیف‌های تمام‌شده هر</span>
+                        <select id="exqCleanupEvery" onchange="saveExtractQueueCleanupSettings()" style="background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:4px;font-size:10px;padding:2px 4px">
+                            <option value="0">خاموش</option>
+                            <option value="1">۱ ساعت</option>
+                            <option value="3">۳ ساعت</option>
+                            <option value="6">۶ ساعت</option>
+                            <option value="12">۱۲ ساعت</option>
+                            <option value="24">۲۴ ساعت</option>
+                        </select>
+                        <span id="exqCleanupInfo" style="color:#64748b"></span>
+                        <button class="btn btn-gray" onclick="runExtractQueueCleanupNow()" style="font-size:10px;padding:2px 8px" title="پاکسازی فوری ردیف‌های تمام‌شده">پاکسازی الان</button>
+                    </div>
                     <div id="extractQueueList" style="font-size:11px;color:#94a3b8">بارگذاری...</div>
                 </div>
             </div>
@@ -119473,6 +119579,7 @@ function refreshExtractQueue(){
   fetch('?extract_queue_status=1').then(r=>r.json()).then(d=>{
     if(!d.ok)return;
     renderExtractQueue(d.entries||[], d.progress||{});
+    exqRenderCleanupSettings(d.queue_cleanup);
     const entries=d.entries||[];
     try{window._extractProfileNames={};for(const _e of entries){if(_e&&_e.profile_key&&_e.profile_name)window._extractProfileNames[_e.profile_key]=_e.profile_name;}}catch(_){}
     const active=entries.some(e=>e.status==='waiting'||e.status==='running'||e.status==='paused');
@@ -119670,6 +119777,31 @@ function deleteExtractQueue(qid){
     }).catch(()=>showToast('خطا شبکه',1));
 }
 
+function exqRenderCleanupSettings(c){
+  const sel=$('exqCleanupEvery'),info=$('exqCleanupInfo');
+  if(!sel||!c)return;
+  if(document.activeElement!==sel)sel.value=String(c.every_hours||0);
+  if(!info)return;
+  if(!c.every_hours){info.textContent='پاکسازی دوره‌ای خاموش است'+(c.finished_count?' · '+toFa(c.finished_count)+' ردیف تمام‌شده در صف':'');return;}
+  let t='هر '+toFa(c.every_hours)+' ساعت';
+  if(c.last_run){const d=new Date(c.last_run*1000);t+=' · آخرین پاکسازی '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+(c.last_removed?' ('+toFa(c.last_removed)+' ردیف)':'');}
+  if(c.next_in_sec)t+=' · بعدی تا '+toFa(Math.max(1,Math.ceil(c.next_in_sec/60)))+' دقیقه';
+  if(c.finished_count)t+=' · '+toFa(c.finished_count)+' ردیف تمام‌شده منتظر پاکسازی';
+  info.textContent=t;
+}
+function saveExtractQueueCleanupSettings(){
+  const sel=$('exqCleanupEvery');if(!sel)return;
+  fetch('?extract_queue_cleanup_settings=1&every_hours='+encodeURIComponent(sel.value)).then(r=>r.json()).then(d=>{
+    if(d.ok){showToast('🧹 پاکسازی دوره‌ای صف: '+(sel.value==='0'?'خاموش':'هر '+toFa(sel.value)+' ساعت'));exqRenderCleanupSettings(d.settings);}
+    else showToast((d&&d.error)||'خطا',1);
+  }).catch(()=>showToast('خطا شبکه',1));
+}
+function runExtractQueueCleanupNow(){
+  fetch('?extract_queue_cleanup_settings=1&run_now=1').then(r=>r.json()).then(d=>{
+    if(d.ok){showToast('🧹 '+toFa(d.removed||0)+' ردیف تمام‌شده پاک شد');exqRenderCleanupSettings(d.settings);refreshExtractQueue();}
+    else showToast((d&&d.error)||'خطا',1);
+  }).catch(()=>showToast('خطا شبکه',1));
+}
 function clearExtractQueueDone(){
     fetch('?extract_queue_clear_done=1').then(r=>r.json()).then(d=>{
         if(d.ok){showToast('🧹 '+toFa(d.removed||0)+' ردیف پاک شد');refreshExtractQueue();}
@@ -120780,6 +120912,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.839', t:'🧹 پاکسازی دوره‌ای ردیف‌های تمام‌شدهٔ صف استخراج (پیش‌فرض ۱ ساعت)', items:[
+'در کارت صف استخراج بک‌اند، پاکسازی خودکار ردیف‌های تمام‌شده (انجام‌شده/خطا/جایگزین‌شده) اضافه شد: به‌طور پیش‌فرض هر ۱ ساعت اجرا می‌شود و از منوی همان کارت قابل تغییر (خاموش/۱/۳/۶/۱۲/۲۴ ساعت) یا اجرای فوری با دکمهٔ «پاکسازی الان» است. ردیف‌های متوقفِ قابل‌ادامه حذف نمی‌شوند و فایل گزارش اجرای ردیف‌های پاک‌شده هم برداشته می‌شود.',
+'پاکسازی هنگام تازه‌سازی خودکار صف و در تیک‌های کران سرور (حتی بدون باز بودن پنل) انجام می‌شود؛ زمان آخرین پاکسازی، زمان اجرای بعدی و تعداد ردیف‌های تمام‌شدهٔ منتظر، کنار منو نشان داده می‌شود.',
+]},
   {v:'10.838', t:'⚡ انتقال یکجا مستقیم و سریع — بدون API در افزونه', items:[
 'در حالت افزونه (پنل وردپرس)، انتقال یکجا حالا همیشه با CRUD مستقیم ووکامرس درون وردپرس انجام می‌شود — بدون HTTP و بدون API — مگر اینکه در تنظیمات صریحاً حالت API-only انتخاب شده باشد. قبلاً پیش‌فرض روی API بود و انتقال دسته‌ای کند و پررفت‌وآمد بود.',
 'در حالت مستقل (اسکریپر PHP جدا از وردپرس)، محصولات هر دسته با یک درخواست products/batch ووکامرس (تا ۱۰۰ محصول در یک درخواست) ساخته می‌شوند، نه یک درخواست جدا برای هر محصول؛ تنوع‌های محصول تازه هم بدون درخواست اضافیِ خواندن اختلاف ثبت می‌شوند. فروشگاه‌های بدون batch خودکار به مسیر تکی قبلی برمی‌گردند.',
