@@ -430,7 +430,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.850';
+const APP_VERSION = '10.851';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -58840,6 +58840,13 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.851','روان‌سازی لین‌های ارسال باسلام (سرریز reconcile به لین خالی و وضعیت زندهٔ لین ۳)',
+        strpos($selfSrc,"{v:'10." . "851'")!==false
+        && strpos($selfSrc,'function bslRebalanceReconcileOverflowToDetail')!==false
+        && strpos($selfSrc,'bslOverlayUrgentReportStatuses')!==false
+        && strpos($selfSrc,'reconcile_waiter_moved_to_detail')!==false
+        && strpos($selfSrc,'bslResolveQueueProductsFile($pick)')!==false
+        &&version_compare(APP_VERSION,'10.851','>='));
     $add('10.850','روان‌سازی لین‌های ارسال باسلام (سرریز reconcile به لین خالی و وضعیت زندهٔ لین ۳)',
         strpos($selfSrc,"{v:'10." . "850'")!==false
         && strpos($selfSrc,'function bslRebalanceReconcileOverflowToDetail')!==false
@@ -97903,7 +97910,8 @@ function bslRecoverOrphanedLaneRows(array &$queue): array {
     $out['changed']=$changed;return $out;
 }
 /** When the detail lane is idle but reconcile rows are backed up behind one
- * running row, move the oldest untouched auto-sync reconcile waiter onto the
+ * running row, move the oldest untouched system reconcile waiter (auto-sync periodic or
+ * cell-equalize) onto the
  * detail lane (under its flock + the queue mutex, with a full re-check) so a
  * second physical worker drains the reconcile backlog in parallel. The row's
  * products payload is untouched; only its lane ownership changes. */
@@ -97915,14 +97923,14 @@ function bslRebalanceReconcileOverflowToDetail(array $queue): array {
         if($lane==='detail'&&in_array($st,['running','waiting','paused'],true))$detailActive=true;
         if($lane==='reconcile'){
             if($st==='running')$recRunning=true;
-            if($pick===null&&$st==='waiting'&&!empty($row['auto_sync'])&&(int)($row['current']??0)<=0
+            if($pick===null&&$st==='waiting'&&(!empty($row['auto_sync'])||(string)($row['origin']??'')==='cell_equalize'||(string)($row['trigger']??'')==='cell_equalize')&&(int)($row['current']??0)<=0
                 &&!queueHasExplicitUserStop('bsl',(string)($row['id']??'')))$pick=$row;
         }
     }
     if($detailActive)return ['changed'=>false,'reason'=>'detail_not_idle'];
     if(!$recRunning)return ['changed'=>false,'reason'=>'reconcile_not_running'];
     if($pick===null)return ['changed'=>false,'reason'=>'no_safe_reconcile_waiter'];
-    $qid=(string)($pick['id']??'');$file=(string)($pick['products_file']??'');
+    $qid=(string)($pick['id']??'');$file=bslResolveQueueProductsFile($pick);
     if($qid===''||$file===''||!is_file($file))return ['changed'=>false,'reason'=>'missing_payload','queue_id'=>$qid];
     $detailLock=@fopen(bslLaneLockFile('detail'),'c');
     $detailFree=is_resource($detailLock)&&@flock($detailLock,LOCK_EX|LOCK_NB);
@@ -97943,7 +97951,7 @@ function bslRebalanceReconcileOverflowToDetail(array $queue): array {
         $idx=null;
         foreach($disk['entries'] as $i=>$row)if(is_array($row)&&(string)($row['id']??'')===$qid){$idx=$i;break;}
         if($idx===null||(string)($disk['entries'][$idx]['status']??'')!=='waiting'||bslRowLane($disk['entries'][$idx])!=='reconcile'
-            ||(int)($disk['entries'][$idx]['current']??0)>0||empty($disk['entries'][$idx]['auto_sync'])
+            ||(int)($disk['entries'][$idx]['current']??0)>0||(empty($disk['entries'][$idx]['auto_sync'])&&(string)($disk['entries'][$idx]['origin']??'')!=='cell_equalize'&&(string)($disk['entries'][$idx]['trigger']??'')!=='cell_equalize')
             ||queueHasExplicitUserStop('bsl',$qid)){$reason='row_changed';return ['changed'=>false,'reason'=>$reason,'queue_id'=>$qid];}
         $disk['entries'][$idx]['lane']='detail';
         $changed=sendQueueAtomicWrite(BSL_QUEUE_FILE,$disk);
@@ -121368,6 +121376,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.851', t:'🔧 اصلاح گارد سرریز لین برابر‌سازی باسلام', items:[
+'سرریز ردیف‌های برابر‌سازی به لین جزئیات فقط برای ردیف‌های همگام‌سازی دوره‌ای فعال می‌شد، اما ردیف‌های «برابر‌سازی مقصد» از نوع cell_equalize پرچم auto_sync ندارند (فقط ردیف‌های دوره‌ای آن را می‌گیرند) و در تست زندهٔ نسخهٔ قبل هیچ ردیفی منتقل نشد. حالا ردیف‌های سیستمی برابر‌سازی — دوره‌ای یا cell_equalize — که شروع نشده‌اند و کاربر متوقفشان نکرده است، می‌توانند زیر قفل به لین خالی منتقل شوند؛ مسیر فایل محصولات ردیف هم با resolver استاندارد پیدا می‌شود تا ردیف‌های فن‌اوت هم پوشش داشته باشند.',
+]},
   {v:'10.850', t:'🚀 روان‌سازی لین‌های ارسال باسلام', items:[
 'لین برابر‌سازی (reconcile) تک‌مسیره بود: یک ردیف در حال ارسال و چند ردیف دیگر با ده‌ها هزار محصول پشت سرش صف می‌کشیدند در حالی که لین جزئیات کاملاً خالی بود. حالا وقتی لین جزئیات آزاد باشد، قدیمی‌ترین ردیف منتظرِ برابر‌سازی که شروع نشده و خودکار است، زیر قفل فیزیکی لین و قفل صف (با بازبینی کامل ردیف) به لین جزئیات منتقل می‌شود تا دو ردیف هم‌زمان ارسال شوند و صف برابر‌سازی سریع‌تر خالی شود.',
 'در تست زنده مشخص شد لین‌های ارسال باسلام قفل نکرده‌اند: لین فوری/سریع/جزئیات ردیف منتظری نداشتند و خالی بودند، و لین برابر‌سازی با یک ورکر و با سقف خواندنِ آموخته‌شدهٔ ۲ (به‌خاطر ۴۲۹های مکرر باسلام) کند پیش می‌رفت. همچنین گزارش‌های لین فوری (لین ۳) وضعیت «در صف» را از لحظهٔ ثبت نگه می‌داشتند و هیچ‌وقت به‌روز نمی‌شدند؛ حالا وضعیت زندهٔ ردیف صف روی گزارش‌ها اعمال می‌شود و ردیف‌های تمام‌شده یا ناموفق دیگر «در صف لین ۳» نشان داده نمی‌شوند.',
