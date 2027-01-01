@@ -308,7 +308,7 @@ test('v10.813 auto-resume never enqueues a user-stopped profile (checkpoint path
 
 test('v10.813 PHP parity guards: owned exemptions, heals and row-reuse markers in scraper4.php', async () => {
   const php = await readFile(new URL('../../scraper4.php', import.meta.url), 'utf8');
-  assert.ok(php.includes("const APP_VERSION = '10.845';"), 'php version parity');
+  assert.ok(php.includes("const APP_VERSION = '10.846';"), 'php version parity');
   assert.ok(php.includes('$idle <= 900'), 'php watchdog owned exemption');
   assert.ok(php.includes('!$_ownedLive'), 'php queueStatus owned exemption');
   assert.ok(php.includes('extractLockHeldForQueue($_hqid)'), 'php watchdog self-heal');

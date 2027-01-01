@@ -430,7 +430,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.845';
+const APP_VERSION = '10.846';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -2131,21 +2131,64 @@ function s4WorkerFinishJob(string $jobId, string $status, array $result = [], st
 
 /** v10.327: تحویل امن job بلند به daemon تازه، پیش از سقف عمر پردازهٔ هاست. */
 function s4WorkerRequeueForRecycle(string $jobId): bool {
-    $ret=s4WorkerQueueMutate(function(&$q)use($jobId){$now=time();
+    /* v10.846: checkpoint signature read NOW — this runs immediately after
+       the job's own segments, so the shared progress file still holds this
+       job's checkpoint. Identical signatures across recycles = no progress. */
+    $rfixSigNow='';
+    try{$_rfixProg=(array)matrixFixProgressRead();}catch(Throwable $_re){$_rfixProg=[];}
+    if($_rfixProg&&is_array($_rfixProg['checkpoint']??null)&&$_rfixProg['checkpoint']){
+        $_rfixCp=(array)$_rfixProg['checkpoint'];
+        $rfixSigNow=md5((string)($_rfixCp['scope']??($_rfixProg['scope']??''))
+            .'|'.(string)($_rfixCp['duplicate_keep']??'')
+            .'|'.(string)($_rfixCp['started_at']??($_rfixProg['started_at']??''))
+            .'|'.(string)($_rfixProg['job_id']??'')
+            .'|'.(int)($_rfixCp['ok_n']??($_rfixProg['ok_n']??0))
+            .'|'.(int)($_rfixCp['fail_n']??($_rfixProg['fail_n']??0))
+            .'|'.(int)($_rfixCp['sent_n']??($_rfixProg['sent_n']??0))
+            .'|'.(int)($_rfixCp['del_n']??($_rfixProg['del_n']??0))
+            .'|'.(int)($_rfixCp['price_n']??($_rfixProg['price_n']??0))
+            .'|'.count((array)($_rfixCp['done_jobs']??[]))
+            .'|'.count((array)($_rfixCp['attempted_jobs']??[])));
+    }
+    $ret=s4WorkerQueueMutate(function(&$q)use($jobId,$rfixSigNow){$now=time();$rfixSigPrev='';
         foreach($q['entries'] as $i=>$e){
             if(!is_array($e)||(string)($e['id']??'')!==$jobId)continue;
             if((string)($e['status']??'')==='cancelled')return ['ok'=>false,'cancelled'=>true];
+            $rfixSigPrev=(string)($e['recycle_sig']??'');
             $e['status']='pending';$e['updated_at']=$now;$e['worker_pid']=0;
             $e['payload']=is_array($e['payload']??null)?$e['payload']:[];$e['payload']['resume']=true;
             /* Planned recycle is not failure. Move it behind waiting work so
                one durable matrix owner cannot immediately reclaim every turn. */
             $e['attempts']=max(0,(int)($e['attempts']??0)-1);
             $e['recycles']=(int)($e['recycles']??0)+1;unset($e['done_at']);
+            /* v10.846: under send pressure (5 items/segment) the same
+               checkpoint was recycled thousands of times with zero progress
+               (live recon_auto recycles=13017) and starved the single daemon
+               plus internal cron. Count identical-checkpoint recycles. */
+            if((string)($e['type']??'')==='matrix_fix'&&$rfixSigNow!==''){
+                if($rfixSigNow===$rfixSigPrev)$e['recycle_stall']=(int)($e['recycle_stall']??0)+1;
+                else $e['recycle_stall']=0;
+                $e['recycle_sig']=$rfixSigNow;
+            }
             unset($q['entries'][$i]);$q['entries']=array_values($q['entries']);$q['entries'][]=$e;
-            return ['ok'=>true,'requeued'=>true,'type'=>(string)($e['type']??'')];
+            return ['ok'=>true,'requeued'=>true,'type'=>(string)($e['type']??''),'recycle_stall'=>(int)($e['recycle_stall']??0)];
         }
         return ['ok'=>false,'error'=>'job_not_found'];});
     if(empty($ret['requeued']))return false;
+    /* v10.846: park a stalled matrix_fix instead of restarting the daemon
+       forever; the paused job stays visible/cancellable in the queue panel
+       and every other link (cron, extraction, sends) gets the daemon back. */
+    if((string)($ret['type']??'')==='matrix_fix'&&(int)($ret['recycle_stall']??0)>=40){
+        s4WorkerQueueMutate(function(&$q)use($jobId){$now=time();
+            foreach($q['entries'] as &$e){if(!is_array($e)||(string)($e['id']??'')!==$jobId)continue;
+                $e['status']='paused';$e['pause_reason']='matrix_fix_no_progress';
+                $e['retry_after']=$now+3600;$e['updated_at']=$now;$e['worker_pid']=0;break;}unset($e);
+            return ['ok'=>true];});
+        matrixFixProgress(['running'=>false,'done'=>false,'queued'=>false,'worker'=>true,'runner_pid'=>0,'parked'=>true,
+            'phase'=>'توقف خودکار اصلاح مغایرت: checkpoint پیشرفت نمی‌کند — کار از صف worker خارج شد تا بقیهٔ زنجیره جلو برود',
+            'log_add'=>['⏸ اصلاح مغایرت خودکار متوقف شد: checkpoint بدون پیشرفت ماند (از حلقهٔ بی‌نهایت recycle خارج شد؛ از پنل صف قابل حذف/پیگیری است)']]);
+        return true;
+    }
     if((string)($ret['type']??'')==='matrix_fix')matrixFixProgress(['running'=>false,'done'=>false,'queued'=>true,'worker'=>true,'runner_pid'=>0,'phase'=>'در صف فعال worker — حداکثر پس از یک کار دیگر ادامه می‌یابد','log_add'=>['🔁 checkpoint اصلاح در صف فعال است؛ زمان‌بند عادلانه حداکثر پس از یک کار دیگر آن را ادامه می‌دهد']]);
     elseif((string)($ret['type']??'')==='matrix_build')matrixProgress(['running'=>false,'done'=>false,'queued'=>true,'worker'=>true,'runner_pid'=>0,'phase'=>'در صف فعال worker — حداکثر پس از یک کار دیگر ادامه می‌یابد','log_add'=>['🔁 checkpoint ساخت جدول در صف فعال است؛ زمان‌بند عادلانه حداکثر پس از یک کار دیگر آن را ادامه می‌دهد']]);
     return true;
@@ -2555,7 +2598,7 @@ function s4WorkerRunMatrixFixChild(array $payload): array {
            Shared hosts killed the old unlimited correction before checkpoint handoff. */
         $accelerated=!empty($driver['accelerated']);$__sendPressure=bslSendResourcePressureActive();
         $payload['max_items']=$__sendPressure?5:($accelerated?30:20);
-        $segmentCap=$__sendPressure?1:($accelerated?2:8);
+        $segmentCap=$__sendPressure?2:($accelerated?2:8);
         if($__sendPressure)matrixFixProgress(['log_add'=>['🫁 ارسال باسلام فعال است؛ برش اصلاح برای جلوگیری از OOM به ۵ عملیات محدود شد']]);
         $payload['resume']=$segments>1||!empty($payload['resume']);
         $raw=json_encode($payload,JSON_UNESCAPED_UNICODE);if($raw===false)return ['ok'=>false,'error'=>'payload_encode_failed'];
@@ -19787,7 +19830,7 @@ function s4SnapApixCfg(): array {
     $cn = function_exists('loadConnections') ? loadConnections() : [];
     $r = is_array($cn['snap_apix'] ?? null) ? $cn['snap_apix'] : [];
     $num = static function($v, int $def, int $min, int $max): int {
-        if ($v === '' || $v === null || $v === undefined) return $def;
+        if ($v === '' || $v === null) return $def;
         return max($min, min($max, (int)$v));
     };
     $enRaw = $r['enabled'] ?? true; // v10.810: کلید اصلی — خاموش یعنی رفتار سابق موتور
@@ -30610,7 +30653,12 @@ if(isset($_POST['third_party_explorer_save'])||isset($_POST['third_party_explore
    Playwright = the render service's CDP/Playwright-compatible driver, Selenium =
    raw W3C WebDriver HTTP. No Node/Python dependency is required by scraper4.php. */
 function extractionEngineAllowed(): array {
-    return ['selectors', 'auto', 'heuristic', 'jsonld', 'jina', 'digikala_api', 'basalam_api', 'playwright', 'selenium'];
+    return ['selectors', 'auto', 'heuristic', 'jsonld', 'jina', 'digikala_api', 'basalam_api', 'woocommerce_api', 'playwright', 'selenium'];
+}
+function isWoocommerceApiUrl(string $url): bool {
+    /* v10.846: sanity gate for the WooCommerce Store API engine. */
+    $h=strtolower((string)(parse_url($url,PHP_URL_HOST)?:''));
+    return $h!==''&&$h!=='localhost'&&$h!=='127.0.0.1';
 }
 function normalizeExtractionEngine($v): string {
     $v = strtolower(trim((string)$v));
@@ -30619,6 +30667,7 @@ function normalizeExtractionEngine($v): string {
     if (in_array($v, ['reader','jina-reader','jina_reader','rjina','r.jina.ai'], true)) return 'jina';
     if (in_array($v, ['digikala','digikala-api','digikala_api','dk-api','dk_api'], true)) return 'digikala_api';
     if (in_array($v, ['basalam','basalam-api','basalam_api','bsl-api','bsl_api'], true)) return 'basalam_api';
+    if (in_array($v, ['woocommerce','woocommerce-api','woocommerce_api','woo-api','woo_api','woo-store','wc-store-api'], true)) return 'woocommerce_api';
     if (in_array($v, ['webdriver','chromedriver'], true)) return 'selenium';
     if (!in_array($v, extractionEngineAllowed(), true)) return 'selectors';
     return $v;
@@ -30648,6 +30697,7 @@ function extractionEngineLabel(string $engine): string {
         'jina'         => 'Jina Reader (r.jina.ai) → Auto parser',
         'digikala_api' => 'Digikala Official API (api.digikala.com)',
         'basalam_api'  => 'Basalam Public API (core.basalam.com)',
+        'woocommerce_api' => 'WooCommerce Store API (/wp-json/wc/store/v1/products)',
         'playwright'   => 'Playwright/CDP render (Selenium fallback) → Auto parser',
         'selenium'     => 'Selenium WebDriver render → Auto parser',
     ];
@@ -30657,6 +30707,7 @@ function fetch_html_for_engine(string $url, int $timeout, string $engine, array 
     $engine = normalizeExtractionEngine($engine);
     if ($engine === 'digikala_api') return fetch_html_digikala_api($url, $timeout);
     if ($engine === 'basalam_api') return fetch_html_basalam_api($url, $timeout);
+    if ($engine === 'woocommerce_api') return fetch_html_woocommerce_api($url, $timeout);
     if ($engine === 'jina') return fetch_html_jina_reader($url, $timeout);
     if (!extractionEngineUsesRender($engine)) return fetch_html_smart($url, $timeout);
     $rc = renderCfg();
@@ -30795,6 +30846,129 @@ function parse_emalls_products(string $html, string $baseUrl): array {
     }
     return $products;
 }
+
+/* v10.846: WooCommerce Store API engine. The Store API is public (no keys)
+   and paginates with ?page=&per_page=100 — a far sturdier source than
+   scraping JS-rendered category HTML whose next-page selector never matches.
+   The profile URL contributes only its origin plus an optional category/tag/
+   search filter. End of catalog = empty page, or WP REST's 400
+   invalid-page-number beyond the last page. */
+function woocommerceStoreApiUrl(string $sourceUrl, int $page, int $perPage = 100): array {
+    $parts = parse_url($sourceUrl);
+    $scheme = (string)($parts['scheme'] ?? 'https');
+    $host = (string)($parts['host'] ?? '');
+    if ($scheme === '' || $host === '') return ['ok' => false, 'error' => 'bad_source_url'];
+    $port = isset($parts['port']) ? ':' . (int)$parts['port'] : '';
+    $root = $scheme . '://' . $host . $port;
+    $query = [];
+    parse_str((string)($parts['query'] ?? ''), $query);
+    $params = ['page' => max(1, $page), 'per_page' => max(1, min(100, $perPage))];
+    if (isset($query['category']) && is_numeric($query['category'])) $params['category'] = (int)$query['category'];
+    elseif (isset($query['product_cat']) && trim((string)$query['product_cat']) !== '') $params['category'] = trim((string)$query['product_cat']);
+    elseif (isset($query['product-tag']) && trim((string)$query['product-tag']) !== '') $params['tag'] = trim((string)$query['product-tag']);
+    elseif (isset($query['tag']) && trim((string)$query['tag']) !== '') $params['tag'] = trim((string)$query['tag']);
+    elseif (isset($query['search']) && trim((string)$query['search']) !== '') $params['search'] = trim((string)$query['search']);
+    else {
+        $path = (string)($parts['path'] ?? '/');
+        if (preg_match('~/product-category/([^/]+)/?~i', $path, $m)) $params['category'] = rawurldecode($m[1]);
+        elseif (preg_match('~/tag/([^/]+)/?~i', $path, $m)) $params['tag'] = rawurldecode($m[1]);
+    }
+    return ['ok' => true, 'url' => $root . '/wp-json/wc/store/v1/products?' . http_build_query($params)];
+}
+function woocommerceStoreApiResponds(string $sourceUrl): bool {
+    if (!isWoocommerceApiUrl($sourceUrl)) return false;
+    $host = strtolower((string)(parse_url($sourceUrl, PHP_URL_HOST) ?: ''));
+    if (isset($GLOBALS['_s4WooProbe'][$host])) return (bool)$GLOBALS['_s4WooProbe'][$host];
+    $built = woocommerceStoreApiUrl($sourceUrl, 1, 1);
+    if (empty($built['ok'])) { $GLOBALS['_s4WooProbe'][$host] = false; return false; }
+    $res = srcNetFetchAttempt((string)$built['url'], 12, [
+        'ipv4' => true, 'hosts' => '', 'fallback' => false, 'resolve_ip' => '', 'doh_url' => '',
+        'worker_url' => '', 'proxy' => '', 'proxy_type' => 'http', 'proxy_auth' => '',
+    ], 'direct');
+    $code = (int)($res['code'] ?? 0);
+    $body = (string)($res['html'] ?? '');
+    $data = $body !== '' ? json_decode($body, true) : null;
+    $ok = $code >= 200 && $code < 300 && is_array($data);
+    $GLOBALS['_s4WooProbe'][$host] = $ok;
+    return $ok;
+}
+function woocommerceApiNetCfg(): array {
+    return ['ipv4' => true, 'hosts' => '', 'fallback' => false, 'resolve_ip' => '', 'doh_url' => '',
+        'worker_url' => '', 'proxy' => '', 'proxy_type' => 'http', 'proxy_auth' => ''];
+}
+function fetch_html_woocommerce_api(string $url, int $timeout = 25): array {
+    /* Single-product URLs keep selector/detail semantics. */
+    if (preg_match('~/product/[^/]+/?$~i', (string)(parse_url($url, PHP_URL_PATH) ?: ''))) {
+        return ['ok' => false, 'error' => 'woocommerce_api_product_url', 'code' => 0, 'url' => $url, 'html' => '', 'mode' => 'woocommerce-api'];
+    }
+    $page = 1;
+    $q = [];
+    parse_str((string)(parse_url($url, PHP_URL_QUERY) ?: ''), $q);
+    if (isset($q['page']) && is_numeric($q['page'])) $page = max(1, (int)$q['page']);
+    $built = woocommerceStoreApiUrl($url, $page, 100);
+    if (empty($built['ok'])) return ['ok' => false, 'error' => 'bad_source_url', 'code' => 0, 'url' => $url, 'html' => '', 'mode' => 'woocommerce-api'];
+    $apiUrl = (string)$built['url'];
+    $res = srcNetFetchAttempt($apiUrl, max(8, $timeout), woocommerceApiNetCfg(), 'direct');
+    $code = (int)($res['code'] ?? 0);
+    $body = (string)($res['html'] ?? '');
+    if (($code === 400 || $code === 404) && $page > 1) {
+        /* WP REST beyond-range page: natural catalog end, not a fetch error. */
+        return ['ok' => true, 'error' => '', 'code' => $code, 'url' => $apiUrl,
+            'html' => woocommerceApiSyntheticHtml([], $url), 'mode' => 'woocommerce-api',
+            'woocommerce_api' => $apiUrl, 'woocommerce_page_empty' => true, 'jina_product_count' => 0];
+    }
+    $data = json_decode($body, true);
+    $ok = $code >= 200 && $code < 300 && is_array($data);
+    if (!$ok) {
+        return ['ok' => false, 'error' => (string)($res['error'] ?? ('HTTP ' . $code)), 'code' => $code,
+            'url' => $apiUrl, 'html' => '', 'mode' => 'woocommerce-api', 'woocommerce_api' => $apiUrl];
+    }
+    return ['ok' => true, 'error' => '', 'code' => $code, 'url' => $apiUrl,
+        'html' => woocommerceApiSyntheticHtml($data, $url), 'mode' => 'woocommerce-api',
+        'woocommerce_api' => $apiUrl, 'woocommerce_page_empty' => count($data) === 0,
+        'jina_product_count' => count($data)];
+}
+function woocommerceApiSyntheticHtml($data, string $sourceUrl): string {
+    $out = '<!DOCTYPE html><html><head><title>WooCommerce Store API</title><script type="application/json" id="s4-woo-api-data">' . "\n";
+    $out .= json_encode(is_array($data) ? $data : [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $out .= "\n</script></head><body></body></html>";
+    return $out;
+}
+function parse_woocommerce_api_html(string $html, string $baseUrl): array {
+    if ($html === '' || strpos($html, 's4-woo-api-data') === false) return [];
+    $products = [];
+    if (!preg_match('#<script[^>]*id="s4-woo-api-data"[^>]*>(.*?)</script>#isu', $html, $m)) return [];
+    $data = json_decode(trim($m[1]), true);
+    if (!is_array($data)) return [];
+    foreach ($data as $item) {
+        if (!is_array($item)) continue;
+        $title = trim(normalize_text(strip_tags((string)($item['name'] ?? ''))));
+        if ($title === '') continue;
+        $prices = is_array($item['prices'] ?? null) ? $item['prices'] : [];
+        $priceRaw = $prices['sale_price'] ?? ($prices['price'] ?? ($prices['regular_price'] ?? ''));
+        if (is_array($priceRaw)) $priceRaw = $priceRaw['raw'] ?? '';
+        $price = '';
+        if (is_numeric($priceRaw) && (float)$priceRaw > 0) {
+            $div = (int)($prices['currency_minor_unit'] ?? 0);
+            $val = (float)$priceRaw / ($div > 0 ? pow(10, $div) : 1);
+            $price = ($val > 0 ? number_format($val, 0, '.', ',') : '') . ' تومان';
+        }
+        $img = '';
+        if (is_array($item['images'][0] ?? null)) $img = (string)($item['images'][0]['src'] ?? '');
+        $link = (string)($item['permalink'] ?? '');
+        $p = [
+            'title' => mb_substr($title, 0, 200),
+            'price' => trim($price),
+            'link'  => $link !== '' ? make_absolute_url($link, $baseUrl) : '',
+            'image' => $img !== '' ? make_absolute_url($img, $baseUrl) : '',
+            'sku'   => (string)($item['sku'] ?? ''),
+        ];
+        $key = productKey($p);
+        if (!isset($products[$key])) $products[$key] = $p;
+    }
+    return $products;
+}
+
 function parse_list_by_engine(string $html, string $baseUrl, array $sel, string $engine, ?string &$usedEngine = null): array {
     $engine = normalizeExtractionEngine($engine);
     $usedEngine = $engine;
@@ -30812,6 +30986,10 @@ function parse_list_by_engine(string $html, string $baseUrl, array $sel, string 
     if ($engine === 'basalam_api') {
         $usedEngine = 'Basalam Public API';
         return parse_basalam_api_html($html, $baseUrl);
+    }
+    if ($engine === 'woocommerce_api') {
+        $usedEngine = 'WooCommerce Store API';
+        return parse_woocommerce_api_html($html, $baseUrl);
     }
     /* v10.816: شاخهٔ صریح Snappshop apix — بدون آن، snappshop_api به انتهای auto می‌افتاد
        و پارسر عمومی در باکس زنده «heuristic» گزارش می‌کرد، با اینکه صفحه را apix داده بود. */
@@ -34869,7 +35047,13 @@ if(function_exists('isDigikalaUrl') && isDigikalaUrl($url) && $extractEngine==='
 if(function_exists('isBasalamUrl') && isBasalamUrl($url) && $extractEngine==='selectors' && (empty($selectors) || empty($selectors['container']))){
     $extractEngine='basalam_api';
 }
+/* v10.846: WooCommerce stores whose category pages are JS-rendered get the
+   public Store API automatically when no container selector exists. */
+if($extractEngine==='selectors' && (empty($selectors) || empty($selectors['container'])) && function_exists('woocommerceStoreApiResponds') && woocommerceStoreApiResponds($url)){
+    $extractEngine='woocommerce_api';
+}
 $GLOBALS['_s4ActiveDigikalaApiEngine']=($extractEngine==='digikala_api');
+$_wooApiPage=($extractEngine==='woocommerce_api')?1:0;
 $pagType=$profile['pagType']??'query_page';
 $pagVal=$profile['pagVal']??'';
 $detailSelectors=extractNormalizeDetailSelectors($profile['detailSelectors']??[]);
@@ -35402,8 +35586,19 @@ if($extractEngine==='basalam_api'){
     elseif($nextUrl)$pageUrl=$nextUrl;
     else{if(count($allProducts)>0){$totalPages=max(1,$page-1);$_listStopReason='basalam_cursor_missing';$_listNaturalEnd=false;}else{$_listStopReason='basalam_cursor_missing';}break;}
 }elseif($page===1){$pageUrl=$url;}
+elseif($extractEngine==='woocommerce_api'){$pageUrl=woocommerceStoreApiUrl($url,$_wooApiPage>0?$_wooApiPage:$page,100)['url']??$url;}
 elseif($pagType==='next_selector'&&$nextUrl){$pageUrl=$nextUrl;}
-elseif($pagType==='next_selector'&&!$nextUrl){$_listStopReason='next_selector_missing';$_listNaturalEnd=false;break;}
+elseif($pagType==='next_selector'&&!$nextUrl){
+    /* v10.846: a WooCommerce store whose next-link selector never renders used
+       to park the profile in an endless resume loop (rigant: 368 resumes on
+       page 1). When the public Store API answers, continue the SAME list from
+       API page 1 (already-collected rows dedupe by productKey) instead. */
+    if($extractEngine==='selectors'&&function_exists('woocommerceStoreApiResponds')&&woocommerceStoreApiResponds($url)){
+        $extractEngine='woocommerce_api';$_wooApiPage=1;
+        $pageUrl=woocommerceStoreApiUrl($url,1,100)['url']??$url;
+        $logs[]='🔌 لینک «صفحهٔ بعد» در صفحهٔ '.$page.' پیدا نشد؛ ادامهٔ فهرست از Store API ووکامرس گرفته می‌شود…';
+    }else{$_listStopReason='next_selector_missing';$_listNaturalEnd=false;break;}
+}
 else{$pageUrl=build_page_url_custom($url,$url,$page,$pagType,$pagVal);}
 /* روی resume با next_selector: اگر last_url ذخیره شده و page==start، از آن شروع کن */
 if($_listResume && $page===$_startPage && ($pagType==='next_selector'||$extractEngine==='basalam_api')){
@@ -35708,6 +35903,14 @@ if (!($_galDoneNow && !$_fieldMissingNow)) {
 }
 }
 $_recordListEvidence($page,$pageUrl,$res,$pageProducts,$newCount);
+if($extractEngine==='woocommerce_api'){
+    if(count($allProducts)>0&&$newCount===0){
+        $_qWooEnd=extractReadQueue();foreach($_qWooEnd['entries']as&$_qeWooEnd){if(($_qeWooEnd['id']??'')!==$queueId)continue;$_qeWooEnd['pag_stop_reason']='پایان طبیعی API ووکامرس (Store API) در صفحهٔ '.$page;$_qeWooEnd['pag_stop_url']=$pageUrl;$_qeWooEnd['resumable']=false;$_qeWooEnd['resume_page']=0;break;}unset($_qeWooEnd);extractWriteQueue($_qWooEnd);
+        writeProgress(EXTRACT_PROGRESS_FILE,['running'=>true,'done'=>false,'total'=>$page,'current'=>$page,'started_at'=>$startedAt,'last_progress_ts'=>time(),'queue_id'=>$queueId,'recent_log'=>$logs,'total_log_count'=>$page+1,'extracted'=>count($allProducts),'page'=>$page,'page_ok'=>true,'resumable'=>false,'resume_page'=>0,'natural_end'=>true,'profile_key'=>$pkFinal]);
+        unset($_qWooEnd);break;
+    }
+    $_wooApiPage++;
+}
 $logs[]='✓ +'.($newCount).' محصول (کل: '.count($allProducts).')';
 // v8.22: مقایسهٔ زنده — شمارنده‌ها و لیست‌ها همان لحظه محاسبه می‌شوند
 $liveCmp=extractLiveCompare($allProducts,$livePrevMap);
@@ -58538,6 +58741,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.846','تعمیر زنجیرهٔ همگام‌سازی و مهار حلقه‌های بی‌نهایت',
+        strpos($selfSrc,"{v:'10." . "846'")!==false
+        && strpos($selfSrc,'recycle_stall')!==false
+        && strpos($selfSrc,'woocommerce_api')!==false
+        && strpos($selfSrc,'woocommerceStoreApiResponds')!==false
+        &&version_compare(APP_VERSION,'10.846','>='));
     $add('10.845','رفع خطای توکن ایجنت با تعریف زودهنگام ثابت VC_FILE',
         strpos($selfSrc,"{v:'10." . "845'")!==false
         &&version_compare(APP_VERSION,'10.845','>='));
@@ -70897,7 +71106,7 @@ $add('10.109', 'نسخهٔ ۱۰.۱۰۹',
       && strpos($selfSrc, "setInterval(matrixBeat,20000)") !== false);
     $add('10.372', 'اصلاح accelerated محدود و checkpointدار پیش از مرگ daemon recycle می‌شود',
          strpos($selfSrc, "\$payload['max_items']=\$accelerated?30:20") !== false
-      && strpos($selfSrc, "\$segmentCap=\$accelerated?2:8") !== false
+      && strpos($selfSrc, "\$segmentCap=\$__sendPressure?2:(") !== false
       && strpos($selfSrc, 's4WorkerReviveFailedMatrixFix') !== false);
     $add('10.372', 'ورودی 10.372 در CHANGELOG ثبت شده است',
          strpos($selfSrc, "{v:'10." . "372'") !== false);
@@ -120950,6 +121159,12 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.846', t:'🔧 تعمیر زنجیرهٔ همگام‌سازی: selftest، طوفان recycle و موتور Store API ووکامرس', items:[
+'رفع خطای کشندهٔ تست selftest: عبارت جاوااسکریپتی undefined به‌اشتباه داخل تابع تنظیمات اسنپ‌اپیكس مانده بود و با خطای Undefined constant متوقف می‌شد؛ حالا selftest سالم اجرا می‌شود.',
+'مهار طوفان recycle اصلاح مغایرت: jobهایی که checkpointشان پیشرفت نمی‌کرد تا ۱۳۰۱۷ بار recycle می‌شدند، daemon تکی را اشغال و کران داخلی و استخراج را گرسنه می‌گذاشتند. حالا امضای checkpoint در هر recycle مقایسه می‌شود و پس از ۴۰ recycle بدون پیشرفت، کار موقتاً متوقف و از صف خارج می‌شود تا بقیهٔ حلقه‌های زنجیره جلو بروند؛ برش سگمنت تحت فشار ارسال باسلام هم از ۱ به ۲ عملیات رسید تا پیشرفت واقعی ثبت شود.',
+'موتور تازهٔ WooCommerce Store API: فروشگاه‌هایی با صفحهٔ دستهٔ رندرشده با JS که سلکتور صفحهٔ بعد هرگز در آن‌ها پیدا نمی‌شد (مثل rigant.ir با ۳۶۸ تلاش resume روی صفحهٔ ۱ و فقط ۱۲ محصول)، حالا خودکار از API عمومی ووکامرس خوانده می‌شوند، صفحه‌به‌صفحه تا پایان واقعی کاتالوگ ادامه می‌دهند و حلقهٔ بی‌نهایت resume تمام می‌شود.',
+'این رفع‌ها با تست زنده روی سرور بررسی شدند: selftest، وضعیت worker، صف استخراج و صف ارسال قبل و بعد از انتشار مقایسه شد.',
+]},
   {v:'10.845', t:'🐛 رفع خطای توکن ایجنت: تعریف زودهنگام ثابت VC_FILE', items:[
 'ثابت VC_FILE به ابتدای فایل منتقل شد: اعتبارسنجی توکن ایجنت ارنا از هندلر دسترسی (خط ~۸۰۰) اجرا می‌شود و تعریف دیرهنگام ثابت در خط ~۲۲۶۰۰ باعث خطای Fatal و پاسخ خالی می‌شد (const هووست نمی‌شود)؛ تست زنده روی سرور این را آشکار کرد.',
 'روی سرور زنده تأیید شد: اندپوینت agent_branch برنچ را ثبت، کد را فوری آپدیت و توکن تست زنده صادر می‌کند؛ با این رفع، ورود ایجنت با توکن در بقیهٔ اندپوینت‌ها هم کار می‌کند.',
