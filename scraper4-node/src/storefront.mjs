@@ -28,7 +28,7 @@ import {
 } from './productImages.mjs';
 export { sfImgProxyAllowedUrl };
 
-export const LEGACY_VERSION = '10.843';
+export const LEGACY_VERSION = '10.844';
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const ORDERS_FILE = 'standalone_orders.json';
 const CHAT_FILE = 'standalone_chat.json';

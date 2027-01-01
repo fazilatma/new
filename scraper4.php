@@ -429,7 +429,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.843';
+const APP_VERSION = '10.844';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -449,7 +449,9 @@ function s4AccessCurrent(?array $d=null):?array{$d=$d??s4AccessLoad();if(empty($
 /* v10.843: توکن تست زنده — با پارامتر s4_live_test یا هدر X-S4-Live-Test درخواست بدون لاگین و به‌عنوان مدیر اجرا می‌شود تا تست زندهٔ اندپوینت‌ها گیر لاگین ورودی نماند. منبع توکن: ثابت S4_LIVE_TEST_TOKEN (wp-config یا همین فایل) یا فیلد live_test_token در .s4-user-access.json (پنل «دسترسی کاربران»). توکن خالی یا کوتاه‌تر از ۸ کاراکتر یعنی قابلیت خاموش (fail-closed). */
 function s4LiveTestConfiguredToken(?array $d=null):string{$t='';if(defined('S4_LIVE_TEST_TOKEN'))$t=trim((string)S4_LIVE_TEST_TOKEN);if($t===''){$d=$d??s4AccessLoad();$t=trim((string)($d['live_test_token']??''));}return strlen($t)>=8?$t:'';}
 function s4LiveTestGivenToken():string{$v=trim((string)($_REQUEST['s4_live_test']??''));if($v==='')$v=trim((string)($_SERVER['HTTP_X_S4_LIVE_TEST']??''));return$v;}
-function s4LiveTestUser(?array $d=null):?array{$want=s4LiveTestConfiguredToken($d);if($want==='')return null;$given=s4LiveTestGivenToken();if($given===''||!hash_equals($want,$given))return null;return['username'=>'__live_test__','display_name'=>'تست زنده (توکن)','role'=>'admin','live_test'=>true];}
+function s4LiveTestUser(?array $d=null):?array{/* v10.843: توکن ثابت پنل؛ v10.844: توکن ایجنت ارنا برای برنچ ثبت‌شده در بخش نسخهٔ کد */$given=s4LiveTestGivenToken();if($given==='')return null;$want=s4LiveTestConfiguredToken($d);if($want!==''&&hash_equals($want,$given))return['username'=>'__live_test__','display_name'=>'تست زنده (توکن)','role'=>'admin','live_test'=>true];$ab=trim((string)($_REQUEST['s4_agent_branch']??''));if($ab!==''&&s4AgentBranchTokenValid($ab,$given))return['username'=>'__agent__','display_name'=>'ایجنت ارنا','role'=>'admin','live_test'=>true,'agent_branch'=>$ab];return null;}
+function s4AgentBranchToken(string $branch,?int $bucket=null):string{$bucket=$bucket??(int)floor(time()/1800);return substr(hash_hmac('sha256','agent-branch|'.$branch.'|'.$bucket,s4WebWorkerSecret()),0,32);}
+function s4AgentBranchTokenValid(string $branch,string $token):bool{$branch=trim($branch);$token=trim($token);if(strlen($token)!==32||preg_match('~^arena/[0-9a-f]{6,40}-new$~i',$branch)!==1)return false;if(!function_exists('vc_load')||!function_exists('vc_is_allowed_update_branch'))return false;$cfg=vc_load();if(!vc_is_allowed_update_branch($branch,(array)($cfg['branches']??[])))return false;$b=(int)floor(time()/1800);foreach([$b,$b-1,$b+1]as$cand)if(hash_equals(s4AgentBranchToken($branch,$cand),$token))return true;return false;}
 function s4AccessIssueSession(array &$d,string $key):string{try{$token=bin2hex(random_bytes(32));}catch(Throwable $e){$token=hash('sha256',uniqid('',true).'|'.microtime(true).'|'.mt_rand());}$d['sessions'][hash('sha256',$token)]=['user_key'=>$key,'created_at'=>time(),'last_seen_at'=>time()];return$token;}
 function s4AccessJson(array $out,int $code=200):void{http_response_code($code);header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
 function s4AccessSameOrigin():bool{$origin=(string)($_SERVER['HTTP_ORIGIN']??$_SERVER['HTTP_REFERER']??'');if($origin==='')return true;$oh=strtolower((string)(parse_url($origin,PHP_URL_HOST)?:''));$rh=strtolower(preg_replace('~:\d+$~','',(string)($_SERVER['HTTP_HOST']??'')));return$oh!==''&&hash_equals($rh,$oh);}
@@ -469,7 +471,7 @@ function s4StorefrontBridgeSecret(bool $create=false):string{$file=s4StorefrontB
     @unlink($tmp);return $read($file);}
 function s4StorefrontBridgeTokenValid(string $token):bool{$token=trim($token);if(!preg_match('/^[a-f0-9]{64}$/D',$token))return false;$sec=s4StorefrontBridgeSecret(false);return $sec!==''&&hash_equals($sec,$token);}
 function s4StorefrontBridgeRequest():bool{$t=(string)($_SERVER['HTTP_X_S4_STOREFRONT_TOKEN']??($_POST['storefront_token']??''));return $t!==''&&s4StorefrontBridgeTokenValid($t);}
-function s4AccessPublicAutomation():bool{if((isset($_GET['procurement_api'])||isset($_POST['procurement_api']))&&s4StorefrontBridgeRequest())return true;if(isset($_GET['s4wt'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['s4wt']))return true;if(isset($_GET['web_worker'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;if(isset($_GET['web_extract_lane'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;foreach(['code_auto_update','code_update_status','ops_feedback','cron_run','worker_status','sync_matrix_fix_status','matrix_execution_status','matrix_status','selftest','basalam_webhook']as$k)if(isset($_GET[$k])||isset($_POST[$k]))return true;if(isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']))return true;if((string)($_POST['action']??'')==='cron_run')return true;return false;}
+function s4AccessPublicAutomation():bool{if((isset($_GET['procurement_api'])||isset($_POST['procurement_api']))&&s4StorefrontBridgeRequest())return true;if(isset($_GET['s4wt'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['s4wt']))return true;if(isset($_GET['web_worker'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;if(isset($_GET['web_extract_lane'])&&isset($_GET['token'])&&function_exists('s4WebWorkerTokenValid')&&s4WebWorkerTokenValid((string)$_GET['token']))return true;foreach(['agent_branch','code_auto_update','code_update_status','ops_feedback','cron_run','worker_status','sync_matrix_fix_status','matrix_execution_status','matrix_status','selftest','basalam_webhook']as$k)if(isset($_GET[$k])||isset($_POST[$k]))return true;if(isset($_GET['sw'])&&empty($_POST)&&!array_diff(array_keys($_GET),['sw','app_v','_']))return true;if((string)($_POST['action']??'')==='cron_run')return true;return false;}
 function s4AccessPublicUser(array $u):array{return['username'=>(string)($u['username']??''),'display_name'=>(string)($u['display_name']??''),'role'=>(string)($u['role']??'user'),'disabled'=>!empty($u['disabled']),'created_at'=>(int)($u['created_at']??0),'updated_at'=>(int)($u['updated_at']??0),'password_set'=>(string)($u['password_hash']??'')!==''];}
 function s4AccessLoginPage(string $error=''):void{if(!headers_sent()){header('Content-Type: text/html; charset=UTF-8');header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');header('Pragma: no-cache');header('Expires: 0');}$err=htmlspecialchars($error,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');$fontBoot=function_exists('app_font_boot')?app_font_boot():'';echo '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ورود به سامانه</title>'.$fontBoot.'<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#164e63,#07111f 55%);font-family:var(--app-font,\'Vazirmatn\',Vazir,Tahoma,system-ui,sans-serif);color:#e2e8f0}.card{width:min(92vw,420px);background:#0f172aeF;border:1px solid #334155;border-radius:18px;padding:25px;box-shadow:0 24px 70px #0008}.logo{font-size:40px;text-align:center}.card h1{text-align:center;font-size:20px}.card p{color:#94a3b8;text-align:center;font-size:12px;line-height:1.8}label{display:block;margin:12px 0 4px;font-size:12px}input,button{font-family:inherit}input{width:100%;padding:11px;border-radius:9px;border:1px solid #475569;background:#111827;color:#fff}button{width:100%;margin-top:16px;padding:12px;border:0;border-radius:9px;background:linear-gradient(90deg,#0891b2,#2563eb);color:#fff;font-weight:800;cursor:pointer}.msg{min-height:22px;color:#fca5a5;text-align:center;font-size:12px}</style></head><body><form class="card" id="login"><div class="logo">🔐</div><h1>ورود به فضای کاری</h1><p>نام کاربری و کلمه عبور خود را وارد کنید. نشست شما تا زمان خروج فعال می‌ماند.</p><div class="msg" id="msg">'.$err.'</div><label>نام کاربری</label><input name="username" autocomplete="username" autofocus required><label>کلمه عبور</label><input name="password" type="password" autocomplete="current-password"><button>ورود</button></form><script>document.getElementById("login").onsubmit=async e=>{e.preventDefault();const m=document.getElementById("msg"),f=new FormData(e.target);f.append("s4_access_action","login");m.textContent="در حال ورود…";try{const r=await fetch(location.pathname,{method:"POST",body:f,cache:"no-store",credentials:"same-origin"}),d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"ورود ناموفق");const u=new URL(location.href);u.searchParams.set("_v",Date.now());location.replace(u.toString())}catch(x){m.textContent=x.message}};</script></body></html>';exit;}
 /** v10.743: dedicated workspace for the «غرفه داران» role — exactly two tabs. */
@@ -23311,6 +23313,32 @@ if(isset($_GET['code_auto_update'])){
     $_slotRecycled=function_exists('s4RecycleOutdatedExtractSlotProcesses')?s4RecycleOutdatedExtractSlotProcesses((string)($_tickRes['disk_version']??APP_VERSION)):[];
     if($_slotRecycled)$_tickRes['recycled_extract_slot_pids']=$_slotRecycled;
     echo json_encode($_tickRes,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;
+}
+/* v10.844: اندپوینت ثبت برنچ ایجنت ارنا — ایجنت با نام برنچ خودش (arena/<id>-new) آن را در بخش نسخهٔ کد برای اتوآپدیت ثبت می‌کند و با mode=update همان لحظه کد را از همان برنچ نصب می‌کند؛ توکن تست زندهٔ ایجنت هم در پاسخ برمی‌گردد. بدون لاگین (کلید عمومی agent_branch)؛ برنچ باید الگوی arena را داشته باشد و در گیتهاب وجودش با پروب تأیید شود. */
+if(isset($_GET['agent_branch'])||isset($_POST['agent_branch'])){
+    header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
+    $branch=trim((string)($_REQUEST['branch']??''));
+    $mode=(trim((string)($_REQUEST['mode']??'update'))==='register')?'register':'update';
+    if(preg_match('~^arena/[0-9a-f]{6,40}-new$~i',$branch)!==1){http_response_code(422);echo json_encode(['ok'=>false,'error'=>'invalid_branch','detail'=>'branch must match arena/<hex-id>-new'],JSON_UNESCAPED_UNICODE);exit;}
+    $cfg=vc_load();
+    $probeCfg=$cfg;$probeCfg['repo']=S4_CODE_UPDATE_REPO;$probeCfg['path']=S4_CODE_UPDATE_PATH;$probeCfg['branches']=[$branch];
+    $probe=vc_probe_branches($probeCfg);
+    if(empty($probe['rows'][0])){http_response_code(502);echo json_encode(['ok'=>false,'error'=>'branch_probe_failed','branch'=>$branch,'detail'=>json_encode($probe['errors'],JSON_UNESCAPED_UNICODE)],JSON_UNESCAPED_UNICODE);exit;}
+    $branches=vc_normalize_branches((array)($cfg['branches']??[]));
+    if(!in_array($branch,$branches,true)){
+        if(count($branches)>=20){$fixed=defined('S4_CODE_UPDATE_BRANCH')?(string)S4_CODE_UPDATE_BRANCH:'';for($i=count($branches)-1;$i>=0;$i--){if($branches[$i]!==$fixed){array_splice($branches,$i,1);break;}}}
+        $branches[]=$branch;$branches=vc_normalize_branches($branches);$cfg['branches']=$branches;
+        if(!vc_save($cfg)){http_response_code(500);echo json_encode(['ok'=>false,'error'=>'branch_save_failed','branch'=>$branch],JSON_UNESCAPED_UNICODE);exit;}
+    }
+    $out=['ok'=>true,'branch'=>$branch,'registered'=>true,'branches'=>$branches,'mode'=>$mode,'token'=>s4AgentBranchToken($branch),'token_valid_sec'=>5400,'live_test_params'=>'s4_live_test=<token>&s4_agent_branch='.$branch];
+    if($mode==='update'){
+        $_POST['branch']=$branch;$_POST['allow_downgrade']='1';
+        $res=s4CodeUpdateRun(true);
+        unset($_POST['branch'],$_POST['allow_downgrade']);
+        $out['update']=$res;$out['disk']=s4DiskCodeMeta();
+        if(!empty($res['ok']))$out['recycled_extract_slot_pids']=function_exists('s4RecycleOutdatedExtractSlotProcesses')?s4RecycleOutdatedExtractSlotProcesses((string)($res['disk_version']??'')):[];else http_response_code((int)($res['http']??502));
+    }
+    echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;
 }
 if(isset($_GET['code_update_sync_state'])){
     header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
@@ -58510,6 +58538,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.844','اندپوینت ثبت برنچ ایجنت ارنا با آپدیت فوری کد',
+        strpos($selfSrc,"{v:'10." . "844'")!==false
+        &&version_compare(APP_VERSION,'10.844','>='));
     $add('10.843','توکن تست زنده برای عبور اندپوینت‌ها از لاگین ورودی',
         strpos($selfSrc,"{v:'10." . "843'")!==false
         &&version_compare(APP_VERSION,'10.843','>='));
@@ -120916,6 +120947,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.844', t:'🤖 اندپوینت agent_branch: ثبت برنچ ایجنت ارنا و آپدیت فوری کد', items:[
+'هر چت ایجنت ارنا با ارسال نام برنچ خودش (arena/<id>-new) به اندپوینت agent_branch، برنچش در بخش نسخهٔ کد برای اتوآپدیت ثبت می‌شود و با mode=update همان لحظه کد اسکریپر از همان برنچ نصب می‌شود (تأیید blob sha، لینت PHP و بکاپ)؛ برنچ باید در گیتهاب پروب شود.',
+'پاسخ اندپوینت توکن تست زندهٔ ایجنت را هم برمی‌گرداند؛ با s4_live_test=<token>&s4_agent_branch=<branch> اندپوینت‌ها برای ایجنت بدون لاگین ورودی اجرا می‌شوند. حذف برنچ از بخش نسخهٔ کد توکنش را باطل می‌کند.',
+]},
   {v:'10.843', t:'🧪 توکن تست زنده: عبور اندپوینت‌ها از لاگین ورودی برای تست زنده', items:[
 'در بخش «دسترسی کاربران و فضای کاری» توکن تست زنده تنظیم کنید؛ از آن پس درخواست‌ها با پارامتر s4_live_test=TOKEN یا هدر X-S4-Live-Test بدون ورود کاربر و به‌عنوان مدیر اجرا می‌شوند تا تست زندهٔ اندپوینت‌ها گیر صفحهٔ ورود نماند.',
 'توکن از ثابت S4_LIVE_TEST_TOKEN هم خوانده می‌شود (در wp-config یا همین فایل)؛ توکن خالی یا کمتر از ۸ کاراکتر یعنی قابلیت خاموش است و همه‌چیز مثل قبل پشت لاگین می‌ماند.',

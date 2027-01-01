@@ -60,8 +60,8 @@ test('v10.843 given token via param or header, hash_equals compare, synthetic ad
   assert.ok(php.includes("$_REQUEST['s4_live_test']??''"), 's4_live_test param accepted');
   assert.ok(php.includes("$_SERVER['HTTP_X_S4_LIVE_TEST']??''"), 'X-S4-Live-Test header accepted');
   const u = liveUserBody();
-  assert.ok(u.includes("if($want==='')return null;"), 'no configured token => no bypass');
-  assert.ok(u.includes('!hash_equals($want,$given)'), 'constant-time compare');
+  assert.ok(u.includes("if($given==='')return null;"), 'no token presented => no bypass');
+  assert.ok(u.includes("hash_equals($want,$given)"), 'constant-time compare');
   assert.ok(u.includes("'username'=>'__live_test__'"), 'synthetic live-test username');
   assert.ok(u.includes("'role'=>'admin'"), 'synthetic user is admin (endpoints run)');
   assert.ok(u.includes("'live_test'=>true"), 'synthetic user flagged live_test');
@@ -96,7 +96,7 @@ test('v10.843 admin can set/clear the token from the settings panel; status neve
 });
 
 test('v10.843 pins: scraper 10.843, plugin still 13.3.55', () => {
-  assert.match(php, /const APP_VERSION = '10\.843';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.843'/);
+  assert.match(php, /const APP_VERSION = '10\.844';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.844'/);
   assert.ok(plugin.includes("$amphp_plugin_version = '13.3.55';"), 'plugin version unchanged');
 });

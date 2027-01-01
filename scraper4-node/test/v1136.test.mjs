@@ -66,9 +66,9 @@ test('v13.3.47 pins: plugin version bump + identical deploy copy', () => {
 });
 
 test('v10.831 pins: scraper version bump + changelogs', () => {
-  assert.match(php, /const APP_VERSION = '10\.843';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.843'/);
-  assert.ok(php.includes("$add('10.843'"), 'php self-audit has the 10.831 entry');
-  assert.ok(php.includes("{v:'10.843'"), 'php UI changelog has the 10.831 entry');
-  assert.ok(ui.includes("{v:'10.843'"), 'node UI changelog has the 10.831 entry');
+  assert.match(php, /const APP_VERSION = '10\.844';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.844'/);
+  assert.ok(php.includes("$add('10.844'"), 'php self-audit has the 10.831 entry');
+  assert.ok(php.includes("{v:'10.844'"), 'php UI changelog has the 10.831 entry');
+  assert.ok(ui.includes("{v:'10.844'"), 'node UI changelog has the 10.831 entry');
 });
