@@ -124,7 +124,7 @@ test('v10.845 VC_FILE const executes before the access handler (agent-token fata
 });
 
 test('v10.844 pins: scraper 10.844, plugin still 13.3.55', () => {
-  assert.match(php, /const APP_VERSION = '10\.848';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.848'/);
+  assert.match(php, /const APP_VERSION = '10\.849';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.849'/);
   assert.ok(plugin.includes("$amphp_plugin_version = '13.3.55';"), 'plugin version unchanged');
 });

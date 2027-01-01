@@ -430,7 +430,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.848';
+const APP_VERSION = '10.849';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -35971,6 +35971,11 @@ if (!($_galDoneNow && !$_fieldMissingNow)) {
 $_recordListEvidence($page,$pageUrl,$res,$pageProducts,$newCount);
 if($extractEngine==='woocommerce_api'){
     if(count($allProducts)>0&&$newCount===0){
+        /* v10.849: register the natural end like the digikala/snappshop blocks;
+           without $_listReachedLastPage the post-loop finalizer re-marks the
+           row resumable/list_incomplete and the resume cycle repeats forever
+           (observed live on avandprinter after the Store API switch). */
+        $_listStopReason='woocommerce_api_end';$_listNaturalEnd=true;$_listReachedLastPage=true;$totalPages=$page;
         $_qWooEnd=extractReadQueue();foreach($_qWooEnd['entries']as&$_qeWooEnd){if(($_qeWooEnd['id']??'')!==$queueId)continue;$_qeWooEnd['pag_stop_reason']='پایان طبیعی API ووکامرس (Store API) در صفحهٔ '.$page;$_qeWooEnd['pag_stop_url']=$pageUrl;$_qeWooEnd['resumable']=false;$_qeWooEnd['resume_page']=0;break;}unset($_qeWooEnd);extractWriteQueue($_qWooEnd);
         writeProgress(EXTRACT_PROGRESS_FILE,['running'=>true,'done'=>false,'total'=>$page,'current'=>$page,'started_at'=>$startedAt,'last_progress_ts'=>time(),'queue_id'=>$queueId,'recent_log'=>$logs,'total_log_count'=>$page+1,'extracted'=>count($allProducts),'page'=>$page,'page_ok'=>true,'resumable'=>false,'resume_page'=>0,'natural_end'=>true,'profile_key'=>$pkFinal]);
         unset($_qWooEnd);break;
@@ -58835,6 +58840,11 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.849','بستن درست پایان طبیعی Store API ووکامرس در استخراج',
+        strpos($selfSrc,"{v:'10." . "849'")!==false
+        && strpos($selfSrc,'woocommerce_api_end')!==false
+        && strpos($selfSrc,'$_listReachedLastPage=true')!==false
+        &&version_compare(APP_VERSION,'10.849','>='));
     $add('10.848','جلوگیری از هنگ daemon روی چایلد اصلاح مغایرت (timeout و قفل محدود)',
         strpos($selfSrc,"{v:'10." . "848'")!==false
         && strpos($selfSrc,'s4ExecCaptureTimeout')!==false
@@ -121265,6 +121275,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.849', t:'🏁 بستن درست پایان طبیعی Store API ووکامرس در استخراج', items:[
+'وقتی فهرست ووکامرس از مسیر Store API به پایان طبیعی رسید (صفحهٔ خالی یا فراتر از آخرین صفحه)، حالا مثل پایان طبیعی دیجی‌کالا و اسنپ‌شاپ پرچم رسیدن به آخرین صفحه ثبت می‌شود تا محصولات در پروفایل ذخیره و ردیف استخراج کامل شود؛ قبلاً finalization ردیف را دوباره resumable و ناقص علامت می‌زد و چرخهٔ resume بی‌پایان تکرار می‌شد.',
+'در تست زنده روی avandprinter.com دیده شد: گذر خودکار به Store API انجام شد و «پایان طبیعی API ووکامرس» ثبت شد اما ردیف باز resumable برگشت؛ با این رفع همان ردیف درست بسته می‌شود. rigant.ir هم با همین مسیر کامل خواهد شد.',
+]},
   {v:'10.848', t:'🛡 جلوگیری از هنگ daemon روی چایلد اصلاح مغایرت', items:[
 'چایلد اصلاح مغایرت با سقف زمانی ۶۰۰ ثانیه اجرا می‌شود: قبلاً exec بدون timeout، چایلد هنگ‌کرده را برای همیشه نگه می‌داشت؛ heartbeat daemon فریز می‌شد و کل صف worker (ارسال‌ها، استخراج و ساخت جدول) می‌خوابید. حالا پس از سقف، چایلد کشته و کار از checkpoint ادامه داده می‌شود و در طول اجرا هم heartbeat daemon هر ۳۰ ثانیه تازه می‌شود.',
 'گرفتن قفل‌های اصلاح و ساخت جدول در worker به انتظار محدود تبدیل شد: اگر یتیمِ اجرای قبلی قفل را نگه داشته باشد، کار به‌جای خواب ابدی با دلیل matrix_fix_lock_busy یا matrix_build_lock_busy به صف برمی‌گردد و دوباره تلاش می‌کند.',
