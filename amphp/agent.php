@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.54
+ * Version: 13.3.55
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -297,6 +297,8 @@ class Scraper_Auto_Shop_Plugin {
 		add_action( 'wp_ajax_amphp_wc_cleanup_list', array( __CLASS__, 'ajax_wc_cleanup_list' ) );
 		add_action( 'wp_ajax_amphp_wc_cleanup_start', array( __CLASS__, 'ajax_wc_cleanup_start' ) );
 		add_action( 'wp_ajax_amphp_wc_cleanup_batch', array( __CLASS__, 'ajax_wc_cleanup_batch' ) );
+		add_action( 'wp_ajax_amphp_wc_cleanup_status', array( __CLASS__, 'ajax_wc_cleanup_status' ) ); // v13.3.55
+		add_action( 'wp_ajax_amphp_wc_cleanup_stop', array( __CLASS__, 'ajax_wc_cleanup_stop' ) ); // v13.3.55
 		// v13.3.44: bulk percentage price editing + storefront eligibility bridge + Torob hidden-product purge
 		add_action( 'wp_ajax_amphp_wc_price_preview', array( __CLASS__, 'ajax_wc_price_preview' ) );
 		add_action( 'wp_ajax_amphp_wc_price_start', array( __CLASS__, 'ajax_wc_price_start' ) );
@@ -312,6 +314,7 @@ class Scraper_Auto_Shop_Plugin {
 		add_action( 'amphp_storefront_eligibility_order', array( __CLASS__, 'cron_storefront_eligibility_order' ), 10, 1 );
 		add_action( 'amphp_storefront_eligibility_view', array( __CLASS__, 'cron_storefront_eligibility_view' ), 10, 1 );
 		add_action( 'amphp_torob_purge_hidden', array( __CLASS__, 'cron_torob_purge_hidden' ) );
+		add_action( 'amphp_wc_cleanup_tick', array( __CLASS__, 'cron_wc_cleanup_tick' ) ); // v13.3.55: حذف سرورساید محصولات
 		add_action( 'admin_init', array( __CLASS__, 'torob_purge_once_after_update' ) );
 		add_action( 'admin_notices', array( __CLASS__, 'storefront_bridge_admin_notices' ) );
 		add_action( 'wp_ajax_scraper_direct_sync_progress', array( __CLASS__, 'ajax_direct_sync_progress' ) );
@@ -1166,9 +1169,9 @@ class Scraper_Auto_Shop_Plugin {
 		</div>
 		<hr>
 		<h2>انتقال همهٔ محصولات به زباله‌دان</h2>
-		<p>فهرست بدون تصویر و در صفحه‌های ۵۰تایی نمایش داده می‌شود. این ابزار فقط محصولات ووکامرس و تنوع‌های آن‌ها را به زباله‌دان منتقل می‌کند؛ پروفایل‌ها، سفارش‌ها و فایل‌های رسانه را حذف نمی‌کند.</p>
+		<p>فهرست بدون تصویر و در صفحه‌های ۵۰تایی نمایش داده می‌شود. این ابزار فقط محصولات ووکامرس و تنوع‌های آن‌ها را به زباله‌دان منتقل می‌کند؛ پروفایل‌ها، سفارش‌ها و فایل‌های رسانه را حذف نمی‌کند. حذف پس از شروع روی سرور انجام می‌شود و با بستن این صفحه هم ادامه دارد؛ وضعیت زنده در همین بخش نمایش داده می‌شود.</p>
 		<div class="notice notice-warning inline"><p><strong>قبل از اجرا نسخه پشتیبان کامل بگیرید.</strong> همهٔ وضعیت‌ها، از جمله پیش‌نویس و محصولات همگام‌شده، شامل می‌شوند. خرید و فید ترب ممکن است تحت تأثیر قرار گیرند. زباله‌دان وردپرس معمولاً پس از مدت تنظیم‌شده خودکار خالی می‌شود؛ اگر زباله‌دان غیرفعال باشد ابزار اجرا نمی‌شود. همگام‌سازی یا خرید ممکن است بعداً محصولات جدید بسازد.</p></div>
-		<p><button type="button" class="button" id="amphp-wc-list">نمایش سبک محصولات</button> <button type="button" class="button button-primary" id="amphp-wc-trash" style="background:#b91c1c;border-color:#991b1b">انتقال همه محصولات ووکامرس به زباله‌دان</button> <button type="button" class="button" id="amphp-wc-stop" disabled>توقف پس از دسته جاری</button></p>
+		<p><button type="button" class="button" id="amphp-wc-list">نمایش سبک محصولات</button> <button type="button" class="button button-primary" id="amphp-wc-trash" style="background:#b91c1c;border-color:#991b1b">انتقال همه محصولات ووکامرس به زباله‌دان</button> <button type="button" class="button" id="amphp-wc-stop" disabled>توقف حذف سمت سرور</button></p>
 		<p id="amphp-wc-status" role="status" aria-live="polite"></p>
 		<table class="widefat striped" id="amphp-wc-table" hidden><thead><tr><th>شناسه</th><th>عنوان</th><th>وضعیت</th></tr></thead><tbody></tbody></table>
 		<p><button type="button" class="button" id="amphp-wc-more" hidden>صفحه بعد</button></p>
@@ -1183,12 +1186,32 @@ class Scraper_Auto_Shop_Plugin {
 		(function(){
 		 const url=<?php echo wp_json_encode( admin_url( 'admin-ajax.php' ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ); ?>, nonce=<?php echo wp_json_encode( $nonce ); ?>;
 		 const list=document.getElementById('amphp-wc-list'), trash=document.getElementById('amphp-wc-trash'), stop=document.getElementById('amphp-wc-stop'), more=document.getElementById('amphp-wc-more'), table=document.getElementById('amphp-wc-table'), status=document.getElementById('amphp-wc-status');
-		 let cursor=0, paused=false, running=false;
+		 let cursor=0, running=false, pollTimer=null;
 		 async function call(action,params={}) {const body=new URLSearchParams({action,nonce,...params});const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});let data;try{data=await response.json()}catch(e){throw new Error('پاسخ سرور نامعتبر است (HTTP '+response.status+').')}if(!response.ok || !data.success) throw new Error((data.data&&data.data.message)||'درخواست ناموفق بود (HTTP '+response.status+').');return data.data;}
 		 async function show(next){list.disabled=true;more.disabled=true;try{const data=await call('amphp_wc_cleanup_list',{before:next?String(cursor):'0'});cursor=data.next_cursor;table.hidden=false;let body=table.querySelector('tbody');body.replaceChildren();for(const p of data.products){const tr=document.createElement('tr');for(const value of [p.id,p.title,p.status]){const td=document.createElement('td');td.textContent=value;tr.appendChild(td)}body.appendChild(tr)}more.hidden=!cursor;status.textContent='محصولات خارج از زباله‌دان: '+data.products_count+'؛ تنوع‌ها: '+data.variations_count+'. فهرست، فقط محصولات اصلی را نشان می‌دهد.';}catch(e){status.textContent=e.message;}finally{list.disabled=running;more.disabled=running;}}
 		 list.addEventListener('click',()=>show(false));more.addEventListener('click',()=>show(true));
-		 stop.addEventListener('click',()=>{paused=true;stop.disabled=true;status.textContent='در حال توقف پس از دسته جاری…';});
-		 trash.addEventListener('click',async()=>{if(running)return;if(!confirm('همه محصولات ووکامرس، از جمله پیش‌نویس‌ها و تنوع‌ها، به زباله‌دان منتقل می‌شوند. از نسخه پشتیبان و اثر آن بر خرید مطمئن هستید؟'))return;const phrase=prompt('برای تأیید عبارت «حذف همه» را بنویسید:');if(phrase!=='حذف همه')return;running=true;paused=false;trash.disabled=list.disabled=more.disabled=true;stop.disabled=false;try{let job=await call('amphp_wc_cleanup_start',{confirm:phrase});let done=0;status.textContent='شروع شد. محدوده محصول اصلی: '+job.products_count+'؛ تنوع: '+job.variations_count+'.';while(!paused){let r=await call('amphp_wc_cleanup_batch',{job:job.job});done+=r.processed;status.textContent='پردازش مستقیم: '+done+' مورد. تنوع‌های فرزند ممکن است همراه محصول اصلی منتقل شوند.';if(r.done){status.textContent='پایان: تمام موارد واجد شرایط در محدوده شروع پردازش شدند. محصولات جدید پس از شروع شامل نبودند. کش سایت و فهرست ترب را بازخوانی کنید.';break;}await new Promise(resolve=>setTimeout(resolve,100));}if(paused)status.textContent='متوقف شد؛ موارد منتقل‌شده باقی می‌مانند. برای ادامه دوباره نمایش و اجرا را انتخاب کنید.';}catch(e){status.textContent='متوقف شد: '+e.message+' موارد منتقل‌شده باقی می‌مانند؛ پس از رفع مشکل می‌توانید دوباره اجرا کنید.';}finally{running=false;trash.disabled=list.disabled=false;more.disabled=false;stop.disabled=true;}});
+		 stop.addEventListener('click',async()=>{if(!running)return;stop.disabled=true;status.textContent='در حال توقف عملیات سمت سرور…';try{await call('amphp_wc_cleanup_stop',{});}catch(e){}await pollCleanupStatus(false);}); // v13.3.55
+		 function faNum(v){return String(v).replace(/\B(?=(\d{3})+(?!\d))/g,'٬');}
+		 async function pollCleanupStatus(initial){
+		  try{
+		   const s=await call('amphp_wc_cleanup_status',{});
+		   if(s.running){
+		    running=true;trash.disabled=list.disabled=more.disabled=true;stop.disabled=false;
+		    const total=(s.products_count||0)+(s.variations_count||0);
+		    status.textContent='حذف سمت سرور در حال انجام است: '+faNum(s.processed||0)+' از '+faNum(total)+' مورد (محصول اصلی: '+faNum(s.products_count||0)+'؛ تنوع: '+faNum(s.variations_count||0)+'). این عملیات روی سرور اجرا می‌شود و با بستن این صفحه هم ادامه دارد.';
+		    if(!pollTimer)pollTimer=setInterval(()=>{pollCleanupStatus(false);},2000);
+		   }else{
+		    if(pollTimer){clearInterval(pollTimer);pollTimer=null;}
+		    running=false;trash.disabled=list.disabled=false;more.disabled=false;stop.disabled=true;
+		    if(s.done)status.textContent='پایان سرورساید: '+faNum(s.processed||0)+' مورد به زباله‌دان منتقل شد. محصولات جدید پس از شروع شامل نبودند. کش سایت و فهرست ترب را بازخوانی کنید.';
+		    else if(s.stopped)status.textContent='متوقف شد؛ '+faNum(s.processed||0)+' مورد منتقل‌شده باقی می‌مانند. برای شروع دوباره اجرا کنید.';
+		    else if(s.error)status.textContent='متوقف شد: '+s.error+' موارد منتقل‌شده باقی می‌مانند.';
+		   }
+		   return s;
+		  }catch(e){status.textContent=e.message;return null;}
+		 }
+		 trash.addEventListener('click',async()=>{if(running)return;if(!confirm('همه محصولات ووکامرس، از جمله پیش‌نویس‌ها و تنوع‌ها، به زباله‌دان منتقل می‌شوند. از نسخه پشتیبان و اثر آن بر خرید مطمئن هستید؟'))return;const phrase=prompt('برای تأیید عبارت «حذف همه» را بنویسید:');if(phrase!=='حذف همه')return;try{const job=await call('amphp_wc_cleanup_start',{confirm:phrase});if(job.already_running)status.textContent='حذف سمت سرور از قبل در حال اجراست؛ وضعیت زنده نمایش داده می‌شود.';await pollCleanupStatus(false);}catch(e){status.textContent=e.message;}});
+		 pollCleanupStatus(true); // v13.3.55: ادامهٔ نمایش جاب سرورسایدِ در حال اجرا هنگام بارگذاری صفحه
 		})();
 		</script>
 		<script>
@@ -1247,6 +1270,14 @@ class Scraper_Auto_Shop_Plugin {
 			'callback' => array( __CLASS__, 'rest_wc_cleanup_batch' ),
 			'args' => array( 'job' => array( 'type' => 'string', 'required' => true ) ),
 		) );
+		register_rest_route( 'amphp/v1', '/wc-cleanup/status', array( // v13.3.55
+			'methods' => 'GET', 'permission_callback' => $permission,
+			'callback' => array( __CLASS__, 'rest_wc_cleanup_status' ),
+		) );
+		register_rest_route( 'amphp/v1', '/wc-cleanup/stop', array( // v13.3.55
+			'methods' => 'POST', 'permission_callback' => $permission,
+			'callback' => array( __CLASS__, 'rest_wc_cleanup_stop' ),
+		) );
 	}
 
 	public static function wc_cleanup_rest_permission() {
@@ -1260,6 +1291,8 @@ class Scraper_Auto_Shop_Plugin {
 	public static function rest_wc_cleanup_list( $request ) { return self::wc_cleanup_list( $request->get_param( 'before' ) ); }
 	public static function rest_wc_cleanup_start( $request ) { return self::wc_cleanup_start( $request->get_param( 'confirm' ) ); }
 	public static function rest_wc_cleanup_batch( $request ) { return self::wc_cleanup_batch( $request->get_param( 'job' ) ); }
+	public static function rest_wc_cleanup_status( $request ) { return self::wc_cleanup_status(); } // v13.3.55
+	public static function rest_wc_cleanup_stop( $request ) { return self::wc_cleanup_stop(); } // v13.3.55
 
 	private static function wc_cleanup_ajax_result( $result ) {
 		if ( is_wp_error( $result ) ) {
@@ -1281,6 +1314,14 @@ class Scraper_Auto_Shop_Plugin {
 		self::wc_cleanup_authorize();
 		self::wc_cleanup_ajax_result( self::wc_cleanup_batch( wp_unslash( $_POST['job'] ?? '' ) ) );
 	}
+	public static function ajax_wc_cleanup_status() { // v13.3.55
+		self::wc_cleanup_authorize();
+		self::wc_cleanup_ajax_result( self::wc_cleanup_status() );
+	}
+	public static function ajax_wc_cleanup_stop() { // v13.3.55
+		self::wc_cleanup_authorize();
+		self::wc_cleanup_ajax_result( self::wc_cleanup_stop() );
+	}
 
 	private static function wc_cleanup_list( $before ) {
 		global $wpdb;
@@ -1297,6 +1338,13 @@ class Scraper_Auto_Shop_Plugin {
 	private static function wc_cleanup_start( $confirm ) {
 		if ( ! defined( 'EMPTY_TRASH_DAYS' ) || (int) EMPTY_TRASH_DAYS <= 0 ) { return new WP_Error( 'amphp_cleanup_trash_disabled', 'زباله‌دان وردپرس غیرفعال است؛ برای جلوگیری از حذف دائمی عملیات متوقف شد.', array( 'status' => 400 ) ); }
 		if ( ! is_string( $confirm ) || $confirm !== 'حذف همه' ) { return new WP_Error( 'amphp_cleanup_confirmation', 'عبارت تأیید معتبر نیست.', array( 'status' => 400 ) ); }
+		/* v13.3.55: عملیات سرورساید — اگر جاب فعالی در حال اجراست، همان برگردانده می‌شود و جاب تکراری ساخته نمی‌شود. */
+		$active_token = (string) get_option( 'amphp_wc_cleanup_active', '' );
+		$active_job = $active_token !== '' ? get_transient( 'amphp_wc_cleanup_' . $active_token ) : false;
+		if ( is_array( $active_job ) ) {
+			return array( 'job' => $active_token, 'already_running' => true, 'done' => false, 'processed' => (int) ( $active_job['processed'] ?? 0 ), 'products_count' => (int) ( $active_job['products_count'] ?? 0 ), 'variations_count' => (int) ( $active_job['variations_count'] ?? 0 ) );
+		}
+		if ( $active_token !== '' ) { delete_option( 'amphp_wc_cleanup_active' ); }
 		global $wpdb;
 		$max = $wpdb->get_var( "SELECT MAX(ID) FROM {$wpdb->posts} WHERE post_type IN ('product','product_variation') AND post_status <> 'trash'" );
 		if ( ! empty( $wpdb->last_error ) ) { return new WP_Error( 'amphp_cleanup_read_failed', 'خطا در خواندن محصولات.', array( 'status' => 500 ) ); }
@@ -1304,39 +1352,182 @@ class Scraper_Auto_Shop_Plugin {
 		$counts = self::wc_cleanup_counts( $max );
 		if ( null === $counts ) { return new WP_Error( 'amphp_cleanup_count_failed', 'خطا در شمارش محصولات.', array( 'status' => 500 ) ); }
 		$token = wp_generate_password( 32, false, false );
-		if ( ! set_transient( 'amphp_wc_cleanup_' . $token, array( 'user' => get_current_user_id(), 'max' => $max ), 2 * HOUR_IN_SECONDS ) ) { return new WP_Error( 'amphp_cleanup_job_failed', 'ثبت عملیات ناموفق بود.', array( 'status' => 500 ) ); }
-		return array_merge( $counts, array( 'job' => $token ) );
+		$job = array(
+			'user' => get_current_user_id(), 'max' => $max, 'processed' => 0,
+			'products_count' => $counts['products_count'], 'variations_count' => $counts['variations_count'],
+			'started_at' => time(), 'updated_at' => time(),
+		);
+		if ( ! set_transient( 'amphp_wc_cleanup_' . $token, $job, 2 * HOUR_IN_SECONDS ) ) { return new WP_Error( 'amphp_cleanup_job_failed', 'ثبت عملیات ناموفق بود.', array( 'status' => 500 ) ); }
+		update_option( 'amphp_wc_cleanup_active', $token, false );
+		self::wc_cleanup_schedule_tick( 15 );
+		$first = self::wc_cleanup_process( $token, self::wc_cleanup_tick_limit() );
+		return array_merge( $counts, array(
+			'job' => $token, 'already_running' => false,
+			'processed' => (int) ( $first['total_processed'] ?? 0 ),
+			'done' => ! empty( $first['done'] ),
+		) );
 	}
 
-	private static function wc_cleanup_batch( $token ) {
-		if ( ! defined( 'EMPTY_TRASH_DAYS' ) || (int) EMPTY_TRASH_DAYS <= 0 ) { return new WP_Error( 'amphp_cleanup_trash_disabled', 'زباله‌دان غیرفعال است؛ عملیات متوقف شد.', array( 'status' => 400 ) ); }
-		if ( ! is_string( $token ) || ! preg_match( '/^[a-zA-Z0-9]{32}$/D', $token ) ) { return new WP_Error( 'amphp_cleanup_bad_job', 'شناسه عملیات نامعتبر است.', array( 'status' => 400 ) ); }
+	/** v13.3.55: سقف آیتم در هر تیک سرورساید (قابل فیلتر). */
+	private static function wc_cleanup_tick_limit() {
+		return max( 20, min( 500, (int) apply_filters( 'amphp_wc_cleanup_tick_limit', 100 ) ) );
+	}
+
+	public static function wc_cleanup_schedule_tick( $delay = 30 ) {
+		if ( function_exists( 'wp_next_scheduled' ) && function_exists( 'wp_schedule_single_event' ) && ! wp_next_scheduled( 'amphp_wc_cleanup_tick' ) ) {
+			wp_schedule_single_event( time() + max( 1, (int) $delay ), 'amphp_wc_cleanup_tick' );
+		}
+	}
+
+	/** v13.3.55: تیک کران — حذف سمت سرور ادامه دارد حتی اگر مرورگر بسته باشد. */
+	public static function cron_wc_cleanup_tick() {
+		$token = (string) get_option( 'amphp_wc_cleanup_active', '' );
+		if ( $token === '' ) { return; }
+		$result = self::wc_cleanup_process( $token, self::wc_cleanup_tick_limit() );
+		if ( ! empty( $result['running'] ) ) { self::wc_cleanup_schedule_tick( 30 ); }
+	}
+
+	/** v13.3.55: پایان جاب (تمام/متوقف/خطا) — گزارش در option می‌ماند تا پنل وضعیت نهایی را نشان دهد. */
+	private static function wc_cleanup_finish( $token, $job, $done, $stopped, $error ) {
+		update_option( 'amphp_wc_cleanup_report', array(
+			'processed' => (int) ( $job['processed'] ?? 0 ),
+			'products_count' => (int) ( $job['products_count'] ?? 0 ),
+			'variations_count' => (int) ( $job['variations_count'] ?? 0 ),
+			'done' => (bool) $done,
+			'stopped' => (bool) $stopped,
+			'error' => (string) $error,
+			'at' => time(),
+		), false );
+		delete_transient( 'amphp_wc_cleanup_' . $token );
+		if ( (string) get_option( 'amphp_wc_cleanup_active', '' ) === $token ) { delete_option( 'amphp_wc_cleanup_active' ); }
+		if ( function_exists( 'wp_clear_scheduled_hook' ) ) { wp_clear_scheduled_hook( 'amphp_wc_cleanup_tick' ); }
+	}
+
+	/**
+	 * v13.3.55: موتور پردازش سرورساید — یک دسته تا سقف $limit را به زباله‌دان می‌برد.
+	 * در کران کاربر جاری ۰ است؛ برای بررسی مجوز delete_post به صاحب جاب سوییچ می‌شود.
+	 *
+	 * @return array{processed:int,total_processed:int,done:bool,running:bool,error:string}
+	 */
+	private static function wc_cleanup_process( $token, $limit = 100 ) {
+		$out = array( 'processed' => 0, 'total_processed' => 0, 'done' => false, 'running' => false, 'error' => '' );
+		if ( ! is_string( $token ) || ! preg_match( '/^[a-zA-Z0-9]{32}$/D', $token ) ) { $out['error'] = 'شناسه عملیات نامعتبر است.'; return $out; }
 		$job = get_transient( 'amphp_wc_cleanup_' . $token );
-		if ( ! is_array( $job ) || (int) ( $job['user'] ?? 0 ) !== get_current_user_id() ) { return new WP_Error( 'amphp_cleanup_expired', 'عملیات منقضی شده یا متعلق به شما نیست؛ دوباره شروع کنید.', array( 'status' => 403 ) ); }
+		if ( ! is_array( $job ) ) {
+			if ( (string) get_option( 'amphp_wc_cleanup_active', '' ) === $token ) { delete_option( 'amphp_wc_cleanup_active' ); }
+			$out['error'] = 'عملیات منقضی شده است.';
+			return $out;
+		}
+		if ( ! defined( 'EMPTY_TRASH_DAYS' ) || (int) EMPTY_TRASH_DAYS <= 0 ) {
+			$out['error'] = 'زباله‌دان غیرفعال است؛ عملیات متوقف شد.';
+			self::wc_cleanup_finish( $token, $job, false, false, $out['error'] );
+			return $out;
+		}
 		$lock = 'amphp_wc_cleanup_batch_lock';
 		$previous = (int) get_option( $lock, 0 );
 		if ( $previous && $previous < time() - 300 ) { delete_option( $lock ); }
-		if ( ! add_option( $lock, time(), '', false ) ) { return new WP_Error( 'amphp_cleanup_busy', 'عملیات دیگری در حال اجراست؛ کمی بعد دوباره تلاش کنید.', array( 'status' => 409 ) ); }
+		if ( ! add_option( $lock, time(), '', false ) ) { $out['error'] = 'busy'; $out['running'] = true; return $out; }
+		$prev_user = get_current_user_id();
+		$owner = (int) ( $job['user'] ?? 0 );
+		if ( $owner > 0 ) { wp_set_current_user( $owner ); }
 		$processed = 0; $error = ''; $done = false;
+		$deadline = time() + 40;
 		try {
 			global $wpdb;
-			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type IN ('product','product_variation') AND post_status <> 'trash' AND ID <= %d ORDER BY ID DESC LIMIT 20", (int) $job['max'] ) );
-			if ( ! is_array( $ids ) || ! empty( $wpdb->last_error ) ) { $error = 'خواندن دسته محصولات ناموفق بود.'; }
-			elseif ( ! $ids ) { $done = true; }
-			else {
+			while ( $processed < $limit ) {
+				$ids = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type IN ('product','product_variation') AND post_status <> 'trash' AND ID <= %d ORDER BY ID DESC LIMIT 20", (int) $job['max'] ) );
+				if ( ! is_array( $ids ) || ! empty( $wpdb->last_error ) ) { $error = 'خواندن دسته محصولات ناموفق بود.'; break; }
+				if ( ! $ids ) { $done = true; break; }
 				foreach ( $ids as $id ) {
 					$id = (int) $id; $post = get_post( $id );
 					if ( ! $post || $post->post_status === 'trash' ) { continue; }
 					if ( ! in_array( $post->post_type, array( 'product', 'product_variation' ), true ) || ! current_user_can( 'delete_post', $id ) ) { $error = 'دسترسی حذف برای محصول #' . $id . ' وجود ندارد.'; break; }
 					if ( ! wp_trash_post( $id ) || get_post_status( $id ) !== 'trash' ) { $error = 'انتقال محصول #' . $id . ' به زباله‌دان ناموفق بود.'; break; }
 					$processed++;
+					if ( $processed >= $limit ) { break; }
 				}
+				if ( $error !== '' || time() >= $deadline ) { break; }
 			}
 		} catch ( \Throwable $e ) { $error = 'خطا هنگام انتقال دسته؛ لاگ سرور را بررسی کنید.'; }
-		finally { delete_option( $lock ); }
-		if ( $error !== '' ) { return new WP_Error( 'amphp_cleanup_batch_failed', $error, array( 'status' => 500, 'processed' => $processed ) ); }
-		if ( $done ) { delete_transient( 'amphp_wc_cleanup_' . $token ); }
-		return array( 'processed' => $processed, 'done' => $done );
+		finally {
+			delete_option( $lock );
+			if ( $owner > 0 && (int) get_current_user_id() !== $prev_user ) { wp_set_current_user( $prev_user ); }
+		}
+		$job['processed'] = (int) ( $job['processed'] ?? 0 ) + $processed;
+		$job['updated_at'] = time();
+		$out['processed'] = $processed;
+		$out['total_processed'] = $job['processed'];
+		if ( $error !== '' ) {
+			self::wc_cleanup_finish( $token, $job, false, false, $error );
+			$out['error'] = $error;
+			return $out;
+		}
+		if ( $done ) {
+			self::wc_cleanup_finish( $token, $job, true, false, '' );
+			$out['done'] = true;
+			return $out;
+		}
+		set_transient( 'amphp_wc_cleanup_' . $token, $job, 2 * HOUR_IN_SECONDS );
+		$out['running'] = true;
+		return $out;
+	}
+
+	/** v13.3.55: اندپوینت batch قبلی به‌عنوان قدم دستیِ تکی روی همان موتور سرورساید ماند (سازگاری REST/قدیمی). */
+	private static function wc_cleanup_batch( $token ) {
+		if ( ! defined( 'EMPTY_TRASH_DAYS' ) || (int) EMPTY_TRASH_DAYS <= 0 ) { return new WP_Error( 'amphp_cleanup_trash_disabled', 'زباله‌دان غیرفعال است؛ عملیات متوقف شد.', array( 'status' => 400 ) ); }
+		if ( ! is_string( $token ) || ! preg_match( '/^[a-zA-Z0-9]{32}$/D', $token ) ) { return new WP_Error( 'amphp_cleanup_bad_job', 'شناسه عملیات نامعتبر است.', array( 'status' => 400 ) ); }
+		$job = get_transient( 'amphp_wc_cleanup_' . $token );
+		if ( ! is_array( $job ) || (int) ( $job['user'] ?? 0 ) !== get_current_user_id() ) { return new WP_Error( 'amphp_cleanup_expired', 'عملیات منقضی شده یا متعلق به شما نیست؛ دوباره شروع کنید.', array( 'status' => 403 ) ); }
+		$r = self::wc_cleanup_process( $token, 20 );
+		if ( ( $r['error'] ?? '' ) === 'busy' ) { return new WP_Error( 'amphp_cleanup_busy', 'عملیات دیگری در حال اجراست؛ کمی بعد دوباره تلاش کنید.', array( 'status' => 409 ) ); }
+		if ( ( $r['error'] ?? '' ) !== '' ) { return new WP_Error( 'amphp_cleanup_batch_failed', $r['error'], array( 'status' => 500, 'processed' => (int) $r['processed'] ) ); }
+		if ( ! empty( $r['running'] ) ) { self::wc_cleanup_schedule_tick( 30 ); }
+		return array( 'processed' => (int) $r['processed'], 'done' => ! empty( $r['done'] ) );
+	}
+
+	/** v13.3.55: وضعیت زندهٔ جاب سرورساید؛ اگر WP-Cron سرور مرده باشد و poll پنل ببیند که تیک کهنه است، یک دسته را همان‌جا اجرا می‌کند. */
+	private static function wc_cleanup_status() {
+		$token = (string) get_option( 'amphp_wc_cleanup_active', '' );
+		$job = $token !== '' ? get_transient( 'amphp_wc_cleanup_' . $token ) : false;
+		if ( is_array( $job ) && (int) ( $job['updated_at'] ?? 0 ) > 0 && time() - (int) $job['updated_at'] > 60 ) {
+			$r = self::wc_cleanup_process( $token, self::wc_cleanup_tick_limit() );
+			if ( ! empty( $r['running'] ) ) { self::wc_cleanup_schedule_tick( 30 ); }
+			$job = get_transient( 'amphp_wc_cleanup_' . $token );
+		}
+		if ( is_array( $job ) ) {
+			return array(
+				'running' => true, 'done' => false, 'stopped' => false, 'error' => '', 'job' => $token,
+				'processed' => (int) ( $job['processed'] ?? 0 ),
+				'products_count' => (int) ( $job['products_count'] ?? 0 ),
+				'variations_count' => (int) ( $job['variations_count'] ?? 0 ),
+				'updated_at' => (int) ( $job['updated_at'] ?? 0 ),
+			);
+		}
+		if ( $token !== '' ) { delete_option( 'amphp_wc_cleanup_active' ); }
+		$report = get_option( 'amphp_wc_cleanup_report', array() );
+		$report = is_array( $report ) ? $report : array();
+		return array(
+			'running' => false,
+			'done' => ! empty( $report['done'] ),
+			'stopped' => ! empty( $report['stopped'] ),
+			'error' => (string) ( $report['error'] ?? '' ),
+			'processed' => (int) ( $report['processed'] ?? 0 ),
+			'products_count' => (int) ( $report['products_count'] ?? 0 ),
+			'variations_count' => (int) ( $report['variations_count'] ?? 0 ),
+			'at' => (int) ( $report['at'] ?? 0 ),
+		);
+	}
+
+	/** v13.3.55: توقف سمت سرور (لغو زمان‌بندی + ثبت گزارش متوقف‌شده). */
+	private static function wc_cleanup_stop() {
+		$token = (string) get_option( 'amphp_wc_cleanup_active', '' );
+		$job = $token !== '' ? get_transient( 'amphp_wc_cleanup_' . $token ) : false;
+		if ( is_array( $job ) && $token !== '' ) {
+			if ( (int) ( $job['user'] ?? 0 ) !== get_current_user_id() ) { return new WP_Error( 'amphp_cleanup_forbidden', 'عملیات متعلق به شما نیست.', array( 'status' => 403 ) ); }
+			self::wc_cleanup_finish( $token, $job, false, true, '' );
+			return array( 'stopped' => true, 'processed' => (int) ( $job['processed'] ?? 0 ) );
+		}
+		return array( 'stopped' => false, 'processed' => 0 );
 	}
 
 	/* ───────── v13.3.44: ویرایش درصدی گروهی قیمت محصولات ───────── */
@@ -13901,7 +14092,7 @@ public static function get_embedded_storefront_assets() {
 		$woo_direct_ready = $woo_has_wc && $woo_enabled && in_array( $woo_sync_mode, array( 'direct', 'auto' ), true );
 		$scraper_direct_url = plugins_url( 'scraper4.php', __FILE__ );
 		/* v13.3.46: نسخهٔ افزونه از هدر همین فایل خوانده و در پنل نوشته می‌شود (نشان قبلی v13.3.32 ثابت و کهنه بود) */
-		$amphp_plugin_version = '13.3.54';
+		$amphp_plugin_version = '13.3.55';
 		if ( function_exists( 'get_file_data' ) ) {
 			$amphp_plugin_data = get_file_data( __FILE__, array( 'Version' => 'Version' ), 'plugin' );
 			if ( ! empty( $amphp_plugin_data['Version'] ) ) { $amphp_plugin_version = (string) $amphp_plugin_data['Version']; }

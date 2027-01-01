@@ -95,15 +95,15 @@ test('v13.3.51 installer retains the v13.3.48 layout tolerance', () => {
 });
 
 test('v13.3.51 pins: plugin version bump + identical deploy copy', () => {
-  assert.match(plugin, /Version:\s*13\.3\.54/);
-  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.54';"), 'panel fallback version');
+  assert.match(plugin, /Version:\s*13\.3\.55/);
+  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.55';"), 'panel fallback version');
   assert.equal(pluginDeploy, plugin, 'deploy copy identical');
 });
 
 test('v10.835 pins: scraper version bump + changelogs', () => {
-  assert.match(php, /const APP_VERSION = '10\.840';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.840'/);
-  assert.ok(php.includes("$add('10.840'"), 'php self-audit has the 10.835 entry');
-  assert.ok(php.includes("{v:'10.840'"), 'php UI changelog has the 10.835 entry');
-  assert.ok(ui.includes("{v:'10.840'"), 'node UI changelog has the 10.835 entry');
+  assert.match(php, /const APP_VERSION = '10\.841';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.841'/);
+  assert.ok(php.includes("$add('10.841'"), 'php self-audit has the 10.835 entry');
+  assert.ok(php.includes("{v:'10.841'"), 'php UI changelog has the 10.835 entry');
+  assert.ok(ui.includes("{v:'10.841'"), 'node UI changelog has the 10.835 entry');
 });

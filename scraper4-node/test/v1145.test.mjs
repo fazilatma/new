@@ -1,4 +1,4 @@
-// v13.3.54 — bot visits no longer fire visitor/messenger notices.
+// v13.3.55 — bot visits no longer fire visitor/messenger notices.
 //
 // User report: phantom «🌐 بازدید از سایت» notices keep arriving.
 // The sample: guest, device labelled «احتمالاً ربات», Android
@@ -51,7 +51,7 @@ function inRanges(ip, ranges) {
   });
 }
 
-test('v13.3.54 visitor_is_bot: UA keywords, empty UA, non-browser clients', () => {
+test('v13.3.55 visitor_is_bot: UA keywords, empty UA, non-browser clients', () => {
   const h = botHelper();
   assert.ok(h.includes("preg_match( '/bot|crawler|spider|slurp|headless|lighthouse|facebookexternalhit|"), 'UA bot keywords (superset of the old device classifier)');
   assert.ok(h.includes('curl\\/|wget\\/|python-requests|python-urllib|go-http-client'), 'non-browser clients matched');
@@ -59,7 +59,7 @@ test('v13.3.54 visitor_is_bot: UA keywords, empty UA, non-browser clients', () =
   assert.ok(h.includes("FILTER_FLAG_IPV4"), 'IPv4-only range check');
 });
 
-test('v13.3.54 crawler IP ranges parsed from PHP cover the reported Googlebot IP', () => {
+test('v13.3.55 crawler IP ranges parsed from PHP cover the reported Googlebot IP', () => {
   const h = botHelper();
   const ranges = [...h.matchAll(/array\( '(\d{1,3}(?:\.\d{1,3}){3})', (\d+) \)/g)].map((m) => [m[1], parseInt(m[2], 10)]);
   assert.ok(ranges.length >= 6, `parsed ${ranges.length} ranges from PHP source`);
@@ -72,19 +72,19 @@ test('v13.3.54 crawler IP ranges parsed from PHP cover the reported Googlebot IP
   assert.equal(inRanges('5.22.1.1', ranges), false, 'near-miss IP (5.22 vs 5.255) is not flagged');
 });
 
-test('v13.3.54 gate covers tracker events but never order_placed; counting unchanged', () => {
+test('v13.3.55 gate covers tracker events but never order_placed; counting unchanged', () => {
   assert.ok(plugin.includes("in_array( $event_type, array( 'site_visit', 'product_view', 'add_to_cart', 'checkout_step' ), true ) && self::visitor_is_bot()"), 'gate in messenger sender for tracker events');
   assert.ok(plugin.includes("case 'order_placed':"), 'order notices still built');
   assert.ok(!recordBody().includes('visitor_is_bot'), 'analytics counting has no bot gate (stats unchanged)');
   assert.ok(plugin.includes('بازدید ربات‌ها و خزنده‌ها (گوگل، بینگ و…) اعلان ارسال نمی‌کند.'), 'panel hint next to the site-visit toggle');
 });
 
-test('v13.3.54 pins: plugin 13.3.54, scraper 10.840', () => {
-  assert.match(plugin, /Version:\s*13\.3\.54/);
-  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.54';"), 'plugin version var bumped');
-  assert.match(php, /const APP_VERSION = '10\.840';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.840'/);
-  assert.ok(php.includes("$add('10.840'"), 'php self-audit has the 10.840 entry');
-  assert.ok(php.includes("{v:'10.840'"), 'php UI changelog has the 10.840 entry');
-  assert.ok(nodeUi.includes("{v:'10.840'"), 'node UI changelog has the 10.840 entry');
+test('v13.3.55 pins: plugin 13.3.55, scraper 10.840', () => {
+  assert.match(plugin, /Version:\s*13\.3\.55/);
+  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.55';"), 'plugin version var bumped');
+  assert.match(php, /const APP_VERSION = '10\.841';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.841'/);
+  assert.ok(php.includes("$add('10.841'"), 'php self-audit has the 10.840 entry');
+  assert.ok(php.includes("{v:'10.841'"), 'php UI changelog has the 10.840 entry');
+  assert.ok(nodeUi.includes("{v:'10.841'"), 'node UI changelog has the 10.840 entry');
 });
