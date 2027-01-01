@@ -428,7 +428,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.836';
+const APP_VERSION = '10.837';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -24619,6 +24619,47 @@ if ($url !== '') {
 if ($fallbackDelKey !== '' || $url !== '') s4MarkProfileDeletedTombstone($fallbackDelKey, $siblingHasUrl ? '' : $url);
 if ($lfDel) { @flock($lfDel, LOCK_UN); @fclose($lfDel); }
 echo json_encode(['ok' => true, 'key' => $fallbackDelKey, 'already_deleted' => true, 'message' => 'پروفایل از قبل حذف شده بود'], JSON_UNESCAPED_UNICODE);
+}
+exit;
+}
+
+/* v10.837: حذف یکبارهٔ فقط محصولات ذخیره‌شدهٔ یک پروفایل — خود پروفایل و تنظیماتش می‌مانند. */
+if (($_POST['action'] ?? '') === 'delete_profile_products') {
+header('Content-Type: application/json; charset=UTF-8');
+$keyIn = trim((string)($_POST['key'] ?? ''));
+$url = s4NormalizeInputUrl((string)($_POST['url'] ?? ''));
+if ($keyIn === '' && !$url) {
+echo json_encode(['ok' => false, 'error' => 'No URL or key'], JSON_UNESCAPED_UNICODE);
+exit;
+}
+$lfClr = @fopen(PROFILES_FILE . '.extract.lock', 'c');
+if ($lfClr && !@flock($lfClr, LOCK_EX)) { @fclose($lfClr); $lfClr = null; }
+$profiles = s4StripDeletedProfiles(loadProfiles());
+$key = '';
+if ($keyIn !== '' && isset($profiles[$keyIn])) {
+    $key = $keyIn;
+} elseif ($keyIn !== '') {
+    $key = profileResolveKey($keyIn, $profiles) ?: '';
+}
+if ($key === '' && $url !== '') {
+    $key = profileResolveKey($url, $profiles) ?: (strpos($url, '://') !== false ? profileKey($url) : '');
+}
+if ($key === '' || !isset($profiles[$key])) {
+if ($lfClr) { @flock($lfClr, LOCK_UN); @fclose($lfClr); }
+echo json_encode(['ok' => false, 'error' => 'پروفایل یافت نشد'], JSON_UNESCAPED_UNICODE);
+exit;
+}
+$removedCount = is_array($profiles[$key]['products'] ?? null) ? count($profiles[$key]['products']) : 0;
+$profiles[$key]['products'] = [];
+$profiles[$key]['productsOrder'] = [];
+$profiles[$key]['updatedAt'] = time();
+$clrOk = saveProfiles($profiles);
+if ($lfClr) { @flock($lfClr, LOCK_UN); @fclose($lfClr); }
+if ($clrOk) {
+s4CleanupDeletedProfileArtifacts($key, (string)($profiles[$key]['url'] ?? $url));
+echo json_encode(['ok' => true, 'key' => $key, 'url' => (string)($profiles[$key]['url'] ?? $url), 'deleted' => $removedCount, 'remaining_products' => 0, 'message' => 'محصولات پروفایل حذف شدند'], JSON_UNESCAPED_UNICODE);
+} else {
+echo json_encode(['ok' => false, 'error' => 'خطا در ذخیرهٔ حذف محصولات پروفایل'], JSON_UNESCAPED_UNICODE);
 }
 exit;
 }
@@ -52980,6 +53021,8 @@ function wooBulkPeriodicTick(string $source = 'cron'): array {
         }
         $chunks = 0;
         while ($chunks < 10 && !empty($state['running']) && empty($state['done'])) {
+            $curState = wooBulkReadJson(WOO_BULK_STATE_FILE, []); // v10.837: توقفِ دستی وسط تیک دوره‌ای
+            if (!empty($curState['stop']) && (int)($curState['started_at'] ?? 0) === (int)($state['started_at'] ?? 0)) { $state['stop'] = true; $state['done'] = true; $state['running'] = false; $state['cancelled'] = true; break; }
             $state = wooBulkTransferStep($state, 25);
             $chunks++;
         }
@@ -53108,7 +53151,7 @@ if (isset($_GET['woo_bulk_transfer'])) {
     $op = (string)($_POST['op'] ?? $_GET['op'] ?? 'status');
     $lockF = @fopen(WOO_BULK_LOCK_FILE, 'c');
     try {
-        if ($op !== 'status' && $op !== 'del_status') {
+        if ($op !== 'status' && $op !== 'del_status' && $op !== 'stop' && $op !== 'del_stop') { // v10.837: توقف بدون قفل هم کار می‌کند تا وسط chunk گم نشود
             $locked = $lockF ? (bool)@flock($lockF, LOCK_EX | LOCK_NB) : false;
             if ($lockF && !$locked) {
                 echo json_encode(['ok' => false, 'busy' => true, 'error' => 'انتقال دیگری در حال اجرا است — چند ثانیه صبر کنید'], JSON_UNESCAPED_UNICODE);
@@ -53176,6 +53219,8 @@ if (isset($_GET['woo_bulk_transfer'])) {
             }
             $chunk = max(1, min(500, (int)($_POST['chunk'] ?? 100)));
             $state = wooBulkDeleteStep($state, $chunk);
+            $curDelState = wooBulkReadJson(WOO_BULK_DELETE_STATE_FILE, []); // v10.837
+            if (!empty($curDelState['stop'])) { $state['stop'] = true; $state['done'] = true; $state['running'] = false; $state['cancelled'] = true; }
             $state['updated_at'] = time();
             wooBulkWriteJson(WOO_BULK_DELETE_STATE_FILE, $state);
             echo json_encode(wooBulkDeleteStateOut($state), JSON_UNESCAPED_UNICODE);
@@ -53245,6 +53290,8 @@ if (isset($_GET['woo_bulk_transfer'])) {
             }
             $chunk = max(1, min(100, (int)($_POST['chunk'] ?? 25)));
             $state = wooBulkTransferStep($state, $chunk);
+            $curState = wooBulkReadJson(WOO_BULK_STATE_FILE, []); // v10.837
+            if (!empty($curState['stop'])) { $state['stop'] = true; $state['done'] = true; $state['running'] = false; $state['cancelled'] = true; }
             $state['updated_at'] = time();
             wooBulkWriteJson(WOO_BULK_STATE_FILE, $state);
             echo json_encode(wooBulkStateOut($state), JSON_UNESCAPED_UNICODE);
@@ -58306,6 +58353,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.837','دکمهٔ حذف یکبارهٔ فقط محصولات هر پروفایل در جدول تفکیک پروفایل‌های تب شروع + رفع گم‌شدن توقف در انتقال یکجا (وسط دسته و در تیک دوره‌ای)',
+        strpos($selfSrc,"{v:'10." . "837'")!==false
+        &&version_compare(APP_VERSION,'10.837','>='));
     $add('10.836','ارسال کرون WP-Cron به آدرس‌های اضافهٔ مدیر (agent.php v13.3.52): علاوه بر آدرس پیش‌فرض cron_run که از مسیر واقعی افزونه ساخته می‌شود، آدرس‌های دلخواه مدیر هم در هر اجرا صدا زده و نتیجه‌شان در پنل ثبت می‌شود',
         strpos($selfSrc,"{v:'10." . "836'")!==false
         &&version_compare(APP_VERSION,'10.836','>='));
@@ -112138,6 +112188,9 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
           @media(max-width:600px){.start-profile-breakdown{padding:10px}.spb-head{flex-wrap:wrap}.spb-head h3{font-size:12px}.spb-head p{font-size:9px}.spb-update-wrap{order:3;width:100%;align-items:center}.spb-scroll{overflow:auto;max-height:70vh}.spb-table{min-width:610px}.spb-table th{top:0}.spb-table th,.spb-table td{padding:8px}.spb-profile b{max-width:180px}}
           .spb-dup-btn{padding:2px 6px;border:1px solid #6d28d9;border-radius:6px;background:#2e1065;color:#e9d5ff;font:700 9px var(--app-font);cursor:pointer;flex:0 0 auto;opacity:.85;transition:.15s}
           .spb-dup-btn:hover{opacity:1;background:#6d28d9;color:#fff}
+          .spb-clr-btn{padding:2px 6px;border:1px solid #b45309;border-radius:6px;background:#451a03;color:#fcd34d;font:700 9px var(--app-font);cursor:pointer;flex:0 0 auto;opacity:.85;transition:.15s}
+          .spb-clr-btn:hover{opacity:1;background:#b45309;color:#fff}
+          .spb-clr-btn:disabled{opacity:.5;cursor:wait}
         </style>
     </section>
 
@@ -113644,7 +113697,7 @@ function renderStartProfileBreakdown(d){
   let all=0,detailed=0,enabled=0;const destTotals={};dests.forEach(x=>destTotals[x.key]=0);
   const profileHtml=rows.map(row=>{const counts=row.counts||{},det=row.detail||{},dc=row.destinations||{},pm=row.price_mismatches||{},total=parseInt(counts.total||det.total||0),done=Math.min(total,parseInt(det.detailed||0)),on=!!det.enabled,nsel=parseInt(det.selector_count||0),pct=total?Math.round(done*100/total):0;all+=total;detailed+=done;if(on)enabled++;
     const destCells=dests.map(x=>{const n=parseInt(dc[x.key]||0),mis=parseInt(pm[x.key]||0),dp=total?Math.round(n*100/total):0,pending=startDestinationEqualizePending.has(String(row.key||'')+'|'+String(x.key||''));destTotals[x.key]=(destTotals[x.key]||0)+n;return '<td><span class="spb-dest-num">'+spoNum(n)+'</span><small class="spb-dest-pct">'+spoNum(dp)+'٪ از پروفایل</small><small class="spb-price-mismatch" title="بر پایهٔ قیمت مورد انتظار پس از اعمال ضرایب تعدیل کلی">⚠ مغایرت قیمت: '+spoNum(mis)+'</small><button type="button" class="spb-equalize" data-profile="'+esc(row.key||'')+'" data-destination="'+esc(x.key||'')+'" onclick="equalizeStartDestination(this)" '+(pending?'disabled':'')+'>'+(pending?'⏳ صف مستقیم فعال…':'⚖️ برابر‌سازی')+'</button></td>';}).join('');
-    return '<tr data-profile-key="'+esc(row.key||'')+'"><td><span class="spb-profile"><i></i><b title="'+esc(row.name||row.key||'')+'">'+esc(row.name||row.key||'—')+'</b><button type="button" class="spb-dup-btn" data-dup-profile="'+esc(row.key||'')+'" data-dup-name="'+esc(row.name||row.key||'')+'" data-dup-count="'+esc(String(total))+'" onclick="duplicateStartBreakdownProfile(this)" title="داپلیکیت (کپی) از این پروفایل">📋</button><button type="button" class="spb-del-btn" data-del-profile="'+esc(row.key||'')+'" data-del-name="'+esc(row.name||row.key||'')+'" onclick="deleteStartBreakdownProfile(this)" title="حذف کامل این پروفایل">🗑</button></span></td>'+
+    return '<tr data-profile-key="'+esc(row.key||'')+'"><td><span class="spb-profile"><i></i><b title="'+esc(row.name||row.key||'')+'">'+esc(row.name||row.key||'—')+'</b><button type="button" class="spb-dup-btn" data-dup-profile="'+esc(row.key||'')+'" data-dup-name="'+esc(row.name||row.key||'')+'" data-dup-count="'+esc(String(total))+'" onclick="duplicateStartBreakdownProfile(this)" title="داپلیکیت (کپی) از این پروفایل">📋</button><button type="button" class="spb-del-btn" data-del-profile="'+esc(row.key||'')+'" data-del-name="'+esc(row.name||row.key||'')+'" onclick="deleteStartBreakdownProfile(this)" title="حذف کامل این پروفایل">🗑</button><button type="button" class="spb-clr-btn" data-clr-profile="'+esc(row.key||'')+'" data-clr-name="'+esc(row.name||row.key||'')+'" data-clr-count="'+esc(String(total))+'" onclick="clearStartBreakdownProfileProducts(this)" title="حذف یکبارهٔ فقط محصولات همین پروفایل (خود پروفایل می‌ماند)">🧹</button></span></td>'+
       '<td><span class="spb-num">'+spoNum(total)+'</span></td>'+destCells+
       '<td><span class="spb-badge '+(on?'on':'off')+'">'+(on?('✓ فعال · '+spoNum(nsel)+' سلکتور'):'✕ غیرفعال')+'</span></td>'+
       '<td><span class="spb-badge '+(on?'on':'off')+'">'+(on?'▶ اجرا می‌شود':'— اجرا نمی‌شود')+'</span></td>'+
@@ -116575,6 +116628,45 @@ function deleteStartBreakdownProfile(btn) {
             }
         })
         .catch(() => { btn.disabled = false; showToast('خطا در حذف پروفایل', true); });
+}
+
+function clearStartBreakdownProfileProducts(btn) {
+    const key = String((btn && btn.dataset.clrProfile) || '').trim();
+    const name = String((btn && btn.dataset.clrName) || key).trim();
+    const count = String((btn && btn.dataset.clrCount) || '').trim();
+    if (!key) return;
+    if (!confirm('همهٔ محصولات ذخیره‌شدهٔ پروفایل «' + name + '»' + (count ? ' (حدود ' + count + ' محصول)' : '') + ' به‌صورت یکباره حذف شود؟ خود پروفایل و تنظیماتش باقی می‌ماند و محصولات پروفایل‌های دیگر دست نمی‌خورند.')) return;
+    btn.disabled = true;
+    const found = profiles.find(p => p && p.key === key) || {};
+    const fd = new FormData();
+    fd.append('action', 'delete_profile_products');
+    fd.append('key', key);
+    if (found.url) fd.append('url', found.url);
+    fetch('', {method:'POST', body:fd, cache:'no-store'})
+        .then(r => r.json())
+        .then(d => {
+            if (d && d.ok) {
+                const delCount = parseInt(d.deleted || 0) || 0;
+                if (currentProfileKey === key) {
+                    clearTimeout(saveTimer);
+                    isDirty = false;
+                    products.clear();
+                    order = [];
+                    try { refreshViews(); update(); } catch (e) {}
+                }
+                const entry = profiles.find(p => p && p.key === key);
+                if (entry) entry.productCount = 0;
+                renderProfileDropdown();
+                clearTimeout(startBreakdownRefreshTimer);
+                startProductOverviewBusy = false;
+                loadStartProductOverview(true);
+                showToast('✓ ' + spoNum(delCount) + ' محصول پروفایل «' + name + '» حذف شد (خود پروفایل باقی ماند)');
+            } else {
+                btn.disabled = false;
+                showToast('خطا: ' + ((d && d.error) || ''), true);
+            }
+        })
+        .catch(() => { btn.disabled = false; showToast('خطا در حذف محصولات پروفایل', true); });
 }
 
 function deleteProfile() {
@@ -120623,6 +120715,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.837', t:'🧹 حذف یکبارهٔ فقط محصولات یک پروفایل + رفع توقف انتقال یکجا', items:[
+'در جدول «تفکیک محصولات پروفایل‌ها» در تب شروع، کنار دکمه‌های کپی و حذف پروفایل، دکمهٔ 🧹 اضافه شد: با تأیید، فقط محصولات ذخیره‌شدهٔ همان پروفایل یکجا حذف می‌شوند؛ خود پروفایل و تنظیماتش باقی می‌ماند و محصولات پروفایل‌های دیگر دست نمی‌خورند. اگر همان پروفایل در ویرایشگر فعال باشد، فهرست روی صفحه هم خالی می‌شود.',
+'بازبینی زندهٔ انتقال یکجا (کارت تب ارسال و حالت افزونه داخل وردپرس): قرارداد شروع/ادامه/توقف/حذف همه/دوره‌ای سالم بود؛ ایراد «توقف وسط دسته گم می‌شد» رفع شد — توقف حالا بدون قفل هم اثر می‌کند، هنگام نوشتن نتیجهٔ دسته حفظ می‌شود و تیک دوره‌ای هم بین دسته‌ها آن را چک می‌کند.',
+'انتقال یکجا در نسخهٔ PHP و حالت افزونه (همان UI داخل پنل وردپرس، با CRUD مستقیم ووکامرس) فعال است؛ در نسخهٔ Node هنوز پورت نشده و پاسخ صریح endpoint_not_migrated_yet می‌دهد.',
+]},
   {v:'10.836', t:'⏰ ارسال کرون وردپرس به آدرس‌های اضافهٔ دلخواه (افزونهٔ وردپرس)', items:[
 'WP-Cron افزونه از قبل به آدرس پیش‌فرض scraper4.php?cron_run=1 (ساخته‌شده از مسیر واقعی افزونه، مثل plugins/tst/) دستور کرون می‌فرستاد؛ حالا این آدرس در کارت WP-Cron پنل نمایش داده می‌شود.',
 'فیلد جدید «آدرس‌های کرون اضافه»: هر خط یک آدرس کامل http/https؛ در اجرای خودکار و دستی، بعد از آدرس پیش‌فرض به این آدرس‌ها هم درخواست ارسال می‌شود.',
@@ -138370,9 +138467,7 @@ function wooBulkLoop(){
     }).catch(()=>{wooBulkTimer=setTimeout(wooBulkLoop,2000);});
   },120);
 }
-function wooBulkStop(){
-  wooBulkPost('stop',{}).then(d=>{wooBulkRender(d);}).catch(()=>{});
-}
+function wooBulkStop(){let n=0;const tryStop=()=>{wooBulkPost('stop',{}).then(d=>{if(d&&d.busy&&n++<15){setTimeout(tryStop,400);return;}wooBulkRender(d);}).catch(()=>{if(n++<15)setTimeout(tryStop,600);});};tryStop();}
 function wooBulkResumeCheck(){
   wooBulkPost('status',{}).then(d=>{
     if(!d||d.ok===false)return;
@@ -138426,9 +138521,7 @@ function wooBulkDelLoop(){
     }).catch(()=>{wooBulkDelTimer=setTimeout(wooBulkDelLoop,2000);});
   },120);
 }
-function wooBulkDelStop(){
-  wooBulkPost('del_stop',{}).then(d=>{wooBulkDelRender(d);}).catch(()=>{});
-}
+function wooBulkDelStop(){let n=0;const tryStop=()=>{wooBulkPost('del_stop',{}).then(d=>{if(d&&d.busy&&n++<15){setTimeout(tryStop,400);return;}wooBulkDelRender(d);}).catch(()=>{if(n++<15)setTimeout(tryStop,600);});};tryStop();}
 function wooBulkDelResumeCheck(){
   wooBulkPost('del_status',{}).then(d=>{
     if(!d||d.ok===false)return;

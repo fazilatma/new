@@ -572,6 +572,51 @@ export async function handleDeleteProfile(store, fields) {
   return { status: 200, payload: outcome.payload };
 }
 
+/** Port of POST action=delete_profile_products (v10.837). */
+export async function handleDeleteProfileProducts(store, fields) {
+  const keyIn = String(fields.key ?? '').trim();
+  const url = normalizeInputUrl(String(fields.url ?? ''));
+  if (keyIn === '' && !url) {
+    return { status: 200, payload: { ok: false, error: 'No URL or key' } };
+  }
+  const outcome = await store.withProfilesWriteLock(async () => {
+    const profiles = store.stripDeletedProfiles(await store.loadProfiles());
+    let key = '';
+    if (keyIn !== '' && Object.prototype.hasOwnProperty.call(profiles, keyIn)) {
+      key = keyIn;
+    } else if (keyIn !== '') {
+      key = store.profileResolveKey(keyIn, profiles) || '';
+    }
+    if (key === '' && url !== '') {
+      key = store.profileResolveKey(url, profiles) || (url.includes('://') ? profileKey(url) : '');
+    }
+    if (key === '' || !Object.prototype.hasOwnProperty.call(profiles, key)) return { notFound: true };
+    const prof = profiles[key];
+    const deleted = Array.isArray(prof.products)
+      ? prof.products.length
+      : (isPlainObject(prof.products) ? Object.keys(prof.products).length : 0);
+    prof.products = Array.isArray(prof.products) ? [] : {};
+    prof.productsOrder = [];
+    prof.updatedAt = Math.floor(Date.now() / 1000);
+    const saved = await store.saveProfilesGuarded(profiles);
+    if (saved.ok) await cleanupDeletedProfileArtifacts(store, key, String(prof.url ?? url));
+    return { saved, deleted, key, url: String(prof.url ?? url) };
+  });
+  if (outcome.notFound) {
+    return { status: 200, payload: { ok: false, error: 'پروفایل یافت نشد' } };
+  }
+  if (!outcome.saved.ok) {
+    return { status: 200, payload: { ok: false, error: 'خطا در ذخیرهٔ حذف محصولات پروفایل' } };
+  }
+  return {
+    status: 200,
+    payload: {
+      ok: true, key: outcome.key, url: outcome.url, deleted: outcome.deleted,
+      remaining_products: 0, message: 'محصولات پروفایل حذف شدند',
+    },
+  };
+}
+
 /** Port of the ?test_selector= GET endpoint. */
 export async function handleTestSelector(query) {
   const url = String(query.get('test_selector') ?? '').trim();
