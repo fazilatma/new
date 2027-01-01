@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.48
+ * Version: 13.3.49
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -10320,7 +10320,7 @@ class Scraper_Auto_Shop_Plugin {
 	/**
 	 * List all enabled WooCommerce payment gateways for the custom checkout UI.
 	 *
-	 * @return array<int, array{id:string,title:string,description:string,icon:string,method_title:string}>
+	 * @return array<int, array{id:string,title:string,description:string,icon:string,method_title:string,available:bool}>
 	 */
 	public static function get_active_payment_gateways_list() {
 		$list = array();
@@ -10336,18 +10336,22 @@ class Scraper_Auto_Shop_Plugin {
 			return $list;
 		}
 		try {
-			$gateways = WC()->payment_gateways()->get_available_payment_gateways();
-			if ( empty( $gateways ) && method_exists( WC()->payment_gateways(), 'payment_gateways' ) ) {
-				// Fallback: all registered gateways that are enabled
-				$all = WC()->payment_gateways()->payment_gateways();
-				$gateways = array();
-				foreach ( (array) $all as $gid => $gw ) {
-					if ( is_object( $gw ) && method_exists( $gw, 'is_available' ) && $gw->is_available() ) {
-						$gateways[ $gid ] = $gw;
-					} elseif ( is_object( $gw ) && isset( $gw->enabled ) && 'yes' === $gw->enabled ) {
-						$gateways[ $gid ] = $gw;
-					}
-				}
+			/* v13.3.49: فهرست نمایش از همهٔ درگاه‌های ثبت‌شده و فعال (enabled=yes) ساخته می‌شود، نه فقط
+			   get_available_payment_gateways(). این فهرست هنگام رندر ویترین (سبد خالی/زمینهٔ boot)
+			   ساخته می‌شود و availability بعضی درگاه‌ها (مثل زرین‌پال) به سبد/زمینهٔ چک‌اوت ووکامرس
+			   وابسته است و در boot غلطِ منفی می‌دهد؛ درگاه فعال نباید ناپدید شود. اعتبارسنجی نهایی
+			   هنگام ثبت سفارش انجام می‌شود. */
+			$available = array();
+			try { $available = (array) WC()->payment_gateways()->get_available_payment_gateways(); } catch ( \Throwable $e2 ) { $available = array(); }
+			$registered = method_exists( WC()->payment_gateways(), 'payment_gateways' ) ? (array) WC()->payment_gateways()->payment_gateways() : array();
+			$gateways = array();
+			foreach ( $registered as $gid => $gw ) {
+				if ( ! is_object( $gw ) ) { continue; }
+				$gw_enabled = isset( $gw->enabled ) && 'yes' === $gw->enabled;
+				if ( $gw_enabled || isset( $available[ $gid ] ) ) { $gateways[ $gid ] = $gw; }
+			}
+			foreach ( $available as $gid => $gw ) {
+				if ( is_object( $gw ) && ! isset( $gateways[ $gid ] ) ) { $gateways[ $gid ] = $gw; }
 			}
 			foreach ( (array) $gateways as $id => $gw ) {
 				if ( ! is_object( $gw ) ) {
@@ -10358,8 +10362,13 @@ class Scraper_Auto_Shop_Plugin {
 				$icon  = '';
 				if ( method_exists( $gw, 'get_icon' ) ) {
 					$raw_icon = $gw->get_icon();
-					if ( is_string( $raw_icon ) && preg_match( '/src=[\'"]([^\'"]+)[\'"]/', $raw_icon, $m ) ) {
-						$icon = $m[1];
+					if ( is_string( $raw_icon ) ) {
+						if ( preg_match( '/src=[\'"]([^\'"]+)[\'"]/', $raw_icon, $m ) ) {
+							$icon = $m[1];
+						} else {
+							$raw_icon = trim( $raw_icon );
+							if ( preg_match( '~^(https?:)?//~', $raw_icon ) || strpos( $raw_icon, '/' ) === 0 ) { $icon = $raw_icon; }
+						}
 					}
 				}
 				$list[] = array(
@@ -10368,6 +10377,8 @@ class Scraper_Auto_Shop_Plugin {
 					'description'  => $desc,
 					'icon'         => $icon,
 					'method_title' => (string) ( $gw->method_title ?? $title ),
+					/* v13.3.49: درگاه‌های فعالِ نمایش‌داده‌شده انتخاب‌پذیرند؛ اعتبارسنجی در ثبت سفارش است */
+					'available'    => true,
 				);
 			}
 		} catch ( \Throwable $e ) {
@@ -11271,10 +11282,18 @@ class Scraper_Auto_Shop_Plugin {
 				} catch ( \Throwable $e ) { /* ignore */ }
 
 				// Try gateway process_payment when available (redirect gateways)
+				/* v13.3.49: درگاه از فهرست ثبت‌شده هم پیدا می‌شود، نه فقط available؛ درگاه فعالی که در
+				   boot در available نبوده نباید بی‌صدا به «سفارش کامل»ِ بدون پرداخت برسد. */
 				if ( function_exists( 'WC' ) && WC()->payment_gateways() ) {
 					$available = WC()->payment_gateways()->get_available_payment_gateways();
+					$gw = null;
 					if ( isset( $available[ $payment_method ] ) ) {
 						$gw = $available[ $payment_method ];
+					} elseif ( method_exists( WC()->payment_gateways(), 'payment_gateways' ) ) {
+						$registered_gws = (array) WC()->payment_gateways()->payment_gateways();
+						if ( isset( $registered_gws[ $payment_method ] ) ) { $gw = $registered_gws[ $payment_method ]; }
+					}
+					if ( $gw ) {
 						if ( is_object( $gw ) && method_exists( $gw, 'process_payment' ) ) {
 							try {
 								$return_filter = function( $url, $o ) use ( $shop_return, $order_id ) {
@@ -11294,6 +11313,10 @@ class Scraper_Auto_Shop_Plugin {
 							}
 						}
 					}
+				}
+				/* v13.3.49: درگاه غیرنقدی باید redirect بدهد؛ وگرنه خطای واضح، نه «کامل شد»ِ بی‌پرداخت */
+				if ( $pay_url === '' && ! in_array( $payment_method, array( 'cod', 'cheque', 'bacs' ), true ) ) {
+					wp_send_json_error( 'درگاه پرداخت انتخاب‌شده در دسترس نیست. روش پرداخت دیگری انتخاب کنید یا با پشتیبانی تماس بگیرید.' );
 				}
 				$thankyou_url = $shop_return;
 
@@ -13667,7 +13690,7 @@ public static function get_embedded_storefront_assets() {
 		$woo_direct_ready = $woo_has_wc && $woo_enabled && in_array( $woo_sync_mode, array( 'direct', 'auto' ), true );
 		$scraper_direct_url = plugins_url( 'scraper4.php', __FILE__ );
 		/* v13.3.46: نسخهٔ افزونه از هدر همین فایل خوانده و در پنل نوشته می‌شود (نشان قبلی v13.3.32 ثابت و کهنه بود) */
-		$amphp_plugin_version = '13.3.48';
+		$amphp_plugin_version = '13.3.49';
 		if ( function_exists( 'get_file_data' ) ) {
 			$amphp_plugin_data = get_file_data( __FILE__, array( 'Version' => 'Version' ), 'plugin' );
 			if ( ! empty( $amphp_plugin_data['Version'] ) ) { $amphp_plugin_version = (string) $amphp_plugin_data['Version']; }

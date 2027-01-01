@@ -226,7 +226,7 @@ test('v10.810 static guards: switch wired everywhere + PHP hardened dispatch', a
   assert.ok(html.includes("fd.append('enabled'"), 'node JS saves enabled');
   assert.match(html, /\{v:'10\.810'/);
 
-  assert.ok(php.includes("const APP_VERSION = '10.832';"), 'php version 10.810');
+  assert.ok(php.includes("const APP_VERSION = '10.833';"), 'php version 10.810');
   assert.ok(php.includes("!empty($snapCfgSb['enabled'])"), 'php detection gated');
   assert.ok(php.includes("!empty($snapCfgPace['enabled'])"), 'php pacing gated');
   assert.equal(php.split("isset($_GET['snap_apix_settings_save'])").length - 1, 1, 'single save dispatch');
