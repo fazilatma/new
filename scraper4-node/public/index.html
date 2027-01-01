@@ -13392,7 +13392,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.828';
+const S4_LOADED_VERSION='10.829';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13465,6 +13465,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.829', t:'🗑 حذف همهٔ محصولات ووکامرس از پنل افزونه + نمایش نسخهٔ افزونه (در نسخهٔ PHP و حالت افزونه)', items:[
+'در نسخهٔ PHP دکمهٔ حذف یکجای همهٔ محصولات ووکامرس به پنل افزونه اضافه شد: حذف دسته‌ای سریع با پیشرفت زنده و توقف و تأیید صریح، بدون دست‌زدن به سفارش‌ها و مشتری‌ها.',
+'نسخهٔ افزونه در هدر صفحه و پنل تنظیمات به‌صورت صریح نمایش داده می‌شود.',
+]},
 {v:'10.828', t:'🔁 انتقال دوره‌ای خودکار به ووکامرس (در نسخهٔ PHP و حالت افزونه)', items:[
 'در نسخهٔ PHP انتقال یکجا حالا دوره‌ای هم اجرا می‌شود: هر بازهٔ انتخابی فقط محصولات منتقل‌نشده از کرون سرور/داخلی ارسال می‌شوند و اجرای بعدی در کارت دیده می‌شود.',
 'این قابلیت در حالت افزونهٔ وردپرس است؛ در نسخهٔ نود ارسال از مسیرهای موجود انجام می‌شود.',

@@ -428,7 +428,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.828';
+const APP_VERSION = '10.829';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -58306,6 +58306,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.829','دکمهٔ حذف همهٔ محصولات ووکامرس در پنل افزونه (کارت منطقهٔ خطر در بالای پنل تنظیمات با همان حذف دسته‌ای سریع و پیشرفت زنده) + نمایش صریح «نسخهٔ افزونه» در هدر و پنل',
+        strpos($selfSrc,"{v:'10." . "829'")!==false
+        &&version_compare(APP_VERSION,'10.829','>='));
     $add('10.828','انتقال دوره‌ای خودکار محصولات ذخیره‌شده به ووکامرس با کرون (افزایشی، با کرسر) + نمایش اجرای بعدی',
         strpos($selfSrc,"{v:'10." . "828'")!==false
         &&version_compare(APP_VERSION,'10.828','>='));
@@ -108399,7 +108402,7 @@ html[data-skin="gloss"] .progress-bar{
 </div>
 <div class="container">
 <h1><span class="h1-name"><span class="h1-ico">🛒</span> <span class="h1-txt">اسکرپر</span></span>
-  <span class="app-ver" id="appVer" title="نسخهٔ کد — برای بررسی به‌روزرسانی کلیک کنید"
+  <span style="font-size:11px;color:#94a3b8;font-weight:700">نسخهٔ افزونه:</span> <span class="app-ver" id="appVer" title="نسخهٔ افزونه — برای بررسی به‌روزرسانی کلیک کنید"
         onclick="toggleSettingsPanel()">v<?=APP_VERSION?></span>
   <span class="app-ver" style="background:#059669;margin-right:6px;font-size:11px;" title="نسخه یکپارچه پوسته فروشگاه و چت هوشمند">فروشگاه v12.6.0</span>
   <span id="profileStatus" class="profile-indicator unsaved">جدید</span>
@@ -108449,8 +108452,24 @@ html[data-skin="gloss"] .progress-bar{
 
 <div class="settings-overlay" id="settingsOverlay" onclick="toggleSettingsPanel()"></div>
 <div class="settings-panel" id="settingsPanel">
-<div class="settings-panel-head"><h2>☰ تنظیمات عمومی</h2><span id="connSaveInd" style="font-size:13px;min-width:16px;text-align:center;transition:color .3s" title=""></span><div class="settings-panel-actions"><button class="panel-fullwidth-btn" id="fullBtn" onclick="toggleFullSettings()" title="تمام عرض کردن منو و محتویات آن"><span aria-hidden="true">⛶</span><span>تمام‌عرض</span></button><button class="btn btn-gray" onclick="toggleSettingsPanel()" style="font-size:14px;padding:4px 10px" title="بستن منو">✕</button></div></div>
+<div class="settings-panel-head"><h2>☰ تنظیمات عمومی</h2><span class="app-ver" style="cursor:default" title="نسخهٔ افزونه">نسخهٔ افزونه v<?=APP_VERSION?></span><span id="connSaveInd" style="font-size:13px;min-width:16px;text-align:center;transition:color .3s" title=""></span><div class="settings-panel-actions"><button class="panel-fullwidth-btn" id="fullBtn" onclick="toggleFullSettings()" title="تمام عرض کردن منو و محتویات آن"><span aria-hidden="true">⛶</span><span>تمام‌عرض</span></button><button class="btn btn-gray" onclick="toggleSettingsPanel()" style="font-size:14px;padding:4px 10px" title="بستن منو">✕</button></div></div>
 <div class="settings-panel-body" style="padding:0">
+
+<!-- v10.829: حذف همهٔ محصولات ووکامرس مستقیم از پنل افزونه + نمایش نسخهٔ افزونه -->
+<div style="margin:12px;border:1px solid #7f1d1d;border-radius:10px;padding:12px;background:#0f172a">
+<div style="font-weight:800;font-size:13px;color:#f87171">🗑 حذف همهٔ محصولات ووکامرس</div>
+<div style="font-size:11px;color:#94a3b8;margin:4px 0 8px;line-height:1.9">نسخهٔ افزونه: <b style="color:#67e8f9" dir="ltr">v<?=APP_VERSION?></b> · ⚠️ همهٔ محصولات فروشگاه (منتشر و پیش‌نویس، همراه تنوع‌ها و عکس‌ها) برای همیشه حذف می‌شوند؛ این عمل <b>برگشت‌پذیر نیست</b> و سفارش‌ها و مشتری‌ها دست نمی‌خورند. حذف دسته‌ای با پیشرفت زنده انجام می‌شود و هر وقت بخواهید قابل توقف است؛ در حالت افزونه مستقیم و سریع است.</div>
+<label style="display:flex;gap:6px;align-items:center;cursor:pointer;font-size:11px;color:#fecaca"><input type="checkbox" id="wpDelAck" onchange="wpDelAckToggle()"> متوجه شدم — همهٔ محصولات ووکامرس حذف شوند</label>
+<div class="cact" style="margin-top:8px">
+<button class="btn btn-red" id="wpDelBtn" onclick="wpDelStart()" style="flex:1" disabled>🗑 شروع حذف همهٔ محصولات</button>
+<button class="btn btn-red hidden" id="wpDelStopBtn" onclick="wpDelStop()">⏹</button>
+</div>
+<div class="progress hidden" id="wpDelP"><div class="progress-bar" id="wpDelPB" style="background:linear-gradient(90deg,#b91c1c,#ef4444)"></div></div>
+<div class="status" id="wpDelSS" style="color:#fca5a5"></div>
+<div class="ssum hidden" id="wpDelSM" style="grid-template-columns:repeat(3,1fr)"><div class="si"><b id="wpDelD" style="color:#f87171">۰</b><span>حذف‌شده</span></div><div class="si"><b id="wpDelF" style="color:#facc15">۰</b><span>خطا</span></div><div class="si"><b id="wpDelT" style="color:#60a5fa">۰</b><span>کل ابتدا</span></div></div>
+<div id="wpDelErr" style="font-size:11px;color:#f87171;margin-top:4px;line-height:1.8"></div>
+<div style="font-size:10px;color:#64748b;margin-top:6px;line-height:1.8">همین عملیات در بخش «ارسال ← ووکامرس» (کارت انتقال یکجا) هم با وضعیت زنده و لاگ در دسترس است.</div>
+</div>
 
 <!-- v10.635: PHP runtime diagnostics and safe account-level tuning -->
 <div class="smenu" id="phpRuntimeSmenu">
@@ -120583,6 +120602,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.829', t:'🗑 دکمهٔ حذف همهٔ محصولات ووکامرس در پنل افزونه + نسخهٔ افزونه', items:[
+'کارت «حذف همهٔ محصولات ووکامرس» به بالای پنل تنظیمات افزونه اضافه شد: با تیک تأیید صریح، حذف دسته‌ای (در حالت افزونه مستقیم و سریع) با پیشرفت زنده و دکمهٔ توقف اجرا می‌شود؛ سفارش‌ها و مشتری‌ها دست نمی‌خورند. همین عملیات در کارت انتقال یکجا هم هست و هر دو نما همگام‌اند.',
+'نسخهٔ افزونه حالا صریحاً در هدر صفحه (برچسب «نسخهٔ افزونه»)، در سربرگ پنل تنظیمات و داخل کارت حذف نوشته می‌شود.',
+]},
   {v:'10.828', t:'🔁 انتقال یکجای دوره‌ای خودکار به ووکامرس', items:[
 'در کارت انتقال یکجا گزینهٔ «انتقال دوره‌ای خودکار» اضافه شد: هر بازهٔ انتخابی (۱ تا ۲۴ ساعت) فقط محصولات منتقل‌نشدهٔ ذخیره‌شده به ووکامرس می‌روند — در حالت افزونه مستقیم و سریع.',
 'اجرا با کرون سرور/کرون داخلی انجام می‌شود و اگر وسط کار مرورگر بسته شود، تیک‌های بعدی از همان کرسر ادامه‌اش می‌دهند؛ زمان اجرای بعدی در کارت نمایش داده می‌شود.',
@@ -132429,7 +132452,7 @@ function vcCheck(manual) {
             vcStat('✓ نسخهٔ شما به‌روز است — <code>' + esc(d.local_id) + '</code>', '#4ade80');
             vcBadge('به‌روز', 'on');
             const av = $('appVer');
-            if (av) { av.classList.remove('upd'); av.title = 'نسخهٔ کد — به‌روز است'; }
+            if (av) { av.classList.remove('upd'); av.title = 'نسخهٔ افزونه — به‌روز است'; }
             if (manual) showToast('✓ نسخهٔ شما به‌روز است');
             reset(); return;
         }
@@ -138327,6 +138350,7 @@ function wooBulkDelRender(d){
     $('wbDelSS').textContent=(d.cancelled?'⏹ حذف متوقف شد':'✓ حذف پایان یافت')+' · '+toFa(d.deleted||0)+' حذف شد | '+toFa(d.failed||0)+' خطا';
     showToast(d.cancelled?'⏹ حذف متوقف شد':'✓ حذف همهٔ محصولات پایان یافت: '+toFa(d.deleted||0)+' حذف شد');
   }
+  if(typeof wpDelMirror==='function')wpDelMirror(d);
 }
 function wooBulkDelStart(){
   if(!$('wbDelAck').checked){showToast('ابتدا تیک تأیید حذف را بزنید',1);return;}
@@ -138354,6 +138378,47 @@ function wooBulkDelResumeCheck(){
     if(d.running||(!d.done&&((d.total||0)>0||(d.deleted||0)>0))){wooBulkDelRender(d);wooBulkDelLoop();}
     else if(d.done&&((d.deleted||0)>0||(d.failed||0)>0)){wooBulkDelRender(d);}
   }).catch(()=>{});
+}
+/* v10.829: حذف همهٔ محصولات ووکامرس از پنل افزونه (همان اندپوینت del_*؛ آینهٔ کارت انتقال یکجا) */
+function wpDelAckToggle(){$('wpDelBtn').disabled=!$('wpDelAck').checked;}
+function wpDelMirror(d){
+  if(!d||!$('wpDelP'))return;
+  if(d.ok===false){if(d.error)$('wpDelSS').textContent='❌ '+d.error;return;}
+  const total=d.total||0;
+  $('wpDelP').classList.remove('hidden');
+  $('wpDelPB').style.width=total>0?(d.pct||0)+'%':'100%';
+  $('wpDelSM').classList.remove('hidden');
+  $('wpDelD').textContent=toFa(d.deleted||0);$('wpDelF').textContent=toFa(d.failed||0);$('wpDelT').textContent=toFa(total);
+  let txt='🗑 حذف‌شده: '+toFa(d.deleted||0)+(total>0?' از '+toFa(total):'')+' ('+toFa(d.pct||0)+'٪)';
+  if(d.current)txt+=' · '+d.current;
+  if(d.elapsed_sec>0)txt+=' | ⏱ '+wooBulkFmtDur(d.elapsed_sec);
+  if(!d.done&&d.eta_sec>0)txt+=' | ~'+wooBulkFmtDur(d.eta_sec)+' مانده';
+  $('wpDelSS').textContent=txt;
+  $('wpDelErr').innerHTML=(d.errors||[]).map(e=>'❌ '+wooBulkEsc(e.title)+' — '+wooBulkEsc(e.error)).join('<br>');
+  const running=!d.done;
+  $('wpDelBtn').classList.toggle('hidden',running);
+  $('wpDelStopBtn').classList.toggle('hidden',!running);
+  if(d.done)$('wpDelSS').textContent=(d.cancelled?'⏹ حذف متوقف شد':'✓ حذف پایان یافت')+' · '+toFa(d.deleted||0)+' حذف شد | '+toFa(d.failed||0)+' خطا';
+}
+function wpDelStart(){
+  if(!$('wpDelAck').checked){showToast('ابتدا تیک تأیید حذف را بزنید',1);return;}
+  $('wpDelErr').innerHTML='';
+  wooBulkPost('del_start',{ack:'1',chunk:'100'})
+    .then(d=>{wooBulkDelRender(d);if(d&&d.ok!==false&&!d.done)wpDelLoop();})
+    .catch(()=>showToast('خطا شبکه',1));
+}
+let wpDelTimer=null;
+function wpDelLoop(){
+  clearTimeout(wpDelTimer);
+  wpDelTimer=setTimeout(()=>{
+    wooBulkPost('del_step',{chunk:'100'}).then(d=>{
+      wooBulkDelRender(d);
+      if(d&&!d.done&&(d.ok!==false||d.busy))wpDelLoop();
+    }).catch(()=>{clearTimeout(wpDelTimer);wpDelTimer=setTimeout(wpDelLoop,2000);});
+  },120);
+}
+function wpDelStop(){
+  wooBulkPost('del_stop',{}).then(d=>{wooBulkDelRender(d);}).catch(()=>{});
 }
 /* v10.828: برنامهٔ انتقال دوره‌ای */
 function wooBulkScheduleInfo(sch){
