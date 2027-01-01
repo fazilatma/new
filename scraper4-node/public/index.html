@@ -13473,7 +13473,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.849';
+const S4_LOADED_VERSION='10.850';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13546,6 +13546,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.850', t:'🚀 روان‌سازی لین‌های ارسال باسلام در نسخهٔ PHP', items:[
+'در نسخهٔ PHP سرریز صف برابر‌سازی باسلام به لین جزئیات خالی منتقل می‌شود تا دو ردیف هم‌زمان ارسال شوند و گزارش‌های لین فوری وضعیت زندهٔ صف را نشان می‌دهند. نسخهٔ Node فقط شماره نسخه و changelog را دریافت کرد.',
+]},
 {v:'10.849', t:'🏁 تکمیل پایان طبیعی استخراج ووکامرس در نسخهٔ PHP', items:[
 'در نسخهٔ PHP پایان طبیعی فهرست ووکامرس (Store API) درست بسته می‌شود تا محصولات ذخیره و ردیف استخراج تکمیل شود، نه اینکه چرخهٔ resume تکرار شود. نسخهٔ Node فقط شماره نسخه و changelog را دریافت کرد.',
 ]},

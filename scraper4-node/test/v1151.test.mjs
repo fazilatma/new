@@ -57,7 +57,7 @@ test('v10.847 takeover runs before the skip-and-exit path', () => {
 });
 
 test('v10.847 version + changelog entries present', () => {
-  assert.ok(php.includes("const APP_VERSION = '10.849';"), 'php version bumped');
+  assert.ok(php.includes("const APP_VERSION = '10.850';"), 'php version bumped');
   assert.ok(php.includes("{v:'10." + "847'"), 'php changelog entry');
-  assert.ok(index.includes("{v:'10.849'"), 'node changelog entry');
+  assert.ok(index.includes("{v:'10.850'"), 'node changelog entry');
 });

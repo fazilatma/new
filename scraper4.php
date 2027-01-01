@@ -430,7 +430,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.849';
+const APP_VERSION = '10.850';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -58840,6 +58840,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.850','روان‌سازی لین‌های ارسال باسلام (سرریز reconcile به لین خالی و وضعیت زندهٔ لین ۳)',
+        strpos($selfSrc,"{v:'10." . "850'")!==false
+        && strpos($selfSrc,'function bslRebalanceReconcileOverflowToDetail')!==false
+        && strpos($selfSrc,'bslOverlayUrgentReportStatuses')!==false
+        && strpos($selfSrc,'reconcile_waiter_moved_to_detail')!==false
+        &&version_compare(APP_VERSION,'10.850','>='));
     $add('10.849','بستن درست پایان طبیعی Store API ووکامرس در استخراج',
         strpos($selfSrc,"{v:'10." . "849'")!==false
         && strpos($selfSrc,'woocommerce_api_end')!==false
@@ -97896,6 +97902,58 @@ function bslRecoverOrphanedLaneRows(array &$queue): array {
     foreach($held as $probe){@flock($probe,LOCK_UN);@fclose($probe);}
     $out['changed']=$changed;return $out;
 }
+/** When the detail lane is idle but reconcile rows are backed up behind one
+ * running row, move the oldest untouched auto-sync reconcile waiter onto the
+ * detail lane (under its flock + the queue mutex, with a full re-check) so a
+ * second physical worker drains the reconcile backlog in parallel. The row's
+ * products payload is untouched; only its lane ownership changes. */
+function bslRebalanceReconcileOverflowToDetail(array $queue): array {
+    $detailActive=false;$recRunning=false;$pick=null;
+    foreach((array)($queue['entries']??[]) as $row){
+        if(!is_array($row))continue;
+        $st=(string)($row['status']??'');$lane=bslRowLane($row);
+        if($lane==='detail'&&in_array($st,['running','waiting','paused'],true))$detailActive=true;
+        if($lane==='reconcile'){
+            if($st==='running')$recRunning=true;
+            if($pick===null&&$st==='waiting'&&!empty($row['auto_sync'])&&(int)($row['current']??0)<=0
+                &&!queueHasExplicitUserStop('bsl',(string)($row['id']??'')))$pick=$row;
+        }
+    }
+    if($detailActive)return ['changed'=>false,'reason'=>'detail_not_idle'];
+    if(!$recRunning)return ['changed'=>false,'reason'=>'reconcile_not_running'];
+    if($pick===null)return ['changed'=>false,'reason'=>'no_safe_reconcile_waiter'];
+    $qid=(string)($pick['id']??'');$file=(string)($pick['products_file']??'');
+    if($qid===''||$file===''||!is_file($file))return ['changed'=>false,'reason'=>'missing_payload','queue_id'=>$qid];
+    $detailLock=@fopen(bslLaneLockFile('detail'),'c');
+    $detailFree=is_resource($detailLock)&&@flock($detailLock,LOCK_EX|LOCK_NB);
+    if(!$detailFree){if(is_resource($detailLock))@fclose($detailLock);return ['changed'=>false,'reason'=>'detail_lock_held','queue_id'=>$qid];}
+    $mutex=@fopen(BSL_QUEUE_MUTEX_FILE,'c');
+    if(!$mutex||!@flock($mutex,LOCK_EX)){
+        if($mutex)@fclose($mutex);
+        @flock($detailLock,LOCK_UN);@fclose($detailLock);
+        return ['changed'=>false,'reason'=>'queue_lock_unavailable','queue_id'=>$qid];
+    }
+    $changed=false;$reason='row_changed';
+    try{
+        $disk=json_decode((string)@file_get_contents(BSL_QUEUE_FILE),true);
+        if(!is_array($disk['entries']??null)){$reason='queue_unavailable';return ['changed'=>false,'reason'=>$reason,'queue_id'=>$qid];}
+        foreach($disk['entries'] as $row){
+            if(is_array($row)&&bslRowLane($row)==='detail'&&in_array((string)($row['status']??''),['running','waiting','paused'],true)){$reason='detail_claimed';return ['changed'=>false,'reason'=>$reason,'queue_id'=>$qid];}
+        }
+        $idx=null;
+        foreach($disk['entries'] as $i=>$row)if(is_array($row)&&(string)($row['id']??'')===$qid){$idx=$i;break;}
+        if($idx===null||(string)($disk['entries'][$idx]['status']??'')!=='waiting'||bslRowLane($disk['entries'][$idx])!=='reconcile'
+            ||(int)($disk['entries'][$idx]['current']??0)>0||empty($disk['entries'][$idx]['auto_sync'])
+            ||queueHasExplicitUserStop('bsl',$qid)){$reason='row_changed';return ['changed'=>false,'reason'=>$reason,'queue_id'=>$qid];}
+        $disk['entries'][$idx]['lane']='detail';
+        $changed=sendQueueAtomicWrite(BSL_QUEUE_FILE,$disk);
+        if(!$changed)$reason='queue_write_failed';
+    }finally{
+        @flock($mutex,LOCK_UN);@fclose($mutex);
+        @flock($detailLock,LOCK_UN);@fclose($detailLock);
+    }
+    return ['changed'=>$changed,'reason'=>$changed?'reconcile_waiter_moved_to_detail':$reason,'queue_id'=>$qid];
+}
 /** Every cron arrival pumps all four physical send lanes before the generic cron
  * mutex. Urgent inquiry lane is pumped first. */
 function bslCronPumpProfileLanes(): array {
@@ -97908,7 +97966,8 @@ function bslCronPumpProfileLanes(): array {
     if(!$gate||!@flock($gate,LOCK_EX|LOCK_NB)){if($gate)@fclose($gate);return ['enabled'=>true,'busy'=>true,'stale_progress'=>$staleProgress];}
     $queue=bslReadQueue();$recovered=bslRecoverOrphanedLaneRows($queue);
     $rebalanced=bslRebalanceWaitingProfileToDetail($queue);if(!empty($rebalanced['changed']))$queue=bslReadQueue();
-    $now=time();$out=['enabled'=>true,'at'=>$now,'recovered'=>$recovered,'rebalanced'=>$rebalanced,'stale_progress'=>$staleProgress,'lanes'=>[]];
+    $recOverflow=bslRebalanceReconcileOverflowToDetail($queue);if(!empty($recOverflow['changed']))$queue=bslReadQueue();
+    $now=time();$out=['enabled'=>true,'at'=>$now,'recovered'=>$recovered,'rebalanced'=>$rebalanced,'rec_overflow'=>$recOverflow,'stale_progress'=>$staleProgress,'lanes'=>[]];
     foreach(bslAllProfileLanes() as $lane){
         $row=null;foreach((array)($queue['entries']??[]) as $candidate){
             if(!is_array($candidate)||bslRowLane($candidate)!==$lane||!in_array((string)($candidate['status']??''),['running','waiting'],true))continue;
@@ -98597,6 +98656,39 @@ echo json_encode([
 ],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;
 }
 
+/** Overlay live queue-entry status onto stored lane-3 reports. Reports are
+ * written at enqueue time with a frozen "queued in lane 3" text; without this
+ * overlay they keep claiming queued long after the row finished. */
+function bslOverlayUrgentReportStatuses(array $reports,array $entries): array {
+    $byId=[];
+    foreach($entries as $e){
+        if(!is_array($e))continue;
+        $eid=trim((string)($e['id']??''));
+        if($eid!=='')$byId[$eid]=$e;
+    }
+    if(!$byId)return $reports;
+    foreach($reports as &$rep){
+        if(!is_array($rep))continue;
+        $qid=trim((string)($rep['queue_id']??''));
+        if($qid===''||!isset($byId[$qid]))continue;
+        $entry=$byId[$qid];$st=(string)($entry['status']??'');
+        if($st==='done'){
+            $rep['queued']=false;$rep['synced']=true;
+            $rep['status_text']=(string)($entry['completion_kind']??'')==='superseded'
+                ?'با استعلام جدیدتر جایگزین شد ⏭'
+                :'به باسلام ارسال شد ✅';
+            if(function_exists('s4UrgentFormatLane3ReportLine'))$rep['summary_line']=s4UrgentFormatLane3ReportLine($rep);
+        }elseif($st==='failed'){
+            $rep['queued']=false;$rep['synced']=false;
+            $rep['status_text']='ارسال لین ۳ ناموفق بود ❌';
+            if(function_exists('s4UrgentFormatLane3ReportLine'))$rep['summary_line']=s4UrgentFormatLane3ReportLine($rep);
+        }elseif(in_array($st,['running','waiting','paused'],true)){
+            $rep['queued']=true;
+        }
+    }unset($rep);
+    return $reports;
+}
+
 if(isset($_GET['bsl_queue_status'])){
 header('Content-Type: application/json; charset=UTF-8');
 /* v10.59 (۷۳): ردیفِ تمام‌شدهٔ بسته‌نشده — وِرکر کشته شده و «current» به
@@ -98676,10 +98768,11 @@ if(!empty($_GET['summary'])){
     }
     echo json_encode(['ok'=>true,'version'=>APP_VERSION,'counts'=>$counts,'lane_counts'=>$laneCounts,
         'active_rows'=>$rows,'active_send'=>$queue['active_send'],'profile_lanes'=>$compactLanes,
-        'urgent_inquiry_reports'=>function_exists('s4UrgentLoadLane3Reports')?s4UrgentLoadLane3Reports(25):[]],
+        'urgent_inquiry_reports'=>function_exists('bslOverlayUrgentReportStatuses')&&function_exists('s4UrgentLoadLane3Reports')?bslOverlayUrgentReportStatuses(s4UrgentLoadLane3Reports(25),(array)($queue['entries']??[])):[]],
         JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;
 }
 $queue['urgent_inquiry_reports']=function_exists('s4UrgentLoadLane3Reports')?s4UrgentLoadLane3Reports(35):[];
+if(function_exists('bslOverlayUrgentReportStatuses'))$queue['urgent_inquiry_reports']=bslOverlayUrgentReportStatuses($queue['urgent_inquiry_reports'],(array)($queue['entries']??[]));
 echo json_encode($queue,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
 exit;
 }
@@ -121275,6 +121368,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.850', t:'🚀 روان‌سازی لین‌های ارسال باسلام', items:[
+'لین برابر‌سازی (reconcile) تک‌مسیره بود: یک ردیف در حال ارسال و چند ردیف دیگر با ده‌ها هزار محصول پشت سرش صف می‌کشیدند در حالی که لین جزئیات کاملاً خالی بود. حالا وقتی لین جزئیات آزاد باشد، قدیمی‌ترین ردیف منتظرِ برابر‌سازی که شروع نشده و خودکار است، زیر قفل فیزیکی لین و قفل صف (با بازبینی کامل ردیف) به لین جزئیات منتقل می‌شود تا دو ردیف هم‌زمان ارسال شوند و صف برابر‌سازی سریع‌تر خالی شود.',
+'در تست زنده مشخص شد لین‌های ارسال باسلام قفل نکرده‌اند: لین فوری/سریع/جزئیات ردیف منتظری نداشتند و خالی بودند، و لین برابر‌سازی با یک ورکر و با سقف خواندنِ آموخته‌شدهٔ ۲ (به‌خاطر ۴۲۹های مکرر باسلام) کند پیش می‌رفت. همچنین گزارش‌های لین فوری (لین ۳) وضعیت «در صف» را از لحظهٔ ثبت نگه می‌داشتند و هیچ‌وقت به‌روز نمی‌شدند؛ حالا وضعیت زندهٔ ردیف صف روی گزارش‌ها اعمال می‌شود و ردیف‌های تمام‌شده یا ناموفق دیگر «در صف لین ۳» نشان داده نمی‌شوند.',
+]},
   {v:'10.849', t:'🏁 بستن درست پایان طبیعی Store API ووکامرس در استخراج', items:[
 'وقتی فهرست ووکامرس از مسیر Store API به پایان طبیعی رسید (صفحهٔ خالی یا فراتر از آخرین صفحه)، حالا مثل پایان طبیعی دیجی‌کالا و اسنپ‌شاپ پرچم رسیدن به آخرین صفحه ثبت می‌شود تا محصولات در پروفایل ذخیره و ردیف استخراج کامل شود؛ قبلاً finalization ردیف را دوباره resumable و ناقص علامت می‌زد و چرخهٔ resume بی‌پایان تکرار می‌شد.',
 'در تست زنده روی avandprinter.com دیده شد: گذر خودکار به Store API انجام شد و «پایان طبیعی API ووکامرس» ثبت شد اما ردیف باز resumable برگشت؛ با این رفع همان ردیف درست بسته می‌شود. rigant.ir هم با همین مسیر کامل خواهد شد.',
