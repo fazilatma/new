@@ -1125,13 +1125,13 @@ function diagnosticOrder(raw) {
     if(raw[field] != null && !Number.isFinite(Number(raw[field])))flags.push('invalid_'+field);
   }
   o.source = ['basalam','website','manual'].includes(raw.source) ? raw.source : 'unknown';
-  o.status = ['pending','confirmed','shipped','delivered','cancelled','returned'].includes(raw.status) ? raw.status : 'unknown';
+  o.status = ['pending','confirmed','shipped','delivered','cancelled','returned','refund_card_to_card','refund_app'].includes(raw.status) ? raw.status : 'unknown';
   o.order_date = /^\d{4}-\d{2}-\d{2}$/.test(raw.order_date || '') ? raw.order_date : null;
   o.is_independent = +raw.is_independent === 1;
   o.owner_payment_mode = raw.owner_payment_mode === 'credit' ? 'credit' : 'cash';
   const q = num(o.quantity) || 1;
   const purchase = num(o.unit_cost)*q;
-  const revenue = o.status === 'returned' ? 0 : num(o.unit_sale)*q-num(o.discount)+num(o.shipping_rev);
+  const revenue = ['returned','refund_card_to_card','refund_app'].includes(o.status) ? 0 : num(o.unit_sale)*q-num(o.discount)+num(o.shipping_rev);
   const cost = purchase+num(o.shipping_cost)+num(o.packaging_cost)+num(o.commission)+num(o.ads_cost)+num(o.other_cost);
   const profit = revenue-cost;
   const counted = o.status !== 'cancelled';
@@ -1162,7 +1162,7 @@ async function buildDiagnostics(store, {after,limit,orderId}) {
   settings.cost_mode=await store.getSetting('cost_mode')==='total'?'total':'unit';
   const boothIds=new Set(booths.map(b=>num(b.id)));
   for(const o of orders)if(o.booth_id&&!boothIds.has(o.booth_id))o.flags.push('booth_not_found_in_context');
-  return {ok:true,format:'hesabdar-diagnostics-v1',app_version:'1.24.0',generated_at:nowISO(),
+  return {ok:true,format:'hesabdar-diagnostics-v1',app_version:'1.25.0',generated_at:nowISO(),
     privacy:{customer_identity:false,notes:false,credentials:false,contains_financial_data:true},
     pagination:{after,limit,has_more:hasMore,next_after:hasMore?orders[orders.length-1].id:null},
     calculation_rules:{storage:'per_unit',returned:'zero_revenue_keep_costs',cancelled:'excluded',credit_fee:'add_percentage_not_gross_up',owner_rates:'historical_snapshot',summary_scope:'this_page_only'},

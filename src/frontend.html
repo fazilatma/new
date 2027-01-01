@@ -193,7 +193,7 @@ tailwind.config = {
         </div>
         <label class="mr-auto flex items-center gap-2 text-xs cursor-pointer select-none">
           <input type="checkbox" id="inc-ret" checked onchange="renderDashboard()" class="w-4 h-4 accent-indigo-600">
-          احتساب مرجوعی به‌عنوان زیان
+          احتساب مرجوعی/بازگشت وجه به‌عنوان زیان
         </label>
       </div>
       <div class="glass card">
@@ -281,6 +281,8 @@ tailwind.config = {
           <span class="lg lg-nocost">⚠️ نیازمند ثبت هزینه</span>
           <span class="lg lg-pending">⏳ در انتظار تایید</span>
           <span class="lg lg-returned">↩️ مرجوع شده</span>
+          <span class="lg lg-returned">💳 بازگشت وجه کارت به کارت</span>
+          <span class="lg lg-returned">📱 بازگشت وجه از برنامه</span>
           <span class="lg lg-cancelled">❌ لغو شده</span>
         </div>
         <div id="status-chips" class="flex flex-wrap gap-1.5 mb-3 no-print"></div>
@@ -300,7 +302,7 @@ tailwind.config = {
       <div class="glass card p-4 mb-4"><div class="flex flex-wrap items-center gap-2 mb-3"><h2 class="font-black">🤝 غرفه‌داران خودفرما</h2><button class="btn btn-primary" onclick="newOwnerOrder()">＋ سفارش خودفرما</button><button class="btn btn-soft" onclick="go('booths')">مدیریت غرفه‌داران و توکن‌ها</button></div>
         <div class="flex flex-wrap gap-2 items-center"><select id="ow-booth" class="inp !w-auto" onchange="state.ownerPage=1;renderOwners()"></select><input id="ow-q" class="inp !w-44" placeholder="جستجوی سفارش…" oninput="state.ownerPage=1;renderOwners()">
         <label>از <input id="ow-from" type="date" class="inp !w-auto" onchange="state.ownerPage=1;renderOwners()"></label><label>تا <input id="ow-to" type="date" class="inp !w-auto" onchange="state.ownerPage=1;renderOwners()"></label>
-        <select id="ow-status" class="inp !w-auto" onchange="state.ownerPage=1;renderOwners()"><option value="">همه وضعیت‌ها</option><option value="pending">در انتظار</option><option value="confirmed">تاییدشده</option><option value="shipped">ارسال‌شده</option><option value="delivered">تحویل‌شده</option><option value="returned">مرجوعی</option><option value="cancelled">لغوشده</option></select>
+        <select id="ow-status" class="inp !w-auto" onchange="state.ownerPage=1;renderOwners()"><option value="">همه وضعیت‌ها</option><option value="pending">در انتظار</option><option value="confirmed">تاییدشده</option><option value="shipped">ارسال‌شده</option><option value="delivered">تحویل‌شده</option><option value="returned">مرجوعی</option><option value="refund_card_to_card">بازگشت وجه کارت به کارت</option><option value="refund_app">بازگشت وجه از برنامه</option><option value="cancelled">لغوشده</option></select>
         <select id="ow-group" class="inp !w-auto" onchange="renderOwners()"><option value="daily">روزانه</option><option value="weekly">هفتگی</option><option value="monthly">ماهانه</option></select></div>
       </div>
       <div id="owner-kpis" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-4"></div>
@@ -629,7 +631,7 @@ tailwind.config = {
 'use strict';
 /* ═══════════════ ابزارهای عمومی ═══════════════ */
 const $ = (s) => document.querySelector(s);
-const APP_VER = '1.24.0';
+const APP_VER = '1.25.0';
 const $$ = (s) => [...document.querySelectorAll(s)];
 const FA_D = '۰۱۲۳۴۵۶۷۸۹';
 const toFa = (x) => String(x).replace(/[0-9]/g, (d) => FA_D[d]);
@@ -729,8 +731,12 @@ const STATUS = {
   shipped: { t: 'ارسال شده', i: '🚚', c: 'bg-violet-100 text-violet-900 ring-1 ring-inset ring-violet-500/50 dark:bg-violet-400/15 dark:text-violet-200 dark:ring-violet-300/30' },
   delivered: { t: 'تحویل شده', i: '📦', c: 'bg-emerald-100 text-emerald-900 ring-1 ring-inset ring-emerald-500/50 dark:bg-emerald-400/15 dark:text-emerald-200 dark:ring-emerald-300/30' },
   returned: { t: 'مرجوع شده', i: '↩', c: 'bg-orange-500 text-white shadow-sm shadow-orange-500/40 dark:bg-orange-500 dark:text-white' },
+  refund_card_to_card: { t: 'بازگشت وجه کارت به کارت', i: '💳', c: 'bg-orange-100 text-orange-900 ring-1 ring-inset ring-orange-500/50 dark:bg-orange-400/15 dark:text-orange-200 dark:ring-orange-300/30' },
+  refund_app: { t: 'بازگشت وجه از برنامه', i: '📱', c: 'bg-orange-100 text-orange-900 ring-1 ring-inset ring-orange-500/50 dark:bg-orange-400/15 dark:text-orange-200 dark:ring-orange-300/30' },
   cancelled: { t: 'لغو شده', i: '✕', c: 'bg-rose-600 text-white shadow-sm shadow-rose-600/40 dark:bg-rose-600 dark:text-white' },
 };
+const RETURNED_STATUSES = new Set(['returned', 'refund_card_to_card', 'refund_app']);
+const isReturnedStatus = (status) => RETURNED_STATUSES.has(status);
 const PAY = { pending: 'در انتظار پرداخت', paid: 'پرداخت شده', refunded: 'برگشت وجه' };
 const PTYPE = { cash: '💵 نقدی', installment: '📝 قسطی' };
 
@@ -819,10 +825,10 @@ function calc(o, incReturned = true) {
   const qty = N(o.quantity) || 1;
   let revenue = N(o.unit_sale) * qty - N(o.discount) + N(o.shipping_rev); // + ارسال دریافتی از مشتری
   const cost = N(o.unit_cost) * qty + N(o.shipping_cost) + N(o.packaging_cost) + N(o.commission) + N(o.ads_cost) + N(o.other_cost);
-  if (o.status === 'returned' && incReturned) revenue = 0; // مرجوعی = زیان (هزینه‌ها می‌مانند)
+  if (isReturnedStatus(o.status) && incReturned) revenue = 0; // مرجوعی/بازگشت وجه = زیان (هزینه‌ها می‌مانند)
   return { revenue, cost, profit: revenue - cost, margin: revenue > 0 ? ((revenue - cost) / revenue) * 100 : (revenue - cost < 0 ? -100 : 0) };
 }
-const isCounted = (o, incReturned) => o.status !== 'cancelled' && (incReturned || o.status !== 'returned');
+const isCounted = (o, incReturned) => o.status !== 'cancelled' && (incReturned || !isReturnedStatus(o.status));
 
 function getRange() {
   const t = isoToday();
@@ -879,7 +885,7 @@ function groupStatusSeries(list, group, incR) {
     if (!isCounted(o, incR)) continue;
     const c = calc(o, incR);
     r.tot.count++; r.tot.revenue += c.revenue; r.tot.profit += c.profit;
-    const b = o.status === 'delivered' ? r.del : o.status === 'returned' ? r.ret : null;
+    const b = o.status === 'delivered' ? r.del : isReturnedStatus(o.status) ? r.ret : null;
     if (b) { b.count++; b.revenue += c.revenue; b.profit += c.profit; }
   }
   return [...map.values()].sort((a, b) => a.key < b.key ? -1 : 1);
@@ -1384,7 +1390,7 @@ function orderRowClass(o) {
   if (o.supplier_order_status === 'placed') return 'row-supplier-placed';
   const st = o.status || 'pending';
   if (st === 'cancelled') return 'row-cancelled';
-  if (st === 'returned') return 'row-returned';
+  if (isReturnedStatus(st)) return 'row-returned';
   if (st === 'pending') return 'row-pending';
   return (parseFloat(o.unit_cost) || 0) > 0 ? 'row-ok' : 'row-nocost';
 }

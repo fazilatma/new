@@ -11,12 +11,12 @@ const ctx = vm.createContext({state, isOwnerOrder: o => +o.is_independent === 1,
 });
 const grab = name => html.match(new RegExp('function '+name+'\\([^]*?\\n\\}'))[0];
 const money = html.slice(html.indexOf("const FA_D ="), html.indexOf('const esc ='));
-vm.runInContext(money + '\nconst N = v => Number(v) || 0;\nconst AUTO = {comm:null,ship:null,commT:false,shipT:false};\n' +
+vm.runInContext(money + '\nconst N = v => Number(v) || 0;\nconst AUTO = {comm:null,ship:null,commT:false,shipT:false};\nconst RETURNED_STATUSES = new Set([\'returned\', \'refund_card_to_card\', \'refund_app\']);\nconst isReturnedStatus = (status) => RETURNED_STATUSES.has(status);\n' +
   ['costMode','calc','refreshAuto','onSourceChange','formData','liveCalc','editOrder'].map(grab).join('\n') +
   "\nfunction resetForm() { for (const id of ['o-id','o-sup']) $( '#'+id).value = ''; }", ctx);
 for (const mode of ['unit', 'total']) {
   state.settings.cost_mode = mode;
-  for (const status of ['confirmed', 'returned', 'cancelled']) {
+  for (const status of ['confirmed', 'returned', 'refund_card_to_card', 'refund_app', 'cancelled']) {
     for (const fee of [0, 45.25]) {
       const order = { id: 1, order_code:'TEST', source:'basalam', booth_id:1, quantity:3,
         unit_sale:1000/3, unit_cost:500/3, commission:fee, shipping_rev:fee,
@@ -41,4 +41,4 @@ el('o-ucost').value = '250';
 vm.runInContext("fmtInp(document.getElementById('o-ucost'))",ctx);
 assert.equal(vm.runInContext("M('o-ucost')",ctx),250);
 assert(html.includes('id="o-status" class="inp" onchange="liveCalc()"'));
-console.log('Profit parity passed: 12 edit cases, new-order suggestions, manual amount edits, and status wiring');
+console.log('Profit parity passed: 20 edit cases, new-order suggestions, manual amount edits, and status wiring');
