@@ -86,7 +86,7 @@ test('v10.842 plugin panel server-side trash-all (amphp-wc-cleanup) untouched', 
 // --- pins ---------------------------------------------------------
 
 test('v10.842 pins: scraper 10.842, plugin still 13.3.55', () => {
-  assert.match(php, /const APP_VERSION = '10\.853';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.853'/);
+  assert.match(php, /const APP_VERSION = '10\.854';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.854'/);
   assert.ok(plugin.includes("$amphp_plugin_version = '13.3.55';"), 'plugin version unchanged');
 });

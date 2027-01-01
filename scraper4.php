@@ -430,7 +430,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.853';
+const APP_VERSION = '10.854';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -13485,7 +13485,7 @@ function bslAdaptiveWait(string $kind,bool $skipStop=false): bool {
  * one shared slot sequence prevents the burst-429 -> cooldown-idle cycle.
  * The slot is claimed under the adaptive-state flock and slept outside it. */
 function bslAdaptivePaceInterval(string $kind): float {
-    $map = ['read' => 0.25, 'write' => 0.20, 'photo' => 0.20];
+    $map = ['read' => 0.40, 'write' => 0.35, 'photo' => 0.30];
     return $map[$kind] ?? 0.25;
 }
 function bslAdaptivePace(string $kind, bool $skipStop = false): bool {
@@ -58869,6 +58869,13 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.854','فاصله‌گذاری سراسری شروع درخواست‌های باسلام (پیسینگ) برای حذف چرخهٔ ۴۲۹ و مکث تطبیقی',
+        strpos($selfSrc,"{v:'10." . "854'")!==false
+        && strpos($selfSrc,'function bslAdaptivePace(string $kind')!==false
+        && strpos($selfSrc,"'read' => 0.40")!==false
+        && strpos($selfSrc,"'write' => 0.35")!==false
+        && strpos($selfSrc,"'photo' => 0.30")!==false
+        &&version_compare(APP_VERSION,'10.854','>='));
     $add('10.853','فاصله‌گذاری سراسری شروع درخواست‌های باسلام (پیسینگ) برای حذف چرخهٔ ۴۲۹ و مکث تطبیقی',
         strpos($selfSrc,"{v:'10." . "853'")!==false
         && strpos($selfSrc,'function bslAdaptivePace(string $kind')!==false
@@ -121418,6 +121425,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.854', t:'⏱ تنظیم دقیق‌تر فاصلهٔ درخواست‌های باسلام', items:[
+'در تست زندهٔ نسخهٔ قبل سرعت تجمیعی حدود سه برابر شد اما ورکر لین جزئیات هنوز گاهی در «مکث تطبیقی» می‌ماند؛ یعنی نرخ تجمیعی شروع درخواست‌ها هنوز بالای سقف باسلام بود و ۴۲۹ می‌گرفت. فاصله‌ها بیشتر شد (خواندن هر ۴۰۰، نوشتن هر ۳۵۰ و عکس هر ۳۰۰ میلی‌ثانیه) تا نرخ تجمیعی زیر سقف باسلام پایدار شود و چرخهٔ ۴۲۹ و مکث تقریباً حذف شود.',
+]},
   {v:'10.853', t:'⏱ فاصله‌گذاری شروع درخواست‌های باسلام (پیسینگ سراسری)', items:[
 'در تست زنده مشخص شد سقف محدودیت باسلام نرخ‌محور است: حتی با هم‌زمانی آموخته‌شدهٔ ۲ هم درخواست‌های پشت‌سرهم ۴۲۹ می‌گرفتند و ورکرها بخش بزرگی از زمان را در «مکث تطبیقی» می‌گذراندند. حالا شروع هر درخواست باسلام (خواندن/نوشتن/عکس) از یک دنبالهٔ مشترک بین همهٔ لین‌ها فاصله می‌گیرد (خواندن هر ۲۵۰ میلی‌ثانیه، نوشتن و عکس هر ۲۰۰ میلی‌ثانیه) تا نرخ تجمیعی زیر سقف باسلام بماند؛ محدودکنندهٔ تطبیقی هم‌زمانی و کول‌داون‌ها مثل قبل به‌عنوان سپر ایمنی باقی می‌مانند.',
 'این فاصله‌گذاری فقط شروع درخواست‌ها را پخش می‌کند و پاسخ‌های کند را کندتر نمی‌کند؛ در ازای آن چرخهٔ «۴۲۹ ← مکث طولانی» تقریباً حذف می‌شود و زمان مردهٔ ورکرها به ارسال واقعی تبدیل می‌شود. توقف کاربر و مهلت هر محصول همچنان در حین انتظار رعایت می‌شوند.',

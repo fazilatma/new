@@ -71,11 +71,11 @@ test('v10.828 periodic UI: schedule block in the bulk card', () => {
 });
 
 test('v10.828 pins: version bump + changelogs + deploy safety', () => {
-  assert.match(php, /const APP_VERSION = '10\.853';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.853'/);
-  assert.ok(php.includes("$add('10.853'"), 'php self-audit has the 10.828 entry');
-  assert.ok(php.includes("{v:'10.853'"), 'php UI changelog has the 10.828 entry');
-  assert.ok(ui.includes("{v:'10.853'"), 'node UI changelog has the 10.828 entry');
+  assert.match(php, /const APP_VERSION = '10\.854';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.854'/);
+  assert.ok(php.includes("$add('10.854'"), 'php self-audit has the 10.828 entry');
+  assert.ok(php.includes("{v:'10.854'"), 'php UI changelog has the 10.828 entry');
+  assert.ok(ui.includes("{v:'10.854'"), 'node UI changelog has the 10.828 entry');
   assert.ok(webconsole.includes("'woo_bulk_schedule.json'"), 'webconsole excludes schedule file');
   // earlier bulk features intact
   assert.match(php, /function wooBulkTransferStep\(/);

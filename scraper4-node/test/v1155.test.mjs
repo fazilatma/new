@@ -40,7 +40,7 @@ test('v10.851 overflow pick accepts periodic or cell-equalize system rows', () =
 });
 
 test('v10.851 version + changelog entries present', () => {
-  assert.ok(php.includes("const APP_VERSION = '10.853';"), 'php version bumped');
-  assert.ok(php.includes("{v:'10.853'"), 'php changelog entry');
-  assert.ok(index.includes("{v:'10.853'"), 'node changelog entry');
+  assert.ok(php.includes("const APP_VERSION = '10.854';"), 'php version bumped');
+  assert.ok(php.includes("{v:'10.854'"), 'php changelog entry');
+  assert.ok(index.includes("{v:'10.854'"), 'node changelog entry');
 });

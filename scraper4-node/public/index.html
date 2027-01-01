@@ -13473,7 +13473,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.853';
+const S4_LOADED_VERSION='10.854';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13546,6 +13546,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.854', t:'⏱ تنظیم دقیق‌تر فاصلهٔ درخواست‌های باسلام در نسخهٔ PHP', items:[
+'در نسخهٔ PHP فاصلهٔ شروع درخواست‌های باسلام بیشتر شد (خواندن ۴۰۰، نوشتن ۳۵۰ و عکس ۳۰۰ میلی‌ثانیه) تا نرخ تجمیعی لین‌ها زیر سقف باسلام بماند. نسخهٔ Node فقط شماره نسخه و changelog را دریافت کرد.',
+]},
 {v:'10.853', t:'⏱ فاصله‌گذاری شروع درخواست‌های باسلام در نسخهٔ PHP', items:[
 'در نسخهٔ PHP شروع درخواست‌های باسلام بین همهٔ لین‌های ارسال فاصله‌گذاری می‌شود تا نرخ تجمیعی از سقف باسلام رد نشود و چرخهٔ ۴۲۹ و مکث تطبیقی حذف شود. نسخهٔ Node فقط شماره نسخه و changelog را دریافت کرد.',
 ]},

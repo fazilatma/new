@@ -7,7 +7,7 @@
 // tripping it into cooldown sleeps.
 //
 // Fix: claim a shared start slot per request kind from the adaptive state
-// file (read every 250ms, write/photo every 200ms across ALL workers),
+// file (read every 400ms, write 350ms, photo 300ms across ALL workers),
 // sleep outside the state flock with stop/deadline checks, in both
 // bslReqMulti launches and sequential bslReq. The adaptive concurrency
 // limiter + cooldowns remain as the safety net on top.
@@ -27,9 +27,9 @@ test('v10.853 pacing helpers claim shared slots per kind', () => {
   const b = php.indexOf('function bslAdaptiveObserve(string $kind', a);
   assert.ok(b > a, 'pace helpers bounded by observe fn');
   const block = php.slice(a, b);
-  assert.ok(block.includes("'read' => 0.25"), 'read interval 250ms');
-  assert.ok(block.includes("'write' => 0.20"), 'write interval 200ms');
-  assert.ok(block.includes("'photo' => 0.20"), 'photo interval 200ms');
+  assert.ok(block.includes("'read' => 0.40"), 'read interval 400ms');
+  assert.ok(block.includes("'write' => 0.35"), 'write interval 350ms');
+  assert.ok(block.includes("'photo' => 0.30"), 'photo interval 300ms');
   assert.ok(block.includes('function bslAdaptivePace(string $kind, bool $skipStop = false): bool {'), 'pace fn signature');
   assert.ok(block.includes('bslAdaptiveStateMutate'), 'slot claimed under shared state flock');
   assert.ok(block.includes("pace_next"), 'shared slot sequence stored');
@@ -46,7 +46,7 @@ test('v10.853 both request paths pace before launch', () => {
 });
 
 test('v10.853 version + changelog entries present', () => {
-  assert.ok(php.includes("const APP_VERSION = '10.853';"), 'php version bumped');
-  assert.ok(php.includes("{v:'10.853'"), 'php changelog entry');
-  assert.ok(index.includes("{v:'10.853'"), 'node changelog entry');
+  assert.ok(php.includes("const APP_VERSION = '10.854';"), 'php version bumped');
+  assert.ok(php.includes("{v:'10.854'"), 'php changelog entry');
+  assert.ok(index.includes("{v:'10.854'"), 'node changelog entry');
 });

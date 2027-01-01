@@ -93,11 +93,11 @@ test('v10.838 bulk core intact (step machine, endpoint, dedupe)', () => {
 });
 
 test('v10.838 pins: scraper 10.838, plugin 13.3.55', () => {
-  assert.match(php, /const APP_VERSION = '10\.853';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.853'/);
-  assert.ok(php.includes("$add('10.853'"), 'php self-audit has the 10.838 entry');
-  assert.ok(php.includes("{v:'10.853'"), 'php UI changelog has the 10.838 entry');
-  assert.ok(nodeUi.includes("{v:'10.853'"), 'node UI changelog has the 10.838 entry');
+  assert.match(php, /const APP_VERSION = '10\.854';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.854'/);
+  assert.ok(php.includes("$add('10.854'"), 'php self-audit has the 10.838 entry');
+  assert.ok(php.includes("{v:'10.854'"), 'php UI changelog has the 10.838 entry');
+  assert.ok(nodeUi.includes("{v:'10.854'"), 'node UI changelog has the 10.838 entry');
   assert.match(plugin, /Version:\s*13\.3\.55/);
   assert.ok(plugin.includes("$amphp_plugin_version = '13.3.55';"), 'plugin version var bumped');
 });
