@@ -50,8 +50,8 @@ test('v10.824 static guards (changelog, version pins, git updater markers)', () 
   assert.ok(php.includes("$add('10.824'"), 'php self-audit has the 10.824 entry');
   assert.ok(php.includes("{v:'10.824'"), 'php UI changelog has the 10.824 entry');
   assert.ok(ui.includes("{v:'10.824'"), 'node UI changelog has the 10.824 entry');
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.846'/);
-  assert.match(settingsAdminSrc, /const LEGACY_VERSION = '10\.846'/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.847'/);
+  assert.match(settingsAdminSrc, /const LEGACY_VERSION = '10\.847'/);
   // the git checkout updater + app-root deploy checks are in place
   assert.match(settingsAdminSrc, /function vcGitRoot\(\)/);
   assert.match(settingsAdminSrc, /git_worktree_dirty/);
@@ -207,8 +207,8 @@ test('v10.824 handler-level: git checkout update (auth, dirty guard, same-sha, d
       assert.equal(j.ok, true);
       assert.equal(j.updated, true);
       assert.equal(j.restart_required, true);
-      assert.equal(j.version, '10.846');
-      assert.equal(j.to_version, '10.846', 'new version read from the updated tree');
+      assert.equal(j.version, '10.847');
+      assert.equal(j.to_version, '10.847', 'new version read from the updated tree');
       assert.match(j.sha, /^[0-9a-f]{12}$/);
       await new Promise((r) => setTimeout(r, 900));
       assert.equal(exitCode, 0, 'process exit scheduled so the supervisor restarts on new code');
@@ -336,7 +336,7 @@ test('v10.824 live: helper-style install updates itself over HTTP (exit + relaun
       assert.equal(j.ok, true, JSON.stringify(j));
       assert.equal(j.updated, true);
       assert.equal(j.restart_required, true);
-      assert.equal(j.to_version, '10.846');
+      assert.equal(j.to_version, '10.847');
 
       const exited = new Promise((r) => child.once('exit', (code) => r(code)));
       const code = await Promise.race([

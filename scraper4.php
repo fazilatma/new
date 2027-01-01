@@ -430,7 +430,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.846';
+const APP_VERSION = '10.847';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -43153,13 +43153,41 @@ if (!$cronLockHeld) {
 }
 if ($cronLockHeld) {
     @ftruncate($cronLockFp, 0); @rewind($cronLockFp);
-    @fwrite($cronLockFp, (string)time()); @fflush($cronLockFp);
+    @fwrite($cronLockFp, time() . "\n" . (int)@getmypid()); @fflush($cronLockFp);
+}
+/* v10.847: stale-holder takeover (see git history/live finding: a stuck cron
+   held this flock for 5.6h and starved the scheduler). Holder writes its
+   start ts above; contender rotates the path only past 1800s of age,
+   serialized by a steal lock with the ts re-checked inside. */
+$__cronLockAge = 0;
+if (!$cronLockHeld) {
+    $__clTxt = @file_get_contents($cronLock);
+    if (is_string($__clTxt) && preg_match('/^(\d+)/', trim($__clTxt), $__clM)) $__cronLockAge = time() - (int)$__clM[1];
+    if ($__cronLockAge > 1800) {
+        $__stealFp = @fopen($cronLock . '.steal', 'c');
+        if ($__stealFp && @flock($__stealFp, LOCK_EX | LOCK_NB)) {
+            $__clTxt2 = @file_get_contents($cronLock);
+            $__clAge2 = 0;
+            if (is_string($__clTxt2) && preg_match('/^(\d+)/', trim($__clTxt2), $__clM2)) $__clAge2 = time() - (int)$__clM2[1];
+            if ($__clAge2 > 1800) {
+                @rename($cronLock, $cronLock . '.stale-' . time());
+                $cronLockFp = @fopen($cronLock, 'c');
+                $cronLockHeld = $cronLockFp && @flock($cronLockFp, LOCK_EX | LOCK_NB);
+                if ($cronLockHeld) {
+                    @ftruncate($cronLockFp, 0); @rewind($cronLockFp);
+                    @fwrite($cronLockFp, time() . "\n" . (int)@getmypid()); @fflush($cronLockFp);
+                    $GLOBALS['_cronLockStolen'] = ['at' => time(), 'prev_age' => $__clAge2];
+                }
+            }
+            @flock($__stealFp, LOCK_UN); @fclose($__stealFp);
+        }
+    }
 }
 /* اگر handle را نگرفتیم، این تیک فقط گزارشِ «اجرای قبلی فعال است» می‌دهد.
    watchdog/worker دیگری در کنار کرانِ زنده اجرا نمی‌شود؛ قفل‌های اختصاصیِ
    هر کار فقط لایهٔ دومِ محافظت‌اند. */
 if (!$cronLockHeld) {
-    $lockOut = ['ok' => true, 'skipped' => true, 'locked' => true,
+    $lockOut = ['ok' => true, 'skipped' => true, 'locked' => true, 'lock_age_sec' => $__cronLockAge,
         'reason' => 'اجرای قبلی کران هنوز قفلِ واقعی را در اختیار دارد',
         'tasks_resume_all' => $GLOBALS['_cronTasksResumeAll'] ?? null,
         'bsl_lane_pumps'   => $GLOBALS['_cronBslLanePumps'] ?? null,
@@ -58741,6 +58769,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.847','آزادسازی خودکار قفل کران گیرکرده (takeover پس از ۱۸۰۰ ثانیه)',
+        strpos($selfSrc,"{v:'10." . "847'")!==false
+        && strpos($selfSrc,'_cronLockStolen')!==false
+        && strpos($selfSrc,'lock_age_sec')!==false
+        && strpos($selfSrc,'.steal')!==false
+        &&version_compare(APP_VERSION,'10.847','>='));
     $add('10.846','تعمیر زنجیرهٔ همگام‌سازی و مهار حلقه‌های بی‌نهایت',
         strpos($selfSrc,"{v:'10." . "846'")!==false
         && strpos($selfSrc,'recycle_stall')!==false
@@ -121159,6 +121193,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.847', t:'🔓 آزادسازی خودکار قفل کرانِ گیرکرده', items:[
+'قفل واقعی کران پس از ساعت‌ها گیرکردنِ یک اجرا آزاد می‌شود: اجرای کرانی که داخل حلقهٔ پردازش گیر می‌کرد قفل را نگه داشته بود و همهٔ پالس‌های بعدی «رد شد» می‌گرفتند و زمان‌بند همگام‌سازی هرگز اجرا نمی‌شد (در تست زنده: بیش از ۵ ساعت). حالا دارندهٔ قفل timestamp و pid شروعش را در فایل قفل می‌نویسد و اگر عمر قفل از ۱۸۰۰ ثانیه بگذرد، پالس بعدی مسیر قفل را با سریال‌ساز ضد race می‌چرخاند و روی inode تازه قفل می‌گیرد؛ برش‌های عادی کران HTTP حداکثر ۷۵ ثانیه‌اند پس این آستانه به دارندهٔ سالم هرگز نمی‌رسد.',
+'در پاسخ «قفل در اختیار اجرای قبلی است» حالا عمر قفل هم گزارش می‌شود (lock_age_sec) تا گیرکردن‌های بعدی سریع‌تر دیده و ریشه‌یابی شوند.',
+'این سومین حلقهٔ زنجیرهٔ همگام‌سازی است که با تست زنده پیدا و بسته شد: خطای کشندهٔ selftest، طوفان recycle مغایرت‌گیری، و اکنون قفل کران گیرکرده.',
+]},
   {v:'10.846', t:'🔧 تعمیر زنجیرهٔ همگام‌سازی: selftest، طوفان recycle و موتور Store API ووکامرس', items:[
 'رفع خطای کشندهٔ تست selftest: عبارت جاوااسکریپتی undefined به‌اشتباه داخل تابع تنظیمات اسنپ‌اپیكس مانده بود و با خطای Undefined constant متوقف می‌شد؛ حالا selftest سالم اجرا می‌شود.',
 'مهار طوفان recycle اصلاح مغایرت: jobهایی که checkpointشان پیشرفت نمی‌کرد تا ۱۳۰۱۷ بار recycle می‌شدند، daemon تکی را اشغال و کران داخلی و استخراج را گرسنه می‌گذاشتند. حالا امضای checkpoint در هر recycle مقایسه می‌شود و پس از ۴۰ recycle بدون پیشرفت، کار موقتاً متوقف و از صف خارج می‌شود تا بقیهٔ حلقه‌های زنجیره جلو بروند؛ برش سگمنت تحت فشار ارسال باسلام هم از ۱ به ۲ عملیات رسید تا پیشرفت واقعی ثبت شود.',

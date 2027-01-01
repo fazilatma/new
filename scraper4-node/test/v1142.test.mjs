@@ -103,10 +103,10 @@ test('v10.837 bulk transfer core intact (step machine, dedupe, endpoint)', () =>
 });
 
 test('v10.837 pins: scraper bumped, plugin unchanged at v13.3.55', () => {
-  assert.match(php, /const APP_VERSION = '10\.846';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.846'/);
-  assert.ok(php.includes("$add('10.846'"), 'php self-audit has the 10.837 entry');
-  assert.ok(php.includes("{v:'10.846'"), 'php UI changelog has the 10.837 entry');
-  assert.ok(ui.includes("{v:'10.846'"), 'node UI changelog has the 10.837 entry');
+  assert.match(php, /const APP_VERSION = '10\.847';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.847'/);
+  assert.ok(php.includes("$add('10.847'"), 'php self-audit has the 10.837 entry');
+  assert.ok(php.includes("{v:'10.847'"), 'php UI changelog has the 10.837 entry');
+  assert.ok(ui.includes("{v:'10.847'"), 'node UI changelog has the 10.837 entry');
   assert.match(plugin, /Version:\s*13\.3\.55/);
 });

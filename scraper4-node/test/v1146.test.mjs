@@ -103,9 +103,9 @@ test('v13.3.55 panel JS polls server status instead of looping batches from the 
 test('v13.3.55 pins: plugin 13.3.55, scraper 10.841', () => {
   assert.match(plugin, /Version:\s*13\.3\.55/);
   assert.ok(plugin.includes("$amphp_plugin_version = '13.3.55';"), 'plugin version var bumped');
-  assert.match(php, /const APP_VERSION = '10\.846';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.846'/);
-  assert.ok(php.includes("$add('10.846'"), 'php self-audit has the 10.841 entry');
-  assert.ok(php.includes("{v:'10.846'"), 'php UI changelog has the 10.841 entry');
-  assert.ok(nodeUi.includes("{v:'10.846'"), 'node UI changelog has the 10.841 entry');
+  assert.match(php, /const APP_VERSION = '10\.847';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.847'/);
+  assert.ok(php.includes("$add('10.847'"), 'php self-audit has the 10.841 entry');
+  assert.ok(php.includes("{v:'10.847'"), 'php UI changelog has the 10.841 entry');
+  assert.ok(nodeUi.includes("{v:'10.847'"), 'node UI changelog has the 10.841 entry');
 });

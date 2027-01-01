@@ -69,7 +69,7 @@ test('v10.846 extraction self-heals from next_selector_missing via Store API and
 });
 
 test('v10.846 version + changelog entries present', () => {
-  assert.ok(php.includes("const APP_VERSION = '10.846';"), 'php version bumped');
-  assert.ok(php.includes("{v:'10." + "846'"), 'php changelog entry');
-  assert.ok(index.includes("{v:'10.846'"), 'node changelog entry');
+  assert.ok(php.includes("const APP_VERSION = '10.847';"), 'php version bumped');
+  assert.ok(php.includes("{v:'10." + "847'"), 'php changelog entry');
+  assert.ok(index.includes("{v:'10.847'"), 'node changelog entry');
 });
