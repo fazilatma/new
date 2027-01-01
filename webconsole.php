@@ -1274,7 +1274,7 @@ function proj_perform_deploy(array $p, ?string &$commitOut = null): array {
         'ai_providers.json', 'ai_votes.json', 'ai_key_state.json',
         'category_learning.json', 'category_attempts.json', 'cat_attempts.json', 'cat_tried.json',
         'bsl_cat_names.json', 'bsl_categories.json', '.basalam-bestsellers.json', '.basalam-excel.json',
-        'woo_bulk_state.json', 'woo_bulk_sent.json', 'woo_bulk_state.lock', 'woo_queue.json', 'bsl_queue.json', 'extract_queue.json', 'extract_progress.json', 'worker_queue.json',
+        'woo_bulk_state.json', 'woo_bulk_sent.json', 'woo_bulk_state.lock', 'woo_bulk_delete_state.json', 'woo_queue.json', 'bsl_queue.json', 'extract_queue.json', 'extract_progress.json', 'worker_queue.json',
         'sync_matrix.json', 'sync_matrix_checkpoint.json', 'sync_matrix_progress.json',
         'sync_matrix_result.json', 'sync_matrix_fix_progress.json',
         'order_notes.json', 'chat_threads.json', 'autoreply_rules.json', 'autoreply_state.json', 'autoreply_log.json',

@@ -41,7 +41,7 @@ test('v10.811 static guards: self-healing live box (Node + PHP)', async () => {
   assert.ok(php.includes('if(!extractPollTimer){try{watchExtractProgress();}catch(_){}}'), 'php watcher restart guarded');
 
   assert.match(html, /\{v:'10\.811'/);
-  assert.ok(php.includes("const APP_VERSION = '10.826';"), 'php version 10.811');
+  assert.ok(php.includes("const APP_VERSION = '10.827';"), 'php version 10.811');
   assert.ok(php.includes("{v:'10.811'"), 'php changelog entry');
   assert.ok(php.includes("$add('10.811'"), 'php self-audit entry');
 });

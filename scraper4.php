@@ -92,6 +92,7 @@ const WOO_PRODUCTS_FILE = __DIR__ . '/woo_products_temp.json';
 const WOO_BULK_STATE_FILE = __DIR__ . '/woo_bulk_state.json'; // v10.825: انتقال یکجا - وضعیت/کرسر
 const WOO_BULK_LOCK_FILE  = __DIR__ . '/woo_bulk_state.lock';
 const WOO_BULK_SENT_FILE  = __DIR__ . '/woo_bulk_sent.json'; // v10.825: نقشهٔ محصول منتقل‌شده => شناسه ووکامرس
+const WOO_BULK_DELETE_STATE_FILE = __DIR__ . '/woo_bulk_delete_state.json'; // v10.827: وضعیت حذف یکجا
 const BSL_QUEUE_FILE = __DIR__ . '/bsl_queue.json';
 const PRODUCT_HASH_FILE = __DIR__ . '/product_hash_cache.json'; /* v10.90 */
 /* v10.53 (۶۷): سقفِ چند ردیفِ صف که یک وِرکرِ ارسال در هر اجرا به نوبت پردازش می‌کند.
@@ -426,7 +427,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.826';
+const APP_VERSION = '10.827';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -52636,6 +52637,11 @@ function wooBulkProfilesList(array $profiles, string $scope): array {
 function wooBulkStateOut(array $st, array $extra = []): array {
     $processed = (int)($st['ok'] ?? 0) + (int)($st['fail'] ?? 0) + (int)($st['skip'] ?? 0);
     $total = (int)($st['total'] ?? 0);
+    $elapsed = !empty($st['started_at']) ? max(0, time() - (int)$st['started_at']) : 0;
+    $eta = 0;
+    if (empty($st['done']) && $total > 0 && $processed > 0 && $elapsed > 0) {
+        $eta = (int)round(($total - $processed) * $elapsed / $processed);
+    }
     return array_merge([
         'ok' => true,
         'running' => !empty($st['running']) && empty($st['done']),
@@ -52649,11 +52655,17 @@ function wooBulkStateOut(array $st, array $extra = []): array {
         'failed' => (int)($st['fail'] ?? 0),
         'pct' => $total > 0 ? (int)round($processed * 100 / $total) : (empty($st['done']) ? 0 : 100),
         'current' => (string)($st['current'] ?? ''),
+        'current_profile' => (string)($st['current_profile'] ?? ''),
+        'profile_idx' => (int)($st['p'] ?? 0),
         'profiles_total' => count((array)($st['profiles'] ?? [])),
+        'elapsed_sec' => $elapsed,
+        'eta_sec' => $eta,
+        'log' => array_slice((array)($st['log'] ?? []), -25),
         'errors' => array_slice((array)($st['errors'] ?? []), -10),
         'via' => (array)($st['via'] ?? []),
     ], $extra);
 }
+
 /** درخواست REST ووکامرس: در حالت افزونه داخلی (rest_do_request، بدون HTTP)، وگرنه cURL. */
 function wooBulkRestRequest(array $w, string $method, string $route, ?array $body = null): array {
     if (function_exists('wooDirectAvailable') && wooDirectAvailable() && function_exists('rest_do_request')) {
@@ -52761,6 +52773,7 @@ function wooBulkTransferStep(array $state, int $chunk): array {
     $w = is_array($cn['woocommerce'] ?? null) ? $cn['woocommerce'] : [];
     $profiles = loadProfiles();
     $sentMap = wooBulkReadJson(WOO_BULK_SENT_FILE, []);
+    $events = [];
     $keys = (array)($state['profiles'] ?? []);
     $withImages = !empty($state['with_images']);
     $onlyNew = !empty($state['only_new']);
@@ -52778,19 +52791,21 @@ function wooBulkTransferStep(array $state, int $chunk): array {
         $p = $list[(int)$state['i']];
         $state['i'] = (int)$state['i'] + 1;
         $budget--;
-        if (!is_array($p)) { $state['skip']++; continue; }
+        if (!is_array($p)) { $state['skip']++; $events[] = ['k' => 'skip', 't' => '(محصول نامعتبر)']; continue; }
         $title = trim((string)($p['title'] ?? ($p['name'] ?? '')));
         $key = trim((string)($p['key'] ?? ''));
         if ($key === '') $key = 's4-' . sha1($pk . '|' . $title);
         $state['current'] = mb_substr($title, 0, 60);
-        if ($title === '') { $state['skip']++; continue; }
+        $state['current_profile'] = trim((string)($profile['name'] ?? '')) !== '' ? (string)$profile['name'] : $pk;
+        if ($title === '') { $state['skip']++; $events[] = ['k' => 'skip', 't' => '(بدون عنوان)']; continue; }
         if ($onlyNew) {
             $rec = $sentMap[$key] ?? null;
-            if (is_array($rec) && (int)($rec['id'] ?? 0) > 0) { $state['skip']++; continue; }
+            if (is_array($rec) && (int)($rec['id'] ?? 0) > 0) { $state['skip']++; $events[] = ['k' => 'skip', 't' => $title]; continue; }
             $exId = wooBulkDirectExistingId($key);
             if ($exId > 0) {
                 $sentMap[$key] = ['id' => $exId, 'at' => time(), 'via' => 'direct-meta'];
                 $state['skip']++;
+                $events[] = ['k' => 'skip', 't' => $title];
                 continue;
             }
         }
@@ -52839,16 +52854,132 @@ function wooBulkTransferStep(array $state, int $chunk): array {
             $id = (int)($r['body']['id'] ?? ($r['id'] ?? ($r['product_id'] ?? 0)));
             $via = (string)($r['via'] ?? 'api');
             if (!empty($r['updated'])) $state['updated']++; else $state['ok']++;
+            $events[] = ['k' => !empty($r['updated']) ? 'upd' : 'ok', 't' => $title];
             $sentMap[$key] = ['id' => $id, 'at' => time(), 'via' => $via];
         } else {
             $state['fail']++;
+            $events[] = ['k' => 'fail', 't' => $title];
             $state['errors'][] = ['title' => mb_substr($title, 0, 80), 'error' => mb_substr((string)($r['error'] ?? 'خطا'), 0, 200)];
             if (count($state['errors']) > 100) $state['errors'] = array_slice($state['errors'], -100);
         }
     }
+    if ($events) {
+        $state['log'] = array_slice(array_merge((array)($state['log'] ?? []), $events), -40);
+    }
     unset($state['_list'], $state['_list_p']);
     if ((int)$state['p'] >= count($keys)) { $state['done'] = true; $state['running'] = false; $state['current'] = ''; }
     wooBulkWriteJson(WOO_BULK_SENT_FILE, $sentMap);
+    return $state;
+}
+
+/* =====================================================================
+ *  v10.827: حذف یکجای همهٔ محصولات ووکامرس (دسته‌ای، با تأیید صریح)
+ *  فقط پست‌های محصول حذف می‌شوند؛ سفارش‌ها و مشتری‌ها دست نمی‌خورند.
+ * ===================================================================== */
+function wooBulkDeleteStateOut(array $st): array {
+    $deleted = (int)($st['deleted'] ?? 0);
+    $failed = (int)($st['failed'] ?? 0);
+    $total = (int)($st['total'] ?? 0);
+    $processed = $deleted + $failed;
+    $elapsed = !empty($st['started_at']) ? max(0, time() - (int)$st['started_at']) : 0;
+    $eta = 0;
+    if (empty($st['done']) && $total > 0 && $processed > 0 && $elapsed > 0) {
+        $eta = (int)round(($total - $processed) * $elapsed / $processed);
+    }
+    return [
+        'ok' => true,
+        'running' => !empty($st['running']) && empty($st['done']),
+        'done' => !empty($st['done']),
+        'cancelled' => !empty($st['cancelled']),
+        'total' => $total,
+        'processed' => $processed,
+        'deleted' => $deleted,
+        'failed' => $failed,
+        'pct' => $total > 0 ? (int)round($processed * 100 / $total) : 0,
+        'current' => (string)($st['current'] ?? ''),
+        'elapsed_sec' => $elapsed,
+        'eta_sec' => $eta,
+        'errors' => array_slice((array)($st['errors'] ?? []), -10),
+        'log' => array_slice((array)($st['log'] ?? []), -25),
+    ];
+}
+
+function wooBulkDeleteStep(array $state, int $chunk): array {
+    $cn = loadConnections();
+    $w = is_array($cn['woocommerce'] ?? null) ? $cn['woocommerce'] : [];
+    $directOk = function_exists('wooDirectAvailable') && wooDirectAvailable();
+    $budget = max(1, $chunk);
+    $events = [];
+    $deletedBefore = (int)($state['deleted'] ?? 0);
+    $attempted = 0;
+    if ($directOk && class_exists('WP_Query')) {
+        while ($budget > 0) {
+            $pageSize = (int)min(100, $budget);
+            try {
+                $q = new WP_Query([
+                    'post_type' => 'product', 'post_status' => 'any',
+                    'posts_per_page' => $pageSize, 'fields' => 'ids',
+                    'no_found_rows' => true, 'orderby' => 'ID', 'order' => 'ASC',
+                ]);
+                $ids = array_map('intval', (array)($q->posts ?? []));
+                wp_reset_postdata();
+            } catch (Throwable $e) {
+                $ids = [];
+                $state['errors'][] = ['title' => 'حذف', 'error' => mb_substr($e->getMessage(), 0, 200)];
+                break;
+            }
+            if (!$ids) { $state['done'] = true; break; }
+            foreach ($ids as $id) {
+                $attempted++; $budget--;
+                $state['current'] = '#' . $id;
+                if (function_exists('wp_delete_post') && wp_delete_post($id, true)) {
+                    $state['deleted']++;
+                    $events[] = ['k' => 'del', 't' => '#' . $id];
+                } else {
+                    $state['failed']++;
+                    $state['errors'][] = ['title' => '#' . $id, 'error' => 'حذف ناموفق بود'];
+                }
+            }
+            if (count($ids) < $pageSize) { $state['done'] = true; break; }
+        }
+    } else {
+        $perPage = (int)min(100, $budget);
+        $list = wooBulkRestRequest($w, 'GET', 'products?per_page=' . $perPage . '&status=any&page=1');
+        if (!empty($list['ok']) && is_array($list['body']) && $list['body']) {
+            $ids = [];
+            foreach ($list['body'] as $row) { if (is_array($row) && !empty($row['id'])) $ids[] = (int)$row['id']; }
+            $attempted = count($ids);
+            if ($ids) {
+                $br = wooBulkRestRequest($w, 'POST', 'products/batch', ['delete' => $ids]);
+                if (!empty($br['ok'])) {
+                    $delIds = is_array($br['body']['delete'] ?? null) ? $br['body']['delete'] : [];
+                    $n = $delIds ? count($delIds) : count($ids);
+                    $state['deleted'] += $n;
+                    foreach (array_slice($ids, 0, $n) as $id) $events[] = ['k' => 'del', 't' => '#' . $id];
+                    $state['current'] = '#' . (string)end($ids);
+                    if ($n < count($ids)) $state['failed'] += (count($ids) - $n);
+                } else {
+                    $state['failed'] += count($ids);
+                    $state['errors'][] = ['title' => 'حذف دسته‌ای', 'error' => mb_substr((string)($br['error'] ?? ('http ' . (int)($br['code'] ?? 0))), 0, 200)];
+                }
+            }
+            if (!$ids) $state['done'] = true;
+        } elseif (!empty($list['ok'])) {
+            $state['done'] = true;
+        } else {
+            $state['failed']++;
+            $state['errors'][] = ['title' => 'فهرست محصولات', 'error' => mb_substr((string)($list['error'] ?? 'خطا در دریافت فهرست محصولات'), 0, 200)];
+            $state['done'] = true;
+        }
+    }
+    if ($events) $state['log'] = array_slice(array_merge((array)($state['log'] ?? []), $events), -40);
+    if (count($state['errors']) > 100) $state['errors'] = array_slice($state['errors'], -100);
+    /* توقف اضطراری: دسته‌ای تلاش شد ولی هیچ حذف موفقی نبود (حلقهٔ بی‌نهایت نشود) */
+    if ($attempted > 0 && (int)$state['deleted'] === $deletedBefore && empty($state['done'])) {
+        $state['done'] = true;
+        $state['errors'][] = ['title' => 'حذف', 'error' => 'پیشرفتی در حذف دیده نشد — عملیات متوقف شد'];
+    }
+    if (!empty($state['done'])) { $state['running'] = false; $state['current'] = ''; }
     return $state;
 }
 
@@ -52857,7 +52988,7 @@ if (isset($_GET['woo_bulk_transfer'])) {
     $op = (string)($_POST['op'] ?? $_GET['op'] ?? 'status');
     $lockF = @fopen(WOO_BULK_LOCK_FILE, 'c');
     try {
-        if ($op !== 'status') {
+        if ($op !== 'status' && $op !== 'del_status') {
             $locked = $lockF ? (bool)@flock($lockF, LOCK_EX | LOCK_NB) : false;
             if ($lockF && !$locked) {
                 echo json_encode(['ok' => false, 'busy' => true, 'error' => 'انتقال دیگری در حال اجرا است — چند ثانیه صبر کنید'], JSON_UNESCAPED_UNICODE);
@@ -52871,6 +53002,67 @@ if (isset($_GET['woo_bulk_transfer'])) {
                 wooBulkWriteJson(WOO_BULK_STATE_FILE, $state);
             }
             echo json_encode(wooBulkStateOut($state), JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if ($op === 'del_stop') {
+            $state = wooBulkReadJson(WOO_BULK_DELETE_STATE_FILE, []);
+            if ($state) {
+                $state['stop'] = true; $state['running'] = false; $state['done'] = true; $state['cancelled'] = true;
+                wooBulkWriteJson(WOO_BULK_DELETE_STATE_FILE, $state);
+            }
+            echo json_encode(wooBulkDeleteStateOut($state), JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if ($op === 'del_start') {
+            if ((string)($_POST['ack'] ?? '') !== '1') {
+                echo json_encode(['ok' => false, 'error' => 'حذف همهٔ محصولات نیازمند تأیید صریح است (تیک تأیید در پنل).'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $cn = loadConnections();
+            $w = is_array($cn['woocommerce'] ?? null) ? $cn['woocommerce'] : [];
+            $directOk = function_exists('wooDirectAvailable') && wooDirectAvailable();
+            $apiOk = trim((string)($w['store_url'] ?? '')) !== '' && trim((string)($w['consumer_key'] ?? '')) !== '' && trim((string)($w['consumer_secret'] ?? '')) !== '';
+            if (!$directOk && !$apiOk) {
+                echo json_encode(['ok' => false, 'error' => 'ووکامرس در دسترس نیست: حالت افزونه (WooCommerce لود‌شده در همین وردپرس) فعال نیست و کلیدهای API هم کامل نیستند.'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $total = 0;
+            if ($directOk && function_exists('wp_count_posts')) {
+                try { $counts = wp_count_posts('product'); if (is_array($counts)) $total = (int)array_sum($counts); } catch (Throwable $e) { $total = 0; }
+            }
+            $state = [
+                'running' => true, 'done' => false, 'cancelled' => false, 'stop' => false,
+                'deleted' => 0, 'failed' => 0, 'errors' => [], 'log' => [],
+                'total' => $total, 'current' => '', 'started_at' => time(), 'updated_at' => time(),
+            ];
+            $chunk = max(1, min(500, (int)($_POST['chunk'] ?? 100)));
+            $state = wooBulkDeleteStep($state, $chunk);
+            $state['updated_at'] = time();
+            wooBulkWriteJson(WOO_BULK_DELETE_STATE_FILE, $state);
+            echo json_encode(wooBulkDeleteStateOut($state), JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if ($op === 'del_step') {
+            $state = wooBulkReadJson(WOO_BULK_DELETE_STATE_FILE, []);
+            if (!$state) {
+                echo json_encode(['ok' => false, 'error' => 'حذفی در جریان نیست'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            if (!empty($state['stop']) || !empty($state['done'])) {
+                $state['done'] = true; $state['running'] = false;
+                if (!empty($state['stop'])) $state['cancelled'] = true;
+                echo json_encode(wooBulkDeleteStateOut($state), JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $chunk = max(1, min(500, (int)($_POST['chunk'] ?? 100)));
+            $state = wooBulkDeleteStep($state, $chunk);
+            $state['updated_at'] = time();
+            wooBulkWriteJson(WOO_BULK_DELETE_STATE_FILE, $state);
+            echo json_encode(wooBulkDeleteStateOut($state), JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if ($op === 'del_status') {
+            echo json_encode(wooBulkDeleteStateOut(wooBulkReadJson(WOO_BULK_DELETE_STATE_FILE, [])), JSON_UNESCAPED_UNICODE);
             exit;
         }
         if ($op === 'start') {
@@ -52901,7 +53093,7 @@ if (isset($_GET['woo_bulk_transfer'])) {
                 'only_new' => !isset($_POST['only_new']) || !empty($_POST['only_new']),
                 'force_publish' => !empty($_POST['force_publish']),
                 'p' => 0, 'i' => 0, 'total' => $total,
-                'ok' => 0, 'updated' => 0, 'skip' => 0, 'fail' => 0, 'errors' => [],
+                'ok' => 0, 'updated' => 0, 'skip' => 0, 'fail' => 0, 'errors' => [], 'log' => [], 'current_profile' => '',
                 'current' => '', 'started_at' => time(), 'updated_at' => time(),
                 'via' => [
                     'plugin_mode' => $directOk,
@@ -57967,6 +58159,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.827','نمایش زنده در انتقال یکجا (لاگ/زمان/ETA) + حذف یکجای همهٔ محصولات ووکامرس با تأیید صریح',
+        strpos($selfSrc,"{v:'10." . "827'")!==false
+        &&version_compare(APP_VERSION,'10.827','>='));
     $add('10.826','تنوع‌ها در انتقال یکجای ووکامرس + تیک انتشار مستقیم (ضد ۴۰۴) در پنل افزونه',
         strpos($selfSrc,"{v:'10." . "826'")!==false
         &&version_compare(APP_VERSION,'10.826','>='));
@@ -112595,6 +112790,21 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
 <div class="status" id="wbSS" style="color:#fcd34d"></div>
 <div class="ssum hidden" id="wbSM" style="grid-template-columns:repeat(5,1fr)"><div class="si"><b id="wbO" style="color:#4ade80">۰</b><span>جدید</span></div><div class="si"><b id="wbU" style="color:#facc15">۰</b><span>آپدیت</span></div><div class="si"><b id="wbK" style="color:#fb923c">۰</b><span>رد شده</span></div><div class="si"><b id="wbF" style="color:#f87171">۰</b><span>خطا</span></div><div class="si"><b id="wbT" style="color:#60a5fa">۰</b><span>کل</span></div></div>
 <div id="wbErr" style="font-size:11px;color:#f87171;margin-top:4px;line-height:1.8"></div>
+<div id="wbLog" style="margin-top:6px;max-height:140px;overflow-y:auto;background:#020617;border:1px solid #1e293b;border-radius:6px;padding:6px 8px;font-size:11px;line-height:1.9;display:none"></div>
+</div>
+<div style="margin-top:10px;background:#0f172a;border:1px solid #7f1d1d;border-radius:8px;padding:10px">
+<div style="font-weight:700;font-size:13px;color:#f87171">🗑 حذف یکجای همهٔ محصولات ووکامرس</div>
+<div style="font-size:11px;color:#94a3b8;margin:4px 0 8px;line-height:1.9">⚠️ <b>هشدار:</b> همهٔ محصولات فروشگاه (منتشر و پیش‌نویس، همراه تنوع‌ها و عکس‌ها) برای همیشه حذف می‌شوند. این عمل <b>برگشت‌پذیر نیست</b>؛ سفارش‌ها و مشتری‌ها دست نمی‌خورند. حذف دسته‌ای با پیشرفت زنده انجام می‌شود و هر وقت بخواهید قابل توقف است.</div>
+<label style="display:flex;gap:6px;align-items:center;cursor:pointer;font-size:11px;color:#fecaca"><input type="checkbox" id="wbDelAck" onchange="wooBulkDelAckToggle()"> متوجه شدم — همهٔ محصولات ووکامرس حذف شوند</label>
+<div class="cact" style="margin-top:8px">
+<button class="btn btn-red" id="wbDelBtn" onclick="wooBulkDelStart()" style="flex:1" disabled>🗑 شروع حذف همهٔ محصولات</button>
+<button class="btn btn-red hidden" id="wbDelStopBtn" onclick="wooBulkDelStop()">⏹</button>
+</div>
+<div class="progress hidden" id="wbDelP"><div class="progress-bar" id="wbDelPB" style="background:linear-gradient(90deg,#b91c1c,#ef4444)"></div></div>
+<div class="status" id="wbDelSS" style="color:#fca5a5"></div>
+<div class="ssum hidden" id="wbDelSM" style="grid-template-columns:repeat(3,1fr)"><div class="si"><b id="wbDelD" style="color:#f87171">۰</b><span>حذف‌شده</span></div><div class="si"><b id="wbDelF" style="color:#facc15">۰</b><span>خطا</span></div><div class="si"><b id="wbDelT" style="color:#60a5fa">۰</b><span>کل ابتدا</span></div></div>
+<div id="wbDelLog" style="margin-top:6px;max-height:120px;overflow-y:auto;background:#020617;border:1px solid #1e293b;border-radius:6px;padding:6px 8px;font-size:11px;line-height:1.9;display:none"></div>
+<div id="wbDelErr" style="font-size:11px;color:#f87171;margin-top:4px;line-height:1.8"></div>
 </div>
 
 <div id="wooQueueSection" style="margin-top:10px">
@@ -120208,6 +120418,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.827', t:'📊 پیشرفت زنده در انتقال یکجا + حذف یکجای همهٔ محصولات ووکامرس', items:[
+'انتقال یکجا حالا نمایش زندهٔ کامل دارد: نوار پیشرفت، نام پروفایل و محصول جاری، زمان سپری‌شده و باقی‌ماندهٔ تخمینی، و لاگ زندهٔ رویدادها (جدید/آپدیت/رد/خطا) زیر کارت.',
+'دکمهٔ «حذف یکجای همهٔ محصولات ووکامرس» با تأیید صریح (تیک اطلاع از خطر) اضافه شد: همهٔ محصولات فروشگاه دسته‌ای و با پیشرفت زنده حذف می‌شوند و قابل توقف‌اند؛ سفارش‌ها و مشتری‌ها دست نمی‌خورند.',
+]},
   {v:'10.826', t:'🎨 تنوع‌ها هم در انتقال یکجا می‌آیند + تیک انتشار (جلوگیری از ۴۰۴)', items:[
 'انتقال یکجای محصولات ذخیره‌شده حالا تنوع‌ها را هم منتقل می‌کند: محصول متغیر با ویژگی‌های والد ساخته می‌شود و تنوع‌ها (قیمت و موجودی هر ترکیب) به‌صورت دسته‌ای همگام می‌شوند؛ در حالت افزونه از REST داخلی وردپرس و بدون HTTP خارجی.',
 'تیک «انتشار مستقیم محصولات (publish)» به کارت انتقال یکجا اضافه شد: با آن محصولات منتشر می‌شوند و در سایت برای بازدیدکننده ۴۰۴ نمی‌دهند؛ بدون تیک، وضعیت پیش‌فرض تنظیمات ووکامرس اعمال می‌شود.',
@@ -137840,6 +138054,20 @@ function pollWooProgress(){
 /* v10.825: انتقال یکجای محصولات ذخیره‌شده به ووکامرس (دسته‌ای، با کرسر سرور) */
 let wooBulkTimer=null;
 function wooBulkEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function wooBulkRenderLog(elId,log){
+  const el=$(elId);if(!el)return;
+  const items=Array.isArray(log)?log:[];
+  if(!items.length){el.style.display='none';return;}
+  el.style.display='block';
+  const icon={ok:'✅',upd:'🔄',skip:'⏭️',fail:'❌',del:'🗑️'};
+  el.innerHTML=items.map(e=>'<div>'+(icon[e.k]||'•')+' '+wooBulkEsc(e.t||'')+'</div>').join('');
+  el.scrollTop=el.scrollHeight;
+}
+function wooBulkFmtDur(sec){
+  sec=Math.max(0,parseInt(sec)||0);
+  const m=Math.floor(sec/60),s=sec%60;
+  return m>0?(toFa(m)+'دقیقه '+toFa(s)+'ثانیه'):(toFa(s)+' ثانیه');
+}
 function wooBulkRender(d){
   if(!d)return;
   if(d.ok===false){if(d.error)$('wbSS').textContent='❌ '+d.error;return;}
@@ -137850,11 +138078,15 @@ function wooBulkRender(d){
   $('wbO').textContent=toFa(d.sent||0);$('wbU').textContent=toFa(d.updated||0);
   $('wbK').textContent=toFa(d.skipped||0);$('wbF').textContent=toFa(d.failed||0);$('wbT').textContent=toFa(total);
   let txt=toFa(processed)+'/'+toFa(total)+' ('+toFa(d.pct||0)+'٪)';
+  if(d.profiles_total>0)txt+=' · پروفایل '+toFa(Math.min((d.profile_idx||0)+1,d.profiles_total))+'/'+toFa(d.profiles_total)+(d.current_profile?' ('+d.current_profile+')':'');
   if(d.current)txt+=' · '+d.current;
+  if(d.elapsed_sec>0)txt+=' | ⏱ '+wooBulkFmtDur(d.elapsed_sec);
+  if(!d.done&&d.eta_sec>0)txt+=' | ~'+wooBulkFmtDur(d.eta_sec)+' مانده';
   $('wbSS').textContent=txt;
   if(d.via&&d.via.plugin_mode)$('wbMode').textContent='⚡ حالت افزونه: مستقیم، بدون API';
   else if(d.via&&d.via.order&&d.via.order.length)$('wbMode').textContent='مسیر ارسال: '+d.via.order.join(' ← ');
   $('wbErr').innerHTML=(d.errors||[]).map(e=>'❌ '+wooBulkEsc(e.title)+' — '+wooBulkEsc(e.error)).join('<br>');
+  wooBulkRenderLog('wbLog',d.log);
   const running=!d.done;
   $('wbStartBtn').classList.toggle('hidden',running);
   $('wbStopBtn').classList.toggle('hidden',!running);
@@ -137864,6 +138096,7 @@ function wooBulkRender(d){
     showToast(d.cancelled?'⏹ انتقال یکجا متوقف شد':'✓ انتقال یکجا: '+toFa(d.sent||0)+' جدید، '+toFa(d.updated||0)+' آپدیت'+(d.failed?'، '+toFa(d.failed)+' خطا':''));
   }
 }
+
 function wooBulkPost(op,extra){
   const fd=new FormData();fd.append('op',op);
   Object.keys(extra||{}).forEach(k=>fd.append(k,String(extra[k])));
@@ -137885,7 +138118,7 @@ function wooBulkLoop(){
       wooBulkRender(d);
       if(d&&d.ok!==false&&!d.done)wooBulkLoop();
     }).catch(()=>{wooBulkTimer=setTimeout(wooBulkLoop,2000);});
-  },300);
+  },120);
 }
 function wooBulkStop(){
   wooBulkPost('stop',{}).then(d=>{wooBulkRender(d);}).catch(()=>{});
@@ -137895,6 +138128,60 @@ function wooBulkResumeCheck(){
     if(!d||d.ok===false)return;
     if(d.running||(!d.done&&(d.total||0)>0)){wooBulkRender(d);wooBulkLoop();}
     else if(d.done&&(d.total||0)>0){wooBulkRender(d);}
+  }).catch(()=>{});
+}
+/* v10.827: حذف یکجای همهٔ محصولات ووکامرس (نمایش زنده + تأیید صریح) */
+function wooBulkDelAckToggle(){
+  $('wbDelBtn').disabled=!$('wbDelAck').checked;
+}
+function wooBulkDelRender(d){
+  if(!d)return;
+  if(d.ok===false){if(d.error)$('wbDelSS').textContent='❌ '+d.error;return;}
+  const total=d.total||0,processed=d.processed||0;
+  $('wbDelP').classList.remove('hidden');
+  $('wbDelPB').style.width=total>0?(d.pct||0)+'%':'100%';
+  $('wbDelSM').classList.remove('hidden');
+  $('wbDelD').textContent=toFa(d.deleted||0);$('wbDelF').textContent=toFa(d.failed||0);$('wbDelT').textContent=toFa(total);
+  let txt='🗑 حذف‌شده: '+toFa(d.deleted||0)+(total>0?' از '+toFa(total):'')+' ('+toFa(d.pct||0)+'٪)';
+  if(d.current)txt+=' · '+d.current;
+  if(d.elapsed_sec>0)txt+=' | ⏱ '+wooBulkFmtDur(d.elapsed_sec);
+  if(!d.done&&d.eta_sec>0)txt+=' | ~'+wooBulkFmtDur(d.eta_sec)+' مانده';
+  $('wbDelSS').textContent=txt;
+  $('wbDelErr').innerHTML=(d.errors||[]).map(e=>'❌ '+wooBulkEsc(e.title)+' — '+wooBulkEsc(e.error)).join('<br>');
+  wooBulkRenderLog('wbDelLog',d.log);
+  const running=!d.done;
+  $('wbDelBtn').classList.toggle('hidden',running);
+  $('wbDelStopBtn').classList.toggle('hidden',!running);
+  if(d.done){
+    $('wbDelSS').textContent=(d.cancelled?'⏹ حذف متوقف شد':'✓ حذف پایان یافت')+' · '+toFa(d.deleted||0)+' حذف شد | '+toFa(d.failed||0)+' خطا';
+    showToast(d.cancelled?'⏹ حذف متوقف شد':'✓ حذف همهٔ محصولات پایان یافت: '+toFa(d.deleted||0)+' حذف شد');
+  }
+}
+function wooBulkDelStart(){
+  if(!$('wbDelAck').checked){showToast('ابتدا تیک تأیید حذف را بزنید',1);return;}
+  $('wbDelErr').innerHTML='';
+  wooBulkPost('del_start',{ack:'1',chunk:'100'})
+    .then(d=>{wooBulkDelRender(d);if(d&&d.ok!==false&&!d.done)wooBulkDelLoop();})
+    .catch(()=>showToast('خطا شبکه',1));
+}
+let wooBulkDelTimer=null;
+function wooBulkDelLoop(){
+  clearTimeout(wooBulkDelTimer);
+  wooBulkDelTimer=setTimeout(()=>{
+    wooBulkPost('del_step',{chunk:'100'}).then(d=>{
+      wooBulkDelRender(d);
+      if(d&&d.ok!==false&&!d.done)wooBulkDelLoop();
+    }).catch(()=>{wooBulkDelTimer=setTimeout(wooBulkDelLoop,2000);});
+  },120);
+}
+function wooBulkDelStop(){
+  wooBulkPost('del_stop',{}).then(d=>{wooBulkDelRender(d);}).catch(()=>{});
+}
+function wooBulkDelResumeCheck(){
+  wooBulkPost('del_status',{}).then(d=>{
+    if(!d||d.ok===false)return;
+    if(d.running||(!d.done&&((d.total||0)>0||(d.deleted||0)>0))){wooBulkDelRender(d);wooBulkDelLoop();}
+    else if(d.done&&((d.deleted||0)>0||(d.failed||0)>0)){wooBulkDelRender(d);}
   }).catch(()=>{});
 }
 function wooStop(){
@@ -138531,6 +138818,7 @@ s4WhenAppReady(()=>s4RegisterShellWorker(),1200);
 s4WhenAppReady(()=>{try{restoreLastProfile();}catch(e){}},180);
 s4WhenAppReady(()=>checkWooProgress(),900);
 s4WhenAppReady(()=>wooBulkResumeCheck(),1200);
+s4WhenAppReady(()=>wooBulkDelResumeCheck(),1400);
 s4AppReadyCheck(0);
 // v7.48: Offline category matching — apply autoMatchBslCategory to all products
 function offlineCatMatch(){

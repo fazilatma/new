@@ -66,8 +66,8 @@ test('v10.826 publish tick: anti-404 control in the panel (bulk card + settings 
 });
 
 test('v10.826 pins: version bump + changelogs', () => {
-  assert.match(php, /const APP_VERSION = '10\.826';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.826'/);
+  assert.match(php, /const APP_VERSION = '10\.827';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.827'/);
   assert.ok(php.includes("$add('10.826'"), 'php self-audit has the 10.826 entry');
   assert.ok(php.includes("{v:'10.826'"), 'php UI changelog has the 10.826 entry');
   assert.ok(ui.includes("{v:'10.826'"), 'node UI changelog has the 10.826 entry');
