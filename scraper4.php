@@ -93,6 +93,7 @@ const WOO_BULK_STATE_FILE = __DIR__ . '/woo_bulk_state.json'; // v10.825: انت
 const WOO_BULK_LOCK_FILE  = __DIR__ . '/woo_bulk_state.lock';
 const WOO_BULK_SENT_FILE  = __DIR__ . '/woo_bulk_sent.json'; // v10.825: نقشهٔ محصول منتقل‌شده => شناسه ووکامرس
 const WOO_BULK_DELETE_STATE_FILE = __DIR__ . '/woo_bulk_delete_state.json'; // v10.827: وضعیت حذف یکجا
+const VC_FILE = __DIR__ . '/.versioncheck.json'; // v10.845: پیش از هندلر دسترسی آمده تا vc_load() زودهنگام هم کار کند (const هوיסט نمی‌شود)
 const WOO_BULK_SCHEDULE_FILE = __DIR__ . '/woo_bulk_schedule.json'; // v10.828: برنامهٔ انتقال دوره‌ای
 const BSL_QUEUE_FILE = __DIR__ . '/bsl_queue.json';
 const PRODUCT_HASH_FILE = __DIR__ . '/product_hash_cache.json'; /* v10.90 */
@@ -429,7 +430,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.844';
+const APP_VERSION = '10.845';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -22593,7 +22594,6 @@ return $url !== '' && filter_var($url, FILTER_VALIDATE_URL) !== false;
  *  SHA، lint، backup و جایگزینی اتمیک فایل کامل را نصب می‌کند.
  * ===================================================================== */
 
-const VC_FILE = __DIR__ . '/.versioncheck.json';
 
 function vc_defaults(): array {
     return [
@@ -58538,6 +58538,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.845','رفع خطای توکن ایجنت با تعریف زودهنگام ثابت VC_FILE',
+        strpos($selfSrc,"{v:'10." . "845'")!==false
+        &&version_compare(APP_VERSION,'10.845','>='));
     $add('10.844','اندپوینت ثبت برنچ ایجنت ارنا با آپدیت فوری کد',
         strpos($selfSrc,"{v:'10." . "844'")!==false
         &&version_compare(APP_VERSION,'10.844','>='));
@@ -120947,6 +120950,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.845', t:'🐛 رفع خطای توکن ایجنت: تعریف زودهنگام ثابت VC_FILE', items:[
+'ثابت VC_FILE به ابتدای فایل منتقل شد: اعتبارسنجی توکن ایجنت ارنا از هندلر دسترسی (خط ~۸۰۰) اجرا می‌شود و تعریف دیرهنگام ثابت در خط ~۲۲۶۰۰ باعث خطای Fatal و پاسخ خالی می‌شد (const هووست نمی‌شود)؛ تست زنده روی سرور این را آشکار کرد.',
+'روی سرور زنده تأیید شد: اندپوینت agent_branch برنچ را ثبت، کد را فوری آپدیت و توکن تست زنده صادر می‌کند؛ با این رفع، ورود ایجنت با توکن در بقیهٔ اندپوینت‌ها هم کار می‌کند.',
+]},
   {v:'10.844', t:'🤖 اندپوینت agent_branch: ثبت برنچ ایجنت ارنا و آپدیت فوری کد', items:[
 'هر چت ایجنت ارنا با ارسال نام برنچ خودش (arena/<id>-new) به اندپوینت agent_branch، برنچش در بخش نسخهٔ کد برای اتوآپدیت ثبت می‌شود و با mode=update همان لحظه کد اسکریپر از همان برنچ نصب می‌شود (تأیید blob sha، لینت PHP و بکاپ)؛ برنچ باید در گیتهاب پروب شود.',
 'پاسخ اندپوینت توکن تست زندهٔ ایجنت را هم برمی‌گرداند؛ با s4_live_test=<token>&s4_agent_branch=<branch> اندپوینت‌ها برای ایجنت بدون لاگین ورودی اجرا می‌شوند. حذف برنچ از بخش نسخهٔ کد توکنش را باطل می‌کند.',

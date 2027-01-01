@@ -1,4 +1,4 @@
-// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.844).
+// scraper4-node — Node.js port of the legacy scraper4.php admin app (v10.845).
 //
 // What this server does today (see MIGRATION.md for the full status):
 //   * serves the UI with HTML/CSS/JS preserved verbatim from the PHP
@@ -90,7 +90,7 @@ import {
 } from './src/initialHandlers.mjs';
 import { BodyTooLargeError, DEFAULT_BODY_LIMIT, parseBodyBuffer, readBody } from './src/httpBody.mjs';
 
-export const LEGACY_VERSION = '10.844';
+export const LEGACY_VERSION = '10.845';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 
 // ------------------------------------------------------------ v10.804

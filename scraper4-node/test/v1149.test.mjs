@@ -111,8 +111,20 @@ test('v10.844 s4LiveTestUser: static token first, agent token fallback, syntheti
   assert.ok(u.includes("'agent_branch'=>$ab"), 'branch recorded on the synthetic user');
 });
 
+test('v10.845 VC_FILE const executes before the access handler (agent-token fatal)', () => {
+  // Live finding: s4LiveTestUser()->s4AgentBranchTokenValid()->vc_load()
+  // runs from s4AccessHandle() (~line 800) but VC_FILE was defined at
+  // ~line 22600; PHP does not hoist top-level consts, so the request
+  // died with an empty 500. The const must be defined exactly once,
+  // before the s4AccessHandle(); execution line.
+  const constAt = php.indexOf("const VC_FILE = __DIR__ . '/.versioncheck.json';");
+  const handleAt = php.indexOf('s4AccessHandle();');
+  assert.ok(constAt > 0 && handleAt > constAt, 'VC_FILE defined before the early vc_load() callers execute');
+  assert.equal(php.indexOf("const VC_FILE ="), php.lastIndexOf("const VC_FILE ="), 'VC_FILE defined exactly once');
+});
+
 test('v10.844 pins: scraper 10.844, plugin still 13.3.55', () => {
-  assert.match(php, /const APP_VERSION = '10\.844';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.844'/);
+  assert.match(php, /const APP_VERSION = '10\.845';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.845'/);
   assert.ok(plugin.includes("$amphp_plugin_version = '13.3.55';"), 'plugin version unchanged');
 });
