@@ -48,7 +48,7 @@ test('v10.852 unset send_parallel_n defaults to 8 in both resolution points', ()
 });
 
 test('v10.852 version + changelog entries present', () => {
-  assert.ok(php.includes("const APP_VERSION = '10.852';"), 'php version bumped');
-  assert.ok(php.includes("{v:'10.852'"), 'php changelog entry');
-  assert.ok(index.includes("{v:'10.852'"), 'node changelog entry');
+  assert.ok(php.includes("const APP_VERSION = '10.853';"), 'php version bumped');
+  assert.ok(php.includes("{v:'10.853'"), 'php changelog entry');
+  assert.ok(index.includes("{v:'10.853'"), 'node changelog entry');
 });

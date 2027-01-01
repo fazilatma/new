@@ -430,7 +430,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.852';
+const APP_VERSION = '10.853';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -13480,6 +13480,33 @@ function bslAdaptiveWait(string $kind,bool $skipStop=false): bool {
     }
     return !bslProductDeadlineExceeded();
 }
+/** Global per-kind request-start pacing. Basalam's 429 ceiling behaves
+ * rate-based (per second), so spreading starts across ALL lane workers via
+ * one shared slot sequence prevents the burst-429 -> cooldown-idle cycle.
+ * The slot is claimed under the adaptive-state flock and slept outside it. */
+function bslAdaptivePaceInterval(string $kind): float {
+    $map = ['read' => 0.25, 'write' => 0.20, 'photo' => 0.20];
+    return $map[$kind] ?? 0.25;
+}
+function bslAdaptivePace(string $kind, bool $skipStop = false): bool {
+    $interval = bslAdaptivePaceInterval($kind);
+    $slot = 0.0;
+    bslAdaptiveStateMutate(static function (array $st) use ($kind, $interval, &$slot): array {
+        $now = microtime(true);
+        $next = is_array($st['pace_next'] ?? null) ? (float)($st['pace_next'][$kind] ?? 0) : 0.0;
+        $slot = max($now, $next);
+        if (!is_array($st['pace_next'] ?? null)) $st['pace_next'] = [];
+        $st['pace_next'][$kind] = $slot + $interval;
+        return $st;
+    });
+    while (($left = $slot - microtime(true)) > 0) {
+        if (bslProductDeadlineExceeded()) return false;
+        if (!$skipStop && bslStopRequestedForQueue()) return false;
+        bslLongOperationHeartbeat('adaptive_pace');
+        usleep((int)(min(0.05, $left) * 1000000));
+    }
+    return !bslProductDeadlineExceeded();
+}
 function bslAdaptiveObserve(string $kind,array $responses,int $ceiling=8): array {
     $ceiling=max(1,min(8,$ceiling));$codes=[];$retryAfter=0;
     foreach($responses as $r){if(!is_array($r))continue;$codes[]=(int)($r['code']??0);$retryAfter=max($retryAfter,(int)($r['retry_after']??0));}
@@ -13675,6 +13702,7 @@ function bslReqMulti(array $jobs, int $concurrency = 4, bool $skipStop = false):
         while ($cursor < $totalKeys && count($active) < $windowLimit && bslAdaptiveCooldownLeft($__multiKind) <= 0) {
             if (!$skipStop && bslStopRequestedForQueue()) { $__stoppedNow = true; break; }
             if (bslProductDeadlineExceeded()) { $__deadlineHit = true; break; }
+            if (!bslAdaptivePace($__multiKind, $skipStop)) { $__deadlineHit = bslProductDeadlineExceeded(); $__stoppedNow = !$__deadlineHit; break; }
             $kk  = $keys[$cursor++];
             $j   = $jobs[$kk];
             $tk  = (string)($j['tk'] ?? '');
@@ -14109,6 +14137,7 @@ if(!$skipStop&&bslStopRequestedForQueue()){
 return $traceReturn(['ok'=>false,'code'=>0,'error'=>'stopped','body'=>null,'raw'=>'']);
 }
 if(empty($GLOBALS['_bslAdaptiveBypassWait'])&&!bslAdaptiveWait($__adaptiveKind,$skipStop))return $traceReturn(bslProductDeadlineExceeded()?bslProductTimeoutResult():['ok'=>false,'code'=>0,'error'=>'stopped','body'=>null,'raw'=>'']);
+if(!bslAdaptivePace($__adaptiveKind,$skipStop))return $traceReturn(bslProductDeadlineExceeded()?bslProductTimeoutResult():['ok'=>false,'code'=>0,'error'=>'stopped','body'=>null,'raw'=>'']);
 $r=bslReqMode($url,$tk,$m,$d,$mp,$net,$mode);
 bslAdaptiveObserve($__adaptiveKind,[$r],8);
 if(bslProductDeadlineExceeded())return $traceReturn(bslProductTimeoutResult());
@@ -58840,6 +58869,13 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.853','فاصله‌گذاری سراسری شروع درخواست‌های باسلام (پیسینگ) برای حذف چرخهٔ ۴۲۹ و مکث تطبیقی',
+        strpos($selfSrc,"{v:'10." . "853'")!==false
+        && strpos($selfSrc,'function bslAdaptivePace(string $kind')!==false
+        && strpos($selfSrc,'pace_next')!==false
+        && strpos($selfSrc,"bslAdaptivePace($__multiKind, $skipStop)")!==false
+        && strpos($selfSrc,"bslAdaptivePace($__adaptiveKind,$skipStop)")!==false
+        &&version_compare(APP_VERSION,'10.853','>='));
     $add('10.852','افزایش سرعت ارسال باسلام در لین‌های ۱، ۲ و ۴ (کول‌داون کوتاه‌تر و بودجهٔ موازی پیش‌فرض بیشتر)',
         strpos($selfSrc,"{v:'10." . "852'")!==false
         && strpos($selfSrc,'min(30,2*(2**min(4,$streak-1)))')!==false
@@ -121382,6 +121418,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.853', t:'⏱ فاصله‌گذاری شروع درخواست‌های باسلام (پیسینگ سراسری)', items:[
+'در تست زنده مشخص شد سقف محدودیت باسلام نرخ‌محور است: حتی با هم‌زمانی آموخته‌شدهٔ ۲ هم درخواست‌های پشت‌سرهم ۴۲۹ می‌گرفتند و ورکرها بخش بزرگی از زمان را در «مکث تطبیقی» می‌گذراندند. حالا شروع هر درخواست باسلام (خواندن/نوشتن/عکس) از یک دنبالهٔ مشترک بین همهٔ لین‌ها فاصله می‌گیرد (خواندن هر ۲۵۰ میلی‌ثانیه، نوشتن و عکس هر ۲۰۰ میلی‌ثانیه) تا نرخ تجمیعی زیر سقف باسلام بماند؛ محدودکنندهٔ تطبیقی هم‌زمانی و کول‌داون‌ها مثل قبل به‌عنوان سپر ایمنی باقی می‌مانند.',
+'این فاصله‌گذاری فقط شروع درخواست‌ها را پخش می‌کند و پاسخ‌های کند را کندتر نمی‌کند؛ در ازای آن چرخهٔ «۴۲۹ ← مکث طولانی» تقریباً حذف می‌شود و زمان مردهٔ ورکرها به ارسال واقعی تبدیل می‌شود. توقف کاربر و مهلت هر محصول همچنان در حین انتظار رعایت می‌شوند.',
+]},
   {v:'10.852', t:'⚡ افزایش سرعت ارسال باسلام در لین‌های ۱، ۲ و ۴', items:[
 'بعد از هر محدودیت نرخ (۴۲۹) باسلام، اگر باسلام مهلت مشخصی نمی‌داد، ورکرها تا ۱۲۰ ثانیه در «مکث تطبیقی» می‌خوابیدند و بخش بزرگی از زمان بیکار می‌ماند؛ سقف این مکث مصنوعی به ۳۰ ثانیه کاهش یافت (مهلت واقعی Retry-After باسلام همچنان رعایت می‌شود) و بازگشت سقف هم‌زمانی آموخته‌شده بعد از چند موفقیت پیاپی سریع‌تر شد.',
 'سقف پیش‌فرض هم‌زمانی ارسال وقتی در تنظیمات مقداری ثبت نشده بود ۴ بود؛ به ۸ افزایش یافت. تنظیم دستی کاربر همیشه بر هر دو مقدار اولویت دارد و محدودکنندهٔ تطبیقی همچنان هم‌زمانی واقعی هر نوع درخواست را بر اساس پاسخ باسلام کنترل می‌کند، پس این تغییر از سقف باسلام عبور نمی‌کند و فقط سقف مصنوعی ۴ را برمی‌دارد.',
