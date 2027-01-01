@@ -523,7 +523,7 @@ export class DataStore {
       done: true,
       at: Math.floor(Date.now() / 1000),
       migrated: prevMigrated + migrated,
-      scanned: 'v10.833',
+      scanned: 'v10.834',
     }).catch(() => {});
     return { migrated, stamped, skipped: false };
   }

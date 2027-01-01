@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.49
+ * Version: 13.3.50
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -7821,7 +7821,7 @@ class Scraper_Auto_Shop_Plugin {
 					'carts' => 0,
 				);
 			}
-			if ( 'product_view' === $event_type ) {
+			if ( 'product_view' === $event_type || ( 'site_visit' === $event_type && 'product' === ( $meta['visit_page_type'] ?? '' ) ) ) { // v13.3.50
 				$data['top_products'][ $pid ]['views']++;
 			} elseif ( 'add_to_cart' === $event_type ) {
 				$data['top_products'][ $pid ]['carts']++;
@@ -7890,6 +7890,34 @@ class Scraper_Auto_Shop_Plugin {
 		$ref = strtolower( trim( (string) ( $meta['visit_referrer_host'] ?? '' ) ) );
 		if ( strlen( $ref ) > 253 || ! preg_match( '/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/D', $ref ) || strpos( $ref, '..' ) !== false || filter_var( $ref, FILTER_VALIDATE_IP ) ) $ref = '';
 		$home_host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
+		/* v13.3.50: بازدید صفحهٔ محصول ووکامرس (قالب بومی) با visit_source=woo_native مشخص می‌شود؛
+		   نام/قیمت/لینک محصول وقتی شناسه هست از خود ووکامرس دوباره خوانده می‌شود تا بدنهٔ مرورگر نتواند اعلان را جعل کند. */
+		$woo_native_product = ( 'product' === $type && 'woo_native' === trim( (string) ( $meta['visit_source'] ?? '' ) ) );
+		if ( $woo_native_product ) $page = 'صفحه محصول ووکامرس';
+		$product_title = self::order_notice_text( $meta['product_title'] ?? '', 200 );
+		$product_price = floatval( $meta['price'] ?? 0 );
+		$product_url = '';
+		$raw_purl = trim( (string) ( $meta['visit_product_url'] ?? '' ) );
+		if ( $raw_purl !== '' && strlen( $raw_purl ) <= 1000 ) {
+			$phost = strtolower( (string) wp_parse_url( $raw_purl, PHP_URL_HOST ) );
+			if ( $phost !== '' && $phost === $home_host ) {
+				$tok = strtok( esc_url_raw( $raw_purl ), '?#' );
+				$product_url = ( $tok === false ) ? '' : $tok;
+			}
+		}
+		$pid = intval( $meta['product_id'] ?? 0 );
+		if ( $pid > 0 && function_exists( 'wc_get_product' ) ) {
+			try {
+				$wprod = wc_get_product( $pid );
+				if ( is_object( $wprod ) ) {
+					if ( method_exists( $wprod, 'get_name' ) ) { $wt = (string) $wprod->get_name(); if ( $wt !== '' ) $product_title = self::order_notice_text( $wt, 200 ); }
+					$wp = method_exists( $wprod, 'get_price' ) ? $wprod->get_price() : '';
+					if ( ( $wp === '' || $wp === null ) && method_exists( $wprod, 'get_regular_price' ) ) $wp = $wprod->get_regular_price();
+					if ( is_numeric( $wp ) ) $product_price = floatval( $wp );
+					if ( method_exists( $wprod, 'get_permalink' ) ) { $wu = (string) $wprod->get_permalink(); if ( $wu !== '' ) { $tok = strtok( esc_url_raw( $wu ), '?#' ); $product_url = ( $tok === false ) ? '' : $tok; } }
+				}
+			} catch ( \Throwable $e ) {}
+		}
 		if ( $ref !== '' && $ref === $home_host ) $ref = 'صفحه دیگری از همین سایت';
 		$lang = trim( (string) ( $meta['visit_language'] ?? '' ) );
 		if ( ! preg_match( '/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/D', $lang ) ) $lang = '';
@@ -7897,6 +7925,8 @@ class Scraper_Auto_Shop_Plugin {
 		$screen_key = (string) ( $meta['visit_screen'] ?? '' );
 		return array( 'device' => $device, 'os' => $os, 'browser' => $browser, 'ip_address' => $ip_address, 'page' => $page,
 			'referrer' => $ref, 'language' => $lang, 'screen' => $screen[$screen_key] ?? '',
+			'woo_native_product' => $woo_native_product, 'product_title' => $product_title,
+			'product_price' => $product_price, 'product_url' => $product_url,
 			'account' => function_exists( 'is_user_logged_in' ) && is_user_logged_in() ? 'وارد حساب شده' : 'مهمان / ناشناس' );
 	}
 
@@ -7912,12 +7942,41 @@ class Scraper_Auto_Shop_Plugin {
 		return true;
 	}
 
-	/** Non-storefront WordPress pages: no query string, referrer path, or persistent visitor ID. */
+	/** Non-storefront WordPress pages: no query string, referrer path, or persistent visitor ID.
+	 * v13.3.50: on a native WooCommerce product page the server reads the product (id/title/price/link)
+	 * and the beacon reports it with visit_source=woo_native, so the visit notice names the product
+	 * and says it came from the WooCommerce product page — like a React storefront product view. */
 	public static function print_native_visit_tracker() {
 		$settings = self::get_settings();
 		if ( empty( $settings['notif_event_site_visit'] ) || is_admin() ) return;
 		$ajax_url = wp_json_encode( admin_url( 'admin-ajax.php' ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
-		echo '<script id="amphp-native-visit-tracker">(function(){try{if((window.AMPHP_STOREFRONT&&document.getElementById("amphp-storefront-root"))||window.__amphpVisitTracked)return;window.__amphpVisitTracked=true;var f=new FormData(),u=new URL(location.href),r="";try{r=document.referrer?new URL(document.referrer).hostname:""}catch(e){}f.append("action","scraper_track_event");f.append("event_type","site_visit");f.append("visit_page_type",u.searchParams.has("product")||/\\/product\\//i.test(u.pathname)?"product":(u.pathname==="/"?"home":"other"));f.append("visit_referrer_host",r);f.append("visit_language",navigator.language||"");f.append("visit_screen",innerWidth<=600?"small":innerWidth<=1024?"medium":"large");fetch(' . $ajax_url . ',{method:"POST",body:f,credentials:"same-origin",keepalive:true}).catch(function(){})}catch(e){}})();</script>';
+		$native_product = null;
+		try {
+			if ( function_exists( 'is_product' ) && is_product() ) {
+				$product = null;
+				if ( function_exists( 'wc_get_product' ) ) {
+					$oid = function_exists( 'get_queried_object_id' ) ? intval( get_queried_object_id() ) : 0;
+					if ( $oid > 0 ) $product = wc_get_product( $oid );
+				}
+				if ( ! is_object( $product ) && isset( $GLOBALS['product'] ) && is_object( $GLOBALS['product'] ) ) $product = $GLOBALS['product'];
+				if ( is_object( $product ) && method_exists( $product, 'get_id' ) ) {
+					$p_title = method_exists( $product, 'get_name' ) ? (string) $product->get_name() : '';
+					$p_price = method_exists( $product, 'get_price' ) ? $product->get_price() : '';
+					if ( ( $p_price === '' || $p_price === null ) && method_exists( $product, 'get_regular_price' ) ) $p_price = $product->get_regular_price();
+					$p_url = method_exists( $product, 'get_permalink' ) ? (string) $product->get_permalink() : '';
+					if ( $p_title !== '' || $p_url !== '' ) {
+						$native_product = array(
+							'id'    => intval( $product->get_id() ),
+							'title' => wp_strip_all_tags( $p_title ),
+							'price' => is_numeric( $p_price ) ? floatval( $p_price ) : 0,
+							'url'   => $p_url,
+						);
+					}
+				}
+			}
+		} catch ( \Throwable $e ) { $native_product = null; }
+		$product_json = wp_json_encode( $native_product, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
+		echo '<script id="amphp-native-visit-tracker">(function(){var P=' . $product_json . ';try{if((window.AMPHP_STOREFRONT&&document.getElementById("amphp-storefront-root"))||window.__amphpVisitTracked)return;window.__amphpVisitTracked=true;var f=new FormData(),u=new URL(location.href),r="";try{r=document.referrer?new URL(document.referrer).hostname:""}catch(e){}f.append("action","scraper_track_event");f.append("event_type","site_visit");f.append("visit_page_type",P?"product":(u.searchParams.has("product")||/\\/product\\//i.test(u.pathname)?"product":(u.pathname==="/"?"home":"other")));if(P){f.append("visit_source","woo_native");f.append("product_id",P.id||"");f.append("product_title",P.title||"");f.append("price",P.price||0);f.append("visit_product_url",P.url||"")}f.append("visit_referrer_host",r);f.append("visit_language",navigator.language||"");f.append("visit_screen",innerWidth<=600?"small":innerWidth<=1024?"medium":"large");fetch(' . $ajax_url . ',{method:"POST",body:f,credentials:"same-origin",keepalive:true}).catch(function(){})}catch(e){}})();</script>';
 	}
 
 	/**
@@ -7950,7 +8009,14 @@ class Scraper_Auto_Shop_Plugin {
 				if ( ! self::visitor_notice_allowed() ) return;
 				$info = self::visitor_notice_details( $meta );
 				$visit_time = function_exists( 'wp_date' ) ? wp_date( 'Y/m/d H:i:s' ) : date( 'Y/m/d H:i:s' );
-				$msg = "🌐 [{$shop_name}] بازدید از سایت\n⏰ زمان سایت: {$visit_time}\n📄 نوع صفحه: {$info['page']}\n👤 وضعیت حساب: {$info['account']}\n📱 نوع دستگاه: {$info['device']}\n💻 سیستم‌عامل: {$info['os']}\n🌐 مرورگر: {$info['browser']}";
+				/* v13.3.50: a native WooCommerce product-page visit is announced like a React storefront
+				   product view (product name/price/link) but labelled as the WooCommerce product page. */
+				$woo_native = ! empty( $info['woo_native_product'] );
+				$msg = ( $woo_native ? "🛍️ [{$shop_name}] بازدید از صفحه محصول ووکامرس" : "🌐 [{$shop_name}] بازدید از سایت" ) . "\n⏰ زمان سایت: {$visit_time}";
+				if ( ! empty( $info['product_title'] ) ) $msg .= "\n📦 کالا: {$info['product_title']}";
+				if ( ! empty( $info['product_price'] ) ) $msg .= "\n💰 قیمت: " . self::format_price( $info['product_price'] );
+				if ( ! empty( $info['product_url'] ) ) $msg .= "\n🔗 " . ( $woo_native ? 'لینک محصول ووکامرس' : 'لینک محصول' ) . ": {$info['product_url']}";
+				$msg .= "\n📄 نوع صفحه: {$info['page']}\n👤 وضعیت حساب: {$info['account']}\n📱 نوع دستگاه: {$info['device']}\n💻 سیستم‌عامل: {$info['os']}\n🌐 مرورگر: {$info['browser']}";
 				if ( $info['screen'] !== '' ) $msg .= "\n📐 اندازه تقریبی صفحه: {$info['screen']}";
 				if ( $info['language'] !== '' ) $msg .= "\n🗣 زبان مرورگر: {$info['language']}";
 				$msg .= "\n↪️ دامنه ارجاع: " . ( $info['referrer'] !== '' ? $info['referrer'] : 'نامشخص' );
@@ -8037,6 +8103,8 @@ class Scraper_Auto_Shop_Plugin {
 			'visit_referrer_host' => sanitize_text_field( $_POST['visit_referrer_host'] ?? '' ),
 			'visit_language' => sanitize_text_field( $_POST['visit_language'] ?? '' ),
 			'visit_screen' => sanitize_text_field( $_POST['visit_screen'] ?? '' ),
+			'visit_source' => sanitize_text_field( $_POST['visit_source'] ?? '' ),
+			'visit_product_url' => esc_url_raw( (string) ( $_POST['visit_product_url'] ?? '' ) ),
 		);
 
 		self::record_analytics_event( $event_type, $meta );
@@ -13690,7 +13758,7 @@ public static function get_embedded_storefront_assets() {
 		$woo_direct_ready = $woo_has_wc && $woo_enabled && in_array( $woo_sync_mode, array( 'direct', 'auto' ), true );
 		$scraper_direct_url = plugins_url( 'scraper4.php', __FILE__ );
 		/* v13.3.46: نسخهٔ افزونه از هدر همین فایل خوانده و در پنل نوشته می‌شود (نشان قبلی v13.3.32 ثابت و کهنه بود) */
-		$amphp_plugin_version = '13.3.49';
+		$amphp_plugin_version = '13.3.50';
 		if ( function_exists( 'get_file_data' ) ) {
 			$amphp_plugin_data = get_file_data( __FILE__, array( 'Version' => 'Version' ), 'plugin' );
 			if ( ! empty( $amphp_plugin_data['Version'] ) ) { $amphp_plugin_version = (string) $amphp_plugin_data['Version']; }
@@ -16373,7 +16441,7 @@ public static function get_embedded_storefront_assets() {
 									<input type="checkbox" name="notif_event_site_visit" value="1" <?php checked( ! empty( $opts['notif_event_site_visit'] ) ); ?> style="width:18px; height:18px; accent-color:#2563eb; margin-top:2px;">
 									<div>
 										<strong style="font-size:0.92rem; color:#0f172a; display:block;">🌐 اعلان بازدید از سایت</strong>
-										<span style="font-size:0.78rem; color:#64748b;">ارسال نوع صفحه، دستگاه، مرورگر، سیستم‌عامل، زبان، دامنه ارجاع و IP کامل اتصال به پیام‌رسان؛ IP ممکن است متعلق به پراکسی باشد و ارجاع ممکن است در دسترس نباشد. اعلان‌های بسیار نزدیک ممکن است ادغام شوند.</span>
+										<span style="font-size:0.78rem; color:#64748b;">ارسال نوع صفحه، دستگاه، مرورگر، سیستم‌عامل، زبان، دامنه ارجاع و IP کامل اتصال به پیام‌رسان؛ IP ممکن است متعلق به پراکسی باشد و ارجاع ممکن است در دسترس نباشد. اعلان‌های بسیار نزدیک ممکن است ادغام شوند. بازدید از صفحهٔ محصول ووکامرس (قالب بومی) با نام، قیمت و لینک محصول و با برچسب «صفحه محصول ووکامرس» اعلام می‌شود.</span>
 									</div>
 								</label>
 
