@@ -426,7 +426,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.825';
+const APP_VERSION = '10.826';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -52654,6 +52654,108 @@ function wooBulkStateOut(array $st, array $extra = []): array {
         'via' => (array)($st['via'] ?? []),
     ], $extra);
 }
+/** درخواست REST ووکامرس: در حالت افزونه داخلی (rest_do_request، بدون HTTP)، وگرنه cURL. */
+function wooBulkRestRequest(array $w, string $method, string $route, ?array $body = null): array {
+    if (function_exists('wooDirectAvailable') && wooDirectAvailable() && function_exists('rest_do_request')) {
+        try {
+            $req = new WP_REST_Request(strtoupper($method), '/wc/v3/' . ltrim($route, '/'));
+            if (is_array($body)) {
+                $req->set_header('Content-Type', 'application/json');
+                $req->set_body_params($body);
+                $req->set_body((string)json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            }
+            $res = rest_do_request($req);
+            $status = (int)$res->get_status();
+            $data = $res->get_data();
+            return ['ok' => $status >= 200 && $status < 300, 'code' => $status,
+                    'body' => is_array($data) ? $data : ['data' => $data]];
+        } catch (Throwable $e) {
+            return ['ok' => false, 'code' => 0, 'error' => $e->getMessage()];
+        }
+    }
+    if (trim((string)($w['store_url'] ?? '')) === '' || trim((string)($w['consumer_key'] ?? '')) === ''
+        || trim((string)($w['consumer_secret'] ?? '')) === '') {
+        return ['ok' => false, 'code' => 0, 'error' => 'missing_woo_api_keys'];
+    }
+    return wooReq((string)$w['store_url'], (string)$w['consumer_key'], (string)$w['consumer_secret'], strtoupper($method), ltrim($route, '/'), $body);
+}
+
+/** تعریف ویژگی‌های والد روی محصول متغیر در مسیر مستقیم (REST در create/update خودکار ست می‌کند). */
+function wooBulkDirectParentAttributes(int $productId, array $varAttrs): bool {
+    if ($productId <= 0 || !$varAttrs || !function_exists('wc_get_product') || !class_exists('WC_Product_Attribute')) return false;
+    try {
+        $product = wc_get_product($productId);
+        if (!$product) return false;
+        $defs = [];
+        foreach ($varAttrs as $a) {
+            if (!is_array($a)) continue;
+            $name = trim((string)($a['name'] ?? ''));
+            $opts = array_values(array_filter(array_map('strval', (array)($a['options'] ?? []))));
+            if ($name === '' || !$opts) continue;
+            $attr = new WC_Product_Attribute();
+            $attr->set_name($name);
+            $attr->set_options($opts);
+            $attr->set_visible(true);
+            $attr->set_variation(true);
+            $defs[] = $attr;
+        }
+        if (!$defs) return false;
+        $product->set_attributes($defs);
+        $saved = $product->save();
+        return (bool)$saved && !is_wp_error($saved);
+    } catch (Throwable $e) { return false; }
+}
+
+/** همگام‌سازی تنوع‌های یک محصول منتقل‌شده (batch؛ همان منطق wooSyncProductVariations با ترانسپورت داخلی/REST). */
+function wooBulkSyncVariations(array $w, int $productId, array $varAttrs, array $varRows): array {
+    if ($productId <= 0 || !$varRows) return ['ok' => true, 'synced' => 0];
+    if (function_exists('wooDirectAvailable') && wooDirectAvailable()) {
+        wooBulkDirectParentAttributes($productId, $varAttrs);
+    }
+    $sigOf = static function (array $attrs): string {
+        $parts = [];
+        foreach ($attrs as $a) {
+            if (!is_array($a)) continue;
+            $nm = function_exists('reconNormTitle') ? reconNormTitle((string)($a['name'] ?? '')) : trim((string)($a['name'] ?? ''));
+            $op = function_exists('reconNormTitle') ? reconNormTitle((string)($a['option'] ?? '')) : trim((string)($a['option'] ?? ''));
+            if ($op !== '') $parts[] = ($nm !== '' ? $nm . '=' : '') . $op;
+        }
+        sort($parts);
+        return implode('|', $parts);
+    };
+    $existingBySig = [];
+    $exRes = wooBulkRestRequest($w, 'GET', 'products/' . $productId . '/variations?per_page=100');
+    if (!empty($exRes['ok']) && is_array($exRes['body'])) {
+        foreach ($exRes['body'] as $ev) {
+            if (!is_array($ev) || empty($ev['id'])) continue;
+            $sig = $sigOf((array)($ev['attributes'] ?? []));
+            if ($sig !== '') $existingBySig[$sig] = (int)$ev['id'];
+        }
+    }
+    $toCreate = []; $toUpdate = [];
+    foreach ($varRows as $vr) {
+        $sig = $sigOf((array)($vr['attributes'] ?? []));
+        if ($sig !== '' && isset($existingBySig[$sig])) {
+            $vr['id'] = $existingBySig[$sig];
+            unset($vr['sku']);
+            $toUpdate[] = $vr;
+        } else {
+            $toCreate[] = $vr;
+        }
+    }
+    $batchBody = [];
+    if ($toCreate) $batchBody['create'] = $toCreate;
+    if ($toUpdate) $batchBody['update'] = $toUpdate;
+    if (!$batchBody) return ['ok' => true, 'synced' => 0];
+    $br = wooBulkRestRequest($w, 'POST', 'products/' . $productId . '/variations/batch', $batchBody);
+    $createdN = is_array($br['body']['create'] ?? null) ? count($br['body']['create']) : 0;
+    $updatedN = is_array($br['body']['update'] ?? null) ? count($br['body']['update']) : 0;
+    $ok = !empty($br['ok']);
+    return ['ok' => $ok, 'synced' => $createdN + $updatedN, 'created' => $createdN, 'updated' => $updatedN,
+            'code' => (int)($br['code'] ?? 0),
+            'error' => $ok ? '' : (string)($br['error'] ?? ('http ' . (int)($br['code'] ?? 0)))];
+}
+
 function wooBulkTransferStep(array $state, int $chunk): array {
     $cn = loadConnections();
     $w = is_array($cn['woocommerce'] ?? null) ? $cn['woocommerce'] : [];
@@ -52694,6 +52796,7 @@ function wooBulkTransferStep(array $state, int $chunk): array {
         }
         try {
             $wp = matrixFixBuildWooPayload($p, $profile, $cn);
+            if (!empty($state['force_publish'])) $wp['status'] = 'publish';
             if (!empty($p['sku'])) $wp['sku'] = (string)$p['sku'];
             $merged = function_exists('s4MergeSpecsTableIntoHtml')
                 ? s4MergeSpecsTableIntoHtml((string)($p['long_desc'] ?? ($p['longDesc'] ?? '')), $p) : '';
@@ -52707,7 +52810,28 @@ function wooBulkTransferStep(array $state, int $chunk): array {
             } else {
                 unset($wp['images']);
             }
+            $varAttrs = function_exists('wooVariationAttributes') ? wooVariationAttributes($p, true) : [];
+            $varRows = [];
+            if ($varAttrs) {
+                $parentPriceNum = (int)preg_replace('/\D+/', '', (string)($wp['regular_price'] ?? '0'));
+                $varRows = function_exists('wooBuildVariationPayloadRows')
+                    ? wooBuildVariationPayloadRows($p, $parentPriceNum, (int)($wp['stock_quantity'] ?? 10), $w) : [];
+                if ($varRows) {
+                    $wp['type'] = 'variable';
+                    $wp['attributes'] = $varAttrs;
+                } else {
+                    $varAttrs = [];
+                }
+            }
             $r = wooUpsertWithMode($w, $wp, null, $key);
+            if (!empty($r['ok']) && $varRows) {
+                $vid = (int)($r['body']['id'] ?? ($r['id'] ?? ($r['product_id'] ?? 0)));
+                $vr = wooBulkSyncVariations($w, $vid, (array)$varAttrs, $varRows);
+                if (empty($vr['ok'])) {
+                    $state['errors'][] = ['title' => mb_substr($title, 0, 80), 'error' => 'تنوع‌ها همگام نشد: ' . mb_substr((string)($vr['error'] ?? 'خطا'), 0, 160)];
+                    if (count($state['errors']) > 100) $state['errors'] = array_slice($state['errors'], -100);
+                }
+            }
         } catch (Throwable $e) {
             $r = ['ok' => false, 'error' => $e->getMessage()];
         }
@@ -52775,6 +52899,7 @@ if (isset($_GET['woo_bulk_transfer'])) {
                 'profiles' => $plist, 'scope' => $scope,
                 'with_images' => !empty($_POST['with_images']),
                 'only_new' => !isset($_POST['only_new']) || !empty($_POST['only_new']),
+                'force_publish' => !empty($_POST['force_publish']),
                 'p' => 0, 'i' => 0, 'total' => $total,
                 'ok' => 0, 'updated' => 0, 'skip' => 0, 'fail' => 0, 'errors' => [],
                 'current' => '', 'started_at' => time(), 'updated_at' => time(),
@@ -57842,6 +57967,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.826','تنوع‌ها در انتقال یکجای ووکامرس + تیک انتشار مستقیم (ضد ۴۰۴) در پنل افزونه',
+        strpos($selfSrc,"{v:'10." . "826'")!==false
+        &&version_compare(APP_VERSION,'10.826','>='));
     $add('10.825','انتقال یکجای سریع محصولات ذخیره‌شدهٔ پروفایل‌ها به ووکامرس (حالت افزونه: مستقیم، دسته‌ای با کرسر و نقشهٔ عدم تکرار)',
         strpos($selfSrc,"{v:'10." . "825'")!==false
         &&version_compare(APP_VERSION,'10.825','>='));
@@ -109100,6 +109228,7 @@ endpoint فقط با POST و deploy_token (یا مدیر وردپرس + nonce) �
 <div class="crow"><label>Key:</label><input id="wcCK" placeholder="ck_..." dir="ltr"></div>
 <div class="crow"><label>Secret:</label><input type="password" id="wcCS" placeholder="cs_..." dir="ltr"></div>
 <div class="crow"><label>وضعیت:</label><select id="wcSt"><option value="draft">پیش‌نویس</option><option value="publish">منتشر</option></select></div>
+<div style="font-size:10px;color:#94a3b8;margin:-4px 0 8px;line-height:1.8">💡 «پیش‌نویس» یعنی محصول در سایت برای بازدیدکننده <b>۴۰۴</b> می‌دهد (فقط در مدیریت ووکامرس دیده می‌شود). برای نمایش عمومی «منتشر» را انتخاب کنید؛ در انتقال یکجا هم تیک «انتشار مستقیم» جداگانه دارد.</div>
 <div class="crow"><label>دسته:</label><select id="wcCat" onchange="syncWcCatManual()"><option value="0">--</option></select><button class="btn btn-gray" onclick="loadCats()" style="flex:0;padding:8px">🔄</button></div>
 <!-- v8.59: ورود دستی شناسهٔ دسته، وقتی فهرست لود نمی‌شود یا دسته در آن نیست -->
 <div class="crow"><label style="font-size:11px">شناسه دستی:</label><input type="number" id="wcCatManual" min="0" step="1" placeholder="مثلاً ۱۲۳" dir="ltr" style="max-width:140px" oninput="applyWcCatManual()"><button class="btn btn-cyan" onclick="applyWcCatManual(1)" style="flex:0;padding:8px;font-size:11px">✓ اعمال</button></div>
@@ -112450,11 +112579,12 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
 <div class="sres hidden" id="wR"></div>
 <div style="margin-top:10px;background:#0f172a;border:1px solid #475569;border-radius:8px;padding:10px">
 <div style="font-weight:700;font-size:13px;color:#fbbf24">⚡ انتقال یکجای محصولات ذخیره‌شده به ووکامرس</div>
-<div style="font-size:11px;color:#94a3b8;margin:4px 0 8px;line-height:1.9">همهٔ محصولات ذخیره‌شدهٔ پروفایل را از روی دیسک (بدون آپلود مرورگر) در دسته‌های کوچک منتقل می‌کند. در <b>حالت افزونه</b> با API مستقیم ووکامرس و بدون HTTP انجام می‌شود و بسیار سریع است؛ در غیر این صورت با REST ووکامرس. عکس شاخص و گالری می‌آید، ولی <b>تنوع‌ها</b> در این مسیر سریع منتقل نمی‌شوند (برای تنوع از «ارسال ووکامرس» معمولی استفاده کنید). بستن مرورگر وسط کار اشکالی ندارد — ادامه با بارگذاری صفحه از سر گرفته می‌شود.</div>
+<div style="font-size:11px;color:#94a3b8;margin:4px 0 8px;line-height:1.9">همهٔ محصولات ذخیره‌شدهٔ پروفایل را از روی دیسک (بدون آپلود مرورگر) در دسته‌های کوچک منتقل می‌کند. در <b>حالت افزونه</b> با API مستقیم ووکامرس و بدون HTTP انجام می‌شود و بسیار سریع است؛ در غیر این صورت با REST ووکامرس. عکس شاخص و گالری و <b>تنوع‌ها</b> (قیمت و موجودی هر ترکیب) هم منتقل می‌شوند. تیک «انتشار مستقیم» محصولات را منتشر می‌کند تا در سایت برای بازدیدکننده <b>۴۰۴</b> ندهند (وضعیت پیش‌نویس ۴۰۴ می‌دهد). بستن مرورگر وسط کار اشکالی ندارد — ادامه با بارگذاری صفحه از سر گرفته می‌شود.</div>
 <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:11px">
 <label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="wbAllProfiles"> همهٔ پروفایل‌ها</label>
 <label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="wbImages" checked> همراه تصویر</label>
 <label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="wbOnlyNew" checked> فقط منتقل‌نشده‌ها</label>
+<label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="wbPublish" checked> انتشار مستقیم (publish)</label>
 <span id="wbMode" style="color:#7dd3fc"></span>
 </div>
 <div class="cact" style="margin-top:8px">
@@ -120078,6 +120208,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.826', t:'🎨 تنوع‌ها هم در انتقال یکجا می‌آیند + تیک انتشار (جلوگیری از ۴۰۴)', items:[
+'انتقال یکجای محصولات ذخیره‌شده حالا تنوع‌ها را هم منتقل می‌کند: محصول متغیر با ویژگی‌های والد ساخته می‌شود و تنوع‌ها (قیمت و موجودی هر ترکیب) به‌صورت دسته‌ای همگام می‌شوند؛ در حالت افزونه از REST داخلی وردپرس و بدون HTTP خارجی.',
+'تیک «انتشار مستقیم محصولات (publish)» به کارت انتقال یکجا اضافه شد: با آن محصولات منتشر می‌شوند و در سایت برای بازدیدکننده ۴۰۴ نمی‌دهند؛ بدون تیک، وضعیت پیش‌فرض تنظیمات ووکامرس اعمال می‌شود.',
+'کنار سلکت وضعیت پیش‌فرض ووکامرس در تنظیمات توضیح داده شد که «پیش‌نویس» در فرانت‌اند سایت ۴۰۴ می‌دهد.',
+]},
   {v:'10.825', t:'⚡ انتقال یکجای سریع محصولات ذخیره‌شده به ووکامرس', items:[
 'در تب «ارسال ← ووکامرس» دکمهٔ «⚡ شروع انتقال یکجا» اضافه شد: همهٔ محصولات ذخیره‌شدهٔ پروفایل جاری (یا همهٔ پروفایل‌ها) از روی دیسک، دسته‌ای و با پیشرفت زنده منتقل می‌شوند.',
 'در حالت افزونهٴ وردپرس انتقال با CRUD مستقیم ووکامرس و بدون حتی یک درخواست HTTP انجام می‌شود (بسیار سریع)؛ در حالت عادی با REST. گزینهٔ «فقط منتقل‌نشده‌ها» از نقشهٔ woo_bulk_sent ساخته می‌شود تا تکراری ساخته نشود.',
@@ -137739,7 +137874,7 @@ function wooBulkStart(){
   const prof=all?'__all':getSelectedSendProfileKey();
   if(!all&&!prof){showToast('پروفایلی انتخاب نشده — در فرم یک پروفایل انتخاب کنید یا «همهٔ پروفایل‌ها» را تیک بزنید',1);return;}
   $('wbErr').innerHTML='';
-  wooBulkPost('start',{profile:prof,with_images:$('wbImages').checked?'1':'0',only_new:$('wbOnlyNew').checked?'1':'0',chunk:'25'})
+  wooBulkPost('start',{profile:prof,with_images:$('wbImages').checked?'1':'0',only_new:$('wbOnlyNew').checked?'1':'0',force_publish:$('wbPublish').checked?'1':'0',chunk:'25'})
     .then(d=>{wooBulkRender(d);if(d&&d.ok!==false&&!d.done)wooBulkLoop();})
     .catch(()=>showToast('خطا شبکه',1));
 }
