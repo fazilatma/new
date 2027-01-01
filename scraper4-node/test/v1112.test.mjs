@@ -28,7 +28,7 @@ test('v10.812 static guards: desktop tab bar sticky in Node + PHP', async () => 
   }
 
   assert.match(html, /\{v:'10\.822'/);
-  assert.ok(php.includes("const APP_VERSION = '10.827';"), 'php version 10.812');
+  assert.ok(php.includes("const APP_VERSION = '10.828';"), 'php version 10.812');
   assert.ok(php.includes("{v:'10.822'"), 'php changelog entry');
   assert.ok(php.includes("$add('10.822'"), 'php self-audit entry');
 });

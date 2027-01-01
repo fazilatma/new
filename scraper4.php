@@ -93,6 +93,7 @@ const WOO_BULK_STATE_FILE = __DIR__ . '/woo_bulk_state.json'; // v10.825: انت
 const WOO_BULK_LOCK_FILE  = __DIR__ . '/woo_bulk_state.lock';
 const WOO_BULK_SENT_FILE  = __DIR__ . '/woo_bulk_sent.json'; // v10.825: نقشهٔ محصول منتقل‌شده => شناسه ووکامرس
 const WOO_BULK_DELETE_STATE_FILE = __DIR__ . '/woo_bulk_delete_state.json'; // v10.827: وضعیت حذف یکجا
+const WOO_BULK_SCHEDULE_FILE = __DIR__ . '/woo_bulk_schedule.json'; // v10.828: برنامهٔ انتقال دوره‌ای
 const BSL_QUEUE_FILE = __DIR__ . '/bsl_queue.json';
 const PRODUCT_HASH_FILE = __DIR__ . '/product_hash_cache.json'; /* v10.90 */
 /* v10.53 (۶۷): سقفِ چند ردیفِ صف که یک وِرکرِ ارسال در هر اجرا به نوبت پردازش می‌کند.
@@ -427,7 +428,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.827';
+const APP_VERSION = '10.828';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -4048,6 +4049,9 @@ function s4WorkerLoopFromCli(): void {
             }
             if (function_exists('s4CronMaybeRunDailyAiTest')) {
                 try { s4CronMaybeRunDailyAiTest('internal_worker'); } catch (Throwable $_datErr) {}
+            }
+            if (function_exists('wooBulkPeriodicTick')) {
+                try { wooBulkPeriodicTick('internal_worker'); } catch (Throwable $_wbpErr) {}
             }
         }
         $job = s4WorkerClaimJob();
@@ -42649,6 +42653,10 @@ if(function_exists('s4CronMaybeRunDailyAiTest')){
 if(function_exists('s4ThirdPartyExplorerTick')){
     try{$GLOBALS['_thirdPartyExplorer']=s4ThirdPartyExplorerTick('cron');}catch(Throwable $_tpe){$GLOBALS['_thirdPartyExplorer']=['ok'=>false,'error'=>$_tpe->getMessage()];}
 }
+/* v10.828: انتقال دوره‌ای محصولات ذخیره‌شده به ووکامرس (اگر در کارت انتقال یکجا فعال شده باشد) */
+if(function_exists('wooBulkPeriodicTick')){
+    try{$GLOBALS['_wooBulkPeriodic']=wooBulkPeriodicTick($_cronVisualKind.'_cron');}catch(Throwable $_wbp){$GLOBALS['_wooBulkPeriodic']=['ok'=>false,'error'=>$_wbp->getMessage()];}
+}
 /* v10.643: extraction owns an independent flock, so it must not wait even to
    acquire .cron_run.lock. An older matrix/network request may legitimately
    retain that global lock for minutes; profile checkpoints still advance. */
@@ -52876,6 +52884,118 @@ function wooBulkTransferStep(array $state, int $chunk): array {
  *  v10.827: حذف یکجای همهٔ محصولات ووکامرس (دسته‌ای، با تأیید صریح)
  *  فقط پست‌های محصول حذف می‌شوند؛ سفارش‌ها و مشتری‌ها دست نمی‌خورند.
  * ===================================================================== */
+/* =====================================================================
+ *  v10.828: انتقال دوره‌ای خودکار محصولات ذخیره‌شده به ووکامرس
+ *  برنامه در فایل جدا می‌ماند تا ذخیرهٔ فرم تنظیمات ووکامرس آن را پاک
+ *  نکند. اجرا با همان ماشین وضعیت انتقال یکجا از تیک‌های کرون انجام
+ *  می‌شود؛ فقط محصولات منتقل‌نشده (افزایشی) ارسال می‌شوند.
+ * ===================================================================== */
+function wooBulkScheduleRead(): array {
+    $d = ['enabled' => false, 'every_hours' => 0, 'scope' => '__all', 'with_images' => true,
+          'force_publish' => true, 'only_new' => true, 'last_run' => 0, 'updated_at' => 0];
+    $s = wooBulkReadJson(WOO_BULK_SCHEDULE_FILE, []);
+    return array_merge($d, is_array($s) ? $s : []);
+}
+function wooBulkScheduleOut(array $sch): array {
+    $every = max(0, (int)($sch['every_hours'] ?? 0));
+    $last = (int)($sch['last_run'] ?? 0);
+    $next = 0;
+    if (!empty($sch['enabled']) && $every > 0 && $last > 0) {
+        $next = max(0, $last + $every * 3600 - time());
+    }
+    return [
+        'enabled' => !empty($sch['enabled']),
+        'every_hours' => $every,
+        'scope' => (string)($sch['scope'] ?? '__all'),
+        'with_images' => !empty($sch['with_images']),
+        'force_publish' => !empty($sch['force_publish']),
+        'only_new' => !empty($sch['only_new']),
+        'last_run' => $last,
+        'next_in_sec' => $next,
+    ];
+}
+/** تیک دوره‌ای: اگر موعد رسیده باشد اجرا را شروع/ادامه می‌دهد (حداکثر ۱۰ دسته در هر تیک). */
+function wooBulkPeriodicTick(string $source = 'cron'): array {
+    $sch = wooBulkScheduleRead();
+    if (empty($sch['enabled']) || (int)($sch['every_hours'] ?? 0) <= 0) {
+        return ['ok' => true, 'skipped' => 'disabled'];
+    }
+    $lockF = @fopen(WOO_BULK_LOCK_FILE, 'c');
+    if (!$lockF || !@flock($lockF, LOCK_EX | LOCK_NB)) {
+        if ($lockF) @fclose($lockF);
+        return ['ok' => true, 'skipped' => 'busy'];
+    }
+    try {
+        $state = wooBulkReadJson(WOO_BULK_STATE_FILE, []);
+        $running = is_array($state) && !empty($state['running']) && empty($state['done']) && empty($state['stop']);
+        $now = time();
+        $interval = (int)$sch['every_hours'] * 3600;
+        $last = (int)($sch['last_run'] ?? 0);
+        $started = false;
+        if (!$running) {
+            if ($last > 0 && ($now - $last) < $interval) {
+                return ['ok' => true, 'skipped' => 'not_due', 'next_in_sec' => $last + $interval - $now];
+            }
+            $cn = loadConnections();
+            $w = is_array($cn['woocommerce'] ?? null) ? $cn['woocommerce'] : [];
+            $directOk = function_exists('wooDirectAvailable') && wooDirectAvailable();
+            $apiOk = trim((string)($w['store_url'] ?? '')) !== '' && trim((string)($w['consumer_key'] ?? '')) !== '' && trim((string)($w['consumer_secret'] ?? '')) !== '';
+            if (!$directOk && !$apiOk) {
+                $sch['last_run'] = $now;
+                wooBulkWriteJson(WOO_BULK_SCHEDULE_FILE, $sch);
+                return ['ok' => false, 'skipped' => 'woo_unavailable'];
+            }
+            $profilesAll = loadProfiles();
+            $plist = wooBulkProfilesList($profilesAll, (string)$sch['scope']);
+            if (!$plist) {
+                $sch['last_run'] = $now;
+                wooBulkWriteJson(WOO_BULK_SCHEDULE_FILE, $sch);
+                return ['ok' => false, 'skipped' => 'no_profiles'];
+            }
+            $total = 0;
+            foreach ($plist as $pk2) {
+                $pr2 = $profilesAll[$pk2] ?? null;
+                if (is_array($pr2)) $total += count(profileOrderedProducts($pr2, null, true));
+            }
+            $state = [
+                'running' => true, 'done' => $total === 0, 'cancelled' => false, 'stop' => false,
+                'profiles' => $plist, 'scope' => (string)$sch['scope'],
+                'with_images' => !empty($sch['with_images']),
+                'only_new' => true,
+                'force_publish' => !empty($sch['force_publish']),
+                'periodic' => true,
+                'p' => 0, 'i' => 0, 'total' => $total,
+                'ok' => 0, 'updated' => 0, 'skip' => 0, 'fail' => 0, 'errors' => [], 'log' => [], 'current_profile' => '',
+                'current' => '', 'started_at' => $now, 'updated_at' => $now,
+                'via' => ['plugin_mode' => $directOk,
+                          'order' => function_exists('wooSyncAttemptOrder') ? wooSyncAttemptOrder($w) : []],
+            ];
+            $sch['last_run'] = $now;
+            wooBulkWriteJson(WOO_BULK_SCHEDULE_FILE, $sch);
+            $started = true;
+            if ($total === 0) {
+                wooBulkWriteJson(WOO_BULK_STATE_FILE, $state);
+                return ['ok' => true, 'started' => true, 'done' => true, 'total' => 0];
+            }
+        }
+        $chunks = 0;
+        while ($chunks < 10 && !empty($state['running']) && empty($state['done'])) {
+            $state = wooBulkTransferStep($state, 25);
+            $chunks++;
+        }
+        $state['updated_at'] = time();
+        wooBulkWriteJson(WOO_BULK_STATE_FILE, $state);
+        if (!empty($state['done'])) {
+            $sch['last_run'] = time();
+            wooBulkWriteJson(WOO_BULK_SCHEDULE_FILE, $sch);
+        }
+        return ['ok' => true, 'started' => $started, 'chunks' => $chunks,
+                'done' => !empty($state['done']), 'processed' => wooBulkStateOut($state)['processed']];
+    } finally {
+        @flock($lockF, LOCK_UN); @fclose($lockF);
+    }
+}
+
 function wooBulkDeleteStateOut(array $st): array {
     $deleted = (int)($st['deleted'] ?? 0);
     $failed = (int)($st['failed'] ?? 0);
@@ -53130,11 +53250,38 @@ if (isset($_GET['woo_bulk_transfer'])) {
             echo json_encode(wooBulkStateOut($state), JSON_UNESCAPED_UNICODE);
             exit;
         }
-        echo json_encode(wooBulkStateOut(wooBulkReadJson(WOO_BULK_STATE_FILE, [])), JSON_UNESCAPED_UNICODE);
+        $outSt = wooBulkStateOut(wooBulkReadJson(WOO_BULK_STATE_FILE, []));
+        $outSt['schedule'] = wooBulkScheduleOut(wooBulkScheduleRead());
+        echo json_encode($outSt, JSON_UNESCAPED_UNICODE);
         exit;
     } finally {
         if ($lockF) { @flock($lockF, LOCK_UN); @fclose($lockF); }
     }
+}
+
+if (isset($_GET['woo_bulk_schedule'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    if ((string)($_POST['op'] ?? '') === 'save') {
+        $sch = wooBulkScheduleRead();
+        $sch['enabled'] = !empty($_POST['enabled']);
+        $sch['every_hours'] = max(0, min(8760, (int)($_POST['every_hours'] ?? 0)));
+        if ($sch['every_hours'] === 0) $sch['enabled'] = false;
+        $scope = trim((string)($_POST['scope'] ?? '__all'));
+        if ($scope !== '__all' && $scope !== '') {
+            $profilesAll = loadProfiles();
+            if (!isset($profilesAll[$scope])) $scope = '__all';
+        }
+        $sch['scope'] = $scope === '' ? '__all' : $scope;
+        if (isset($_POST['with_images'])) $sch['with_images'] = !empty($_POST['with_images']);
+        if (isset($_POST['force_publish'])) $sch['force_publish'] = !empty($_POST['force_publish']);
+        $sch['only_new'] = true;
+        $sch['updated_at'] = time();
+        wooBulkWriteJson(WOO_BULK_SCHEDULE_FILE, $sch);
+        echo json_encode(['ok' => true, 'schedule' => wooBulkScheduleOut($sch)], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    echo json_encode(['ok' => true, 'schedule' => wooBulkScheduleOut(wooBulkScheduleRead())], JSON_UNESCAPED_UNICODE);
+    exit;
 }
 
 if (isset($_GET['sync_matrix_fix_status']) || (($_POST['action'] ?? '') === 'sync_matrix_fix_status')) {
@@ -58159,6 +58306,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.828','انتقال دوره‌ای خودکار محصولات ذخیره‌شده به ووکامرس با کرون (افزایشی، با کرسر) + نمایش اجرای بعدی',
+        strpos($selfSrc,"{v:'10." . "828'")!==false
+        &&version_compare(APP_VERSION,'10.828','>='));
     $add('10.827','نمایش زنده در انتقال یکجا (لاگ/زمان/ETA) + حذف یکجای همهٔ محصولات ووکامرس با تأیید صریح',
         strpos($selfSrc,"{v:'10." . "827'")!==false
         &&version_compare(APP_VERSION,'10.827','>='));
@@ -112782,6 +112932,21 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
 <label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="wbPublish" checked> انتشار مستقیم (publish)</label>
 <span id="wbMode" style="color:#7dd3fc"></span>
 </div>
+<div style="margin-top:8px;background:#020617;border:1px dashed #475569;border-radius:8px;padding:8px 10px">
+<label style="display:flex;gap:6px;align-items:center;cursor:pointer;font-size:11px;color:#e2e8f0"><input type="checkbox" id="wbPeriodic" onchange="wooBulkSaveSchedule()"> 🔁 انتقال دوره‌ای خودکار</label>
+<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11px;margin-top:6px">
+<span style="color:#94a3b8">هر</span>
+<select id="wbPeriodicEvery" onchange="wooBulkSaveSchedule()" style="background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;font-size:11px;padding:3px 6px">
+<option value="1">۱ ساعت</option><option value="3">۳ ساعت</option><option value="6">۶ ساعت</option><option value="12">۱۲ ساعت</option><option value="24">۲۴ ساعت</option>
+</select>
+<span style="color:#94a3b8">دامنه:</span>
+<select id="wbPeriodicScope" onchange="wooBulkSaveSchedule()" style="background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;font-size:11px;padding:3px 6px">
+<option value="__all">همهٔ پروفایل‌ها</option><option value="__current">پروفایل انتخاب‌شده</option>
+</select>
+<span id="wbPeriodicInfo" style="color:#7dd3fc"></span>
+</div>
+<div style="font-size:10px;color:#64748b;margin-top:4px;line-height:1.8">اجرا با کرون سرور/داخلی انجام می‌شود و فقط محصولات منتقل‌نشده ارسال می‌شوند. تصویر و انتشار مستقیم از تیک‌های بالا هنگام ذخیره ثبت می‌گردد.</div>
+</div>
 <div class="cact" style="margin-top:8px">
 <button class="btn btn-purple" id="wbStartBtn" onclick="wooBulkStart()" style="flex:1;background:linear-gradient(90deg,#b45309,#f59e0b)">⚡ شروع انتقال یکجا</button>
 <button class="btn btn-red hidden" id="wbStopBtn" onclick="wooBulkStop()">⏹</button>
@@ -120418,6 +120583,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.828', t:'🔁 انتقال یکجای دوره‌ای خودکار به ووکامرس', items:[
+'در کارت انتقال یکجا گزینهٔ «انتقال دوره‌ای خودکار» اضافه شد: هر بازهٔ انتخابی (۱ تا ۲۴ ساعت) فقط محصولات منتقل‌نشدهٔ ذخیره‌شده به ووکامرس می‌روند — در حالت افزونه مستقیم و سریع.',
+'اجرا با کرون سرور/کرون داخلی انجام می‌شود و اگر وسط کار مرورگر بسته شود، تیک‌های بعدی از همان کرسر ادامه‌اش می‌دهند؛ زمان اجرای بعدی در کارت نمایش داده می‌شود.',
+'دامنهٔ دوره‌ای (همهٔ پروفایل‌ها یا یک پروفایل مشخص) و گزینه‌های تصویر/انتشار هنگام ذخیره ثبت می‌شوند.',
+]},
   {v:'10.827', t:'📊 پیشرفت زنده در انتقال یکجا + حذف یکجای همهٔ محصولات ووکامرس', items:[
 'انتقال یکجا حالا نمایش زندهٔ کامل دارد: نوار پیشرفت، نام پروفایل و محصول جاری، زمان سپری‌شده و باقی‌ماندهٔ تخمینی، و لاگ زندهٔ رویدادها (جدید/آپدیت/رد/خطا) زیر کارت.',
 'دکمهٔ «حذف یکجای همهٔ محصولات ووکامرس» با تأیید صریح (تیک اطلاع از خطر) اضافه شد: همهٔ محصولات فروشگاه دسته‌ای و با پیشرفت زنده حذف می‌شوند و قابل توقف‌اند؛ سفارش‌ها و مشتری‌ها دست نمی‌خورند.',
@@ -138126,6 +138296,7 @@ function wooBulkStop(){
 function wooBulkResumeCheck(){
   wooBulkPost('status',{}).then(d=>{
     if(!d||d.ok===false)return;
+    if(d.schedule)wooBulkApplySchedule(d.schedule);
     if(d.running||(!d.done&&(d.total||0)>0)){wooBulkRender(d);wooBulkLoop();}
     else if(d.done&&(d.total||0)>0){wooBulkRender(d);}
   }).catch(()=>{});
@@ -138183,6 +138354,43 @@ function wooBulkDelResumeCheck(){
     if(d.running||(!d.done&&((d.total||0)>0||(d.deleted||0)>0))){wooBulkDelRender(d);wooBulkDelLoop();}
     else if(d.done&&((d.deleted||0)>0||(d.failed||0)>0)){wooBulkDelRender(d);}
   }).catch(()=>{});
+}
+/* v10.828: برنامهٔ انتقال دوره‌ای */
+function wooBulkScheduleInfo(sch){
+  const el=$('wbPeriodicInfo');if(!el)return;
+  if(!sch||!sch.enabled){el.textContent='';return;}
+  let t='🔁 هر '+toFa(sch.every_hours)+' ساعت';
+  if(sch.scope&&sch.scope!=='__all')t+=' · دامنه: پروفایل ذخیره‌شده';
+  if(sch.next_in_sec>0)t+=' · بعدی تا ~'+wooBulkFmtDur(sch.next_in_sec);
+  else if(sch.last_run>0)t+=' · بعدی به‌زودی';
+  el.textContent=t;
+}
+function wooBulkApplySchedule(sch){
+  if(!sch)return;
+  $('wbPeriodic').checked=!!sch.enabled;
+  $('wbPeriodicScope').value=(sch.scope&&sch.scope!=='__all')?'__current':'__all';
+  if(sch.every_hours)$('wbPeriodicEvery').value=String(sch.every_hours);
+  wooBulkScheduleInfo(sch);
+}
+function wooBulkSaveSchedule(){
+  const en=$('wbPeriodic').checked;
+  let scope=$('wbPeriodicScope').value;
+  if(scope==='__current'){
+    const profKey=getSelectedSendProfileKey();
+    if(!profKey){scope='__all';showToast('پروفایل مشخصی انتخاب نشده — دامنه روی «همهٔ پروفایل‌ها» ذخیره شد',1);}
+    else scope=profKey;
+  }
+  const fd=new FormData();
+  fd.append('op','save');
+  fd.append('enabled',en?'1':'0');
+  fd.append('every_hours',$('wbPeriodicEvery').value);
+  fd.append('scope',scope);
+  fd.append('with_images',$('wbImages').checked?'1':'0');
+  fd.append('force_publish',$('wbPublish').checked?'1':'0');
+  fetch('?woo_bulk_schedule=1',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{
+    if(d&&d.ok){wooBulkScheduleInfo(d.schedule);showToast(en?'🔁 انتقال دوره‌ای فعال شد (هر '+toFa(d.schedule.every_hours)+' ساعت)':'🔁 انتقال دوره‌ای خاموش شد');}
+    else showToast('خطا در ذخیرهٔ دوره‌ای: '+((d&&d.error)||''),1);
+  }).catch(()=>showToast('خطا شبکه',1));
 }
 function wooStop(){
     fetch('?woo_stop=1').then(r=>r.json()).then(d=>{

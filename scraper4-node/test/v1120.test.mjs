@@ -30,7 +30,7 @@ test('v10.819 static guards: proxy route, template wrapping, enamad plumbing', (
   assert.ok(sfMjs.includes("q.has('s4_sf_img')"), 'public sf image route');
   assert.ok(sfMjs.includes('export { sfImgProxyAllowedUrl }'), 'guard re-exported (moved to productImages.mjs in v10.820)');
   assert.ok(piMjs.includes('SCRAPER4_ALLOW_PRIVATE_IMG_PROXY'), 'private-host escape hatch documented (productImages.mjs)');
-  assert.ok(sfMjs.includes("LEGACY_VERSION = '10.827'"), 'node version bump');
+  assert.ok(sfMjs.includes("LEGACY_VERSION = '10.828'"), 'node version bump');
   // template wraps every product-image site through the proxy
   assert.ok((tpl.match(/esc\(sfImg\(/g) || []).length >= 4, 'card/detail/thumb/cart images proxied');
   assert.ok(tpl.includes('__sfImgFallback'), 'raw-url fallback then placeholder');
@@ -44,7 +44,7 @@ test('v10.819 static guards: proxy route, template wrapping, enamad plumbing', (
   assert.ok(idx.includes('id="s4StandaloneEnamad"'), 'panel textarea');
   assert.ok(idx.includes("enamad_html:(document.getElementById('s4StandaloneEnamad')"), 'panel collect');
   assert.ok(idx.includes("put('s4StandaloneEnamad',ss.enamad_html||'')"), 'panel hydrate');
-  assert.ok(php.includes("const APP_VERSION = '10.827';"), 'php version parity');
+  assert.ok(php.includes("const APP_VERSION = '10.828';"), 'php version parity');
   assert.ok(php.includes("'enamad_html' => array_key_exists('enamad_html', $ss)"), 'php allowlist');
   assert.ok(php.includes("id=\"s4StandaloneEnamad\""), 'php panel textarea');
   assert.ok(php.includes("{v:'10.822'"), 'php changelog entry');
