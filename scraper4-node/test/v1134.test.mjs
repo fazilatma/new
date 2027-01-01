@@ -11,6 +11,12 @@
 // panel) with its own wpDel* controls, rendering mirrored from the
 // canonical wooBulkDelRender, and writes «نسخهٔ افزونه» explicitly in
 // the page header, the settings-panel head and the card itself.
+//
+// v10.842 (user: «این باکس حذف همهٔ محصولات ووکامرس را از منوی همبرگری
+// اسکریپر حذف کن»): the wpDel box + its JS were removed from the
+// settings (hamburger ☰) panel. The Send-tab wbDel card and the
+// del_* server endpoints remain; the asserts below now pin the
+// removal instead of the card.
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,39 +25,32 @@ const php = readFileSync(new URL('../../scraper4.php', import.meta.url), 'utf8')
 const ui = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const serverSrc = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
 
-test('v10.829 plugin panel: delete-all card at the top of the settings panel', () => {
-  assert.ok(php.includes('id="wpDelBtn"'), 'panel delete button');
-  assert.ok(php.includes('id="wpDelAck"'), 'panel ack checkbox');
-  assert.ok(php.includes('id="wpDelStopBtn"'), 'panel stop button');
-  assert.ok(php.includes('onclick="wpDelStart()"'), 'button wired to wpDelStart');
-  assert.ok(php.includes('onchange="wpDelAckToggle()"'), 'ack gates the button');
-  // card sits at the very top of the settings-panel body (before phpRuntime)
+test('v10.842 plugin panel: delete-all box removed from the settings (hamburger) panel', () => {
+  assert.ok(!php.includes('id="wpDelBtn"'), 'panel delete button gone');
+  assert.ok(!php.includes('id="wpDelAck"'), 'panel ack checkbox gone');
+  assert.ok(!php.includes('id="wpDelStopBtn"'), 'panel stop button gone');
+  assert.ok(!php.includes('onclick="wpDelStart()"'), 'no wpDelStart wiring left');
+  assert.ok(!php.includes('onchange="wpDelAckToggle()"'), 'no ack wiring left');
+  // settings panel itself intact; phpRuntime section follows the panel body head
   const bodyAt = php.indexOf('<div class="settings-panel-body" style="padding:0">');
-  const cardAt = php.indexOf('id="wpDelBtn"', bodyAt);
   const runtimeAt = php.indexOf('id="phpRuntimeSmenu"', bodyAt);
-  assert.ok(bodyAt > 0 && cardAt > bodyAt && runtimeAt > cardAt, 'card is first in the panel body');
-  // destructive warning copy
-  assert.ok(php.includes('حذف همهٔ محصولات ووکامرس'), 'card title');
-  assert.ok(php.includes('برگشت‌پذیر نیست'), 'irreversible warning');
-  assert.ok(php.includes('سفارش‌ها و مشتری‌ها دست نمی‌خورند'), 'orders/customers untouched note');
+  assert.ok(bodyAt > 0 && runtimeAt > bodyAt, 'settings panel + phpRuntime section intact');
+  assert.equal(php.indexOf('id="wpDelBtn"', bodyAt), -1, 'no wpDel card anywhere in the panel');
 });
 
-test('v10.829 panel delete reuses the v10.827 endpoint (no second backend)', () => {
-  assert.ok(php.includes("wooBulkPost('del_start',{ack:'1',chunk:'100'})"), 'panel start posts del_start with ack');
-  assert.ok(php.includes("wooBulkPost('del_step',{chunk:'100'})"), 'panel loop posts del_step');
-  assert.ok(php.includes("wooBulkPost('del_stop',{})"), 'panel stop posts del_stop');
-  assert.match(php, /function wpDelStart\(\)/);
-  assert.match(php, /function wpDelLoop\(\)/);
-  assert.match(php, /function wpDelStop\(\)/);
-  assert.match(php, /function wpDelAckToggle\(\)/);
-  // live progress + busy-retry in the panel loop
-  assert.ok(php.includes("$('wpDelPB').style.width="), 'panel progress bar driven');
-  assert.ok(php.includes('if(d&&!d.done&&(d.ok!==false||d.busy))wpDelLoop();'), 'busy-safe panel loop');
-  // the canonical bulk-card render mirrors into the panel card, so a
-  // delete started from either place (or resumed on reload) shows live
-  // progress in both.
-  assert.ok(php.includes("if(typeof wpDelMirror==='function')wpDelMirror(d);"), 'render mirror hook');
-  assert.match(php, /function wpDelMirror\(d\)\{/);
+test('v10.842 wpDel JS removed; Send-tab wbDel card + del_* endpoint intact', () => {
+  assert.ok(!/function wpDelStart\(\)/.test(php), 'wpDelStart gone');
+  assert.ok(!/function wpDelLoop\(\)/.test(php), 'wpDelLoop gone');
+  assert.ok(!/function wpDelStop\(\)/.test(php), 'wpDelStop gone');
+  assert.ok(!/function wpDelAckToggle\(\)/.test(php), 'wpDelAckToggle gone');
+  assert.ok(!/function wpDelMirror\(d\)/.test(php), 'wpDelMirror gone');
+  assert.ok(!php.includes('wpDelMirror(d);'), 'mirror hook call gone');
+  // remaining delete-all surface: bulk-card (wbDel) + server endpoints
+  assert.ok(php.includes('id="wbDelBtn"'), 'Send-tab delete button remains');
+  assert.ok(php.includes("wooBulkPost('del_start',{ack:'1',chunk:'100'})"), 'wbDel start posts del_start with ack');
+  assert.match(php, /function wooBulkDelStart\(\)/);
+  assert.match(php, /function wooBulkDelRender\(/);
+  assert.match(php, /function wooBulkDeleteStep\(/);
 });
 
 test('v10.829 plugin version is written in the panel', () => {
@@ -61,15 +60,15 @@ test('v10.829 plugin version is written in the panel', () => {
   // settings-panel head carries the written version
   assert.ok(php.includes('>نسخهٔ افزونه v<?=APP_VERSION?></span>'), 'panel-head written version');
   // and inside the delete card itself
-  assert.ok(php.includes('نسخهٔ افزونه: <b style="color:#67e8f9" dir="ltr">v<?=APP_VERSION?></b>'), 'card version line');
+  assert.ok(!php.includes('نسخهٔ افزونه: <b style="color:#67e8f9" dir="ltr">v<?=APP_VERSION?></b>'), 'card version line removed with the box');
 });
 
 test('v10.829 pins: version bump + changelogs + earlier bulk features intact', () => {
-  assert.match(php, /const APP_VERSION = '10\.841';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.841'/);
-  assert.ok(php.includes("$add('10.841'"), 'php self-audit has the 10.829 entry');
-  assert.ok(php.includes("{v:'10.841'"), 'php UI changelog has the 10.829 entry');
-  assert.ok(ui.includes("{v:'10.841'"), 'node UI changelog has the 10.829 entry');
+  assert.match(php, /const APP_VERSION = '10\.842';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.842'/);
+  assert.ok(php.includes("$add('10.842'"), 'php self-audit has the 10.829 entry');
+  assert.ok(php.includes("{v:'10.842'"), 'php UI changelog has the 10.829 entry');
+  assert.ok(ui.includes("{v:'10.842'"), 'node UI changelog has the 10.829 entry');
   // v10.827 delete-all in the bulk card + v10.828 periodic transfer intact
   assert.ok(php.includes('id="wbDelBtn"'), 'bulk-card delete-all still present');
   assert.match(php, /function wooBulkDeleteStep\(/);

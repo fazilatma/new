@@ -90,10 +90,10 @@ test('v10.839 queue card control row + JS in both UIs', () => {
 });
 
 test('v10.839 pins: scraper 10.839, plugin unchanged at v13.3.55', () => {
-  assert.match(php, /const APP_VERSION = '10\.841';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.841'/);
-  assert.ok(php.includes("$add('10.841'"), 'php self-audit has the 10.839 entry');
-  assert.ok(php.includes("{v:'10.841'"), 'php UI changelog has the 10.839 entry');
-  assert.ok(nodeUi.includes("{v:'10.841'"), 'node UI changelog has the 10.839 entry');
+  assert.match(php, /const APP_VERSION = '10\.842';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.842'/);
+  assert.ok(php.includes("$add('10.842'"), 'php self-audit has the 10.839 entry');
+  assert.ok(php.includes("{v:'10.842'"), 'php UI changelog has the 10.839 entry');
+  assert.ok(nodeUi.includes("{v:'10.842'"), 'node UI changelog has the 10.839 entry');
   assert.match(plugin, /Version:\s*13\.3\.55/);
 });
