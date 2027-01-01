@@ -75,15 +75,15 @@ test('v13.3.49 submit: gateway resolved from registered list; no-redirect errors
 });
 
 test('v13.3.49 pins: plugin version bump + identical deploy copy', () => {
-  assert.match(plugin, /Version:\s*13\.3\.51/);
-  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.51';"), 'panel fallback version');
+  assert.match(plugin, /Version:\s*13\.3\.52/);
+  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.52';"), 'panel fallback version');
   assert.equal(pluginDeploy, plugin, 'deploy copy identical');
 });
 
 test('v10.833 pins: scraper version bump + changelogs', () => {
-  assert.match(php, /const APP_VERSION = '10\.835';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.835'/);
-  assert.ok(php.includes("$add('10.835'"), 'php self-audit has the 10.833 entry');
-  assert.ok(php.includes("{v:'10.835'"), 'php UI changelog has the 10.833 entry');
-  assert.ok(ui.includes("{v:'10.835'"), 'node UI changelog has the 10.833 entry');
+  assert.match(php, /const APP_VERSION = '10\.836';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.836'/);
+  assert.ok(php.includes("$add('10.836'"), 'php self-audit has the 10.833 entry');
+  assert.ok(php.includes("{v:'10.836'"), 'php UI changelog has the 10.833 entry');
+  assert.ok(ui.includes("{v:'10.836'"), 'node UI changelog has the 10.833 entry');
 });

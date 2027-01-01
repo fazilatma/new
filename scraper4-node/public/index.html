@@ -13392,7 +13392,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.835';
+const S4_LOADED_VERSION='10.836';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13465,6 +13465,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.836', t:'⏰ ارسال کرون وردپرس به آدرس‌های اضافهٔ دلخواه (در agent.php)', items:[
+'علاوه بر آدرس پیش‌فرض cron_run، آدرس‌های کرون اضافهٔ مدیر هم با WP-Cron در هر اجرا صدا زده می‌شوند و نتیجه‌شان در پنل ثبت می‌شود.',
+'در agent.php v13.3.52 فیلد «آدرس‌های کرون اضافه» در کارت WP-Cron اضافه شد (هر خط یک آدرس، حداکثر ۲۰).',
+]},
 {v:'10.835', t:'🔄 رفع کارنکردن به‌روزرسانی خودکار افزونه از گیت‌هاب (در agent.php)', items:[
 'برنچ قدیمیِ ذخیره‌شده روی SHA ثابت گیر کرده بود و آپدیت خودکار هیچ نسخهٔ جدیدی نمی‌گرفت؛ حالا خودکار به برنچ جاری منتقل می‌شود.',
 'در agent.php v13.3.51 اگر کرون اجرا نشود بررسی هنگام ورود به مدیریت انجام می‌شود و پنل زمان کرون بعدی و SHA نصب‌شده را نشان می‌دهد.',

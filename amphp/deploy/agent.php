@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.51
+ * Version: 13.3.52
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -153,6 +153,7 @@ class Scraper_Auto_Shop_Plugin {
 			// WordPress Internal Cron (WP-Cron) Integration
 			'enable_wp_cron_sync'         => true,
 			'wp_cron_interval'            => 'every_30_mins',
+			'wp_cron_extra_urls'          => '',
 
 			// Store Title Typography & Font
 			'shop_title_font'             => 'vazirmatn', // vazirmatn, iranyekan, dana, yekanbakh, shabnam, sahel, iransans, morabba, parastoo, system, custom
@@ -6727,6 +6728,31 @@ class Scraper_Auto_Shop_Plugin {
 		}
 	}
 
+	/** v13.3.52: آدرس‌های کرون اضافهٔ مدیر (هر خط یک آدرس) — فقط http/https، حداکثر ۲۰ آدرس، بدون تکرار و بدون آدرس پیش‌فرض. */
+	public static function cron_ping_extra_urls( $settings = null ) {
+		if ( null === $settings ) {
+			$settings = self::get_settings();
+		}
+		$raw     = (string) ( $settings['wp_cron_extra_urls'] ?? '' );
+		$default = rtrim( plugins_url( 'scraper4.php?cron_run=1', __FILE__ ), '/' );
+		$seen    = array( $default => true );
+		$out     = array();
+		foreach ( preg_split( '/[\r\n]+/', $raw ) as $line ) {
+			$url = trim( $line );
+			if ( $url === '' ) continue;
+			$parts = parse_url( $url );
+			if ( ! $parts || ! in_array( $parts['scheme'] ?? '', array( 'http', 'https' ), true ) || empty( $parts['host'] ) ) continue;
+			$url = esc_url_raw( $url, array( 'http', 'https' ) );
+			if ( $url === '' ) continue;
+			$key = rtrim( $url, '/' );
+			if ( isset( $seen[ $key ] ) ) continue;
+			$seen[ $key ] = true;
+			$out[] = $url;
+			if ( count( $out ) >= 20 ) break;
+		}
+		return $out;
+	}
+
 	/**
 	 * Execute scraper4.php cron job from WordPress internal WP-Cron system.
 	 *
@@ -6777,6 +6803,19 @@ class Scraper_Auto_Shop_Plugin {
 			$message = 'خطای اتصال به اسکرپر: ' . $response->get_error_message();
 		}
 
+		/* v13.3.52: آدرس‌های کرون اضافهٔ مدیر هم در هر اجرا (خودکار و دستی) بعد از آدرس پیش‌فرض صدا زده می‌شوند. */
+		$extra_results = array();
+		foreach ( self::cron_ping_extra_urls() as $extra_url ) {
+			if ( microtime( true ) - $t0 > 240 ) break;
+			$er = wp_remote_get( $extra_url, array( 'timeout' => 20, 'blocking' => true, 'redirection' => 2, 'sslverify' => false ) );
+			if ( is_wp_error( $er ) ) {
+				$extra_results[] = array( 'url' => $extra_url, 'ok' => false, 'http_code' => 0, 'error' => $er->get_error_message() );
+			} else {
+				$ecode = (int) wp_remote_retrieve_response_code( $er );
+				$extra_results[] = array( 'url' => $extra_url, 'ok' => ( $ecode >= 200 && $ecode < 300 ), 'http_code' => $ecode, 'error' => '' );
+			}
+		}
+
 		$plugin_dir     = plugin_dir_path( __FILE__ );
 		$cron_last_file = $plugin_dir . 'cron_last_run.json';
 		$cron_last_data = array();
@@ -6794,6 +6833,9 @@ class Scraper_Auto_Shop_Plugin {
 			'took_sec'    => $took_sec,
 			'message'     => $message,
 			'cron_result' => $cron_last_data,
+			'extra_results' => $extra_results,
+			'extra_ok'      => count( array_filter( $extra_results, function( $r ) { return ! empty( $r['ok'] ); } ) ),
+			'extra_count'   => count( $extra_results ),
 		);
 
 		update_option( 'scraper_wpcron_last_run', $record );
@@ -6860,6 +6902,8 @@ class Scraper_Auto_Shop_Plugin {
 			'message'    => $res['message'],
 			'status'     => $res['status'],
 			'took_sec'   => $res['took_sec'],
+			'extra_ok'    => isset( $res['extra_ok'] ) ? intval( $res['extra_ok'] ) : 0,
+			'extra_count' => isset( $res['extra_count'] ) ? intval( $res['extra_count'] ) : 0,
 			'last_run'   => $res['date_fa'],
 			'next_human' => $next_human,
 		) );
@@ -6903,6 +6947,8 @@ class Scraper_Auto_Shop_Plugin {
 			'next_timestamp'  => $next_ts,
 			'next_human'      => $next_ts ? ( 'در ' . human_time_diff( time(), $next_ts ) . ' دیگر' ) : 'تعریف نشده',
 			'last_run'        => $last_run,
+			'default_url'     => plugins_url( 'scraper4.php?cron_run=1', __FILE__ ),
+			'extra_urls'      => self::cron_ping_extra_urls( $settings ),
 			'interval_labels' => $interval_labels,
 		);
 	}
@@ -12008,13 +12054,13 @@ class Scraper_Auto_Shop_Plugin {
 			'shop_title_custom_font', 'shop_title_font_size', 'shop_title_font_weight',
 			'default_column_layout', 'top_bar_notice', 'chat_window_title', 'chat_welcome_message',
 			'chat_button_position', 'ai_support_name', 'ai_system_prompt', 'checkout_title',
-			'checkout_note', 'checkout_cod_label', 'checkout_success_msg', 'wp_cron_interval',
+			'checkout_note', 'checkout_cod_label', 'checkout_success_msg', 'wp_cron_interval', 'wp_cron_extra_urls',
 			'bale_token', 'bale_chat_id', 'telegram_token', 'telegram_chat_id', 'rubika_token',
 			'rubika_chat_id', 'catalog_source', 'catalog_merge_prefer',
 		);
 		foreach ( $map_text as $k ) {
 			if ( array_key_exists( $k, $_POST ) ) {
-				if ( in_array( $k, array( 'chat_welcome_message', 'ai_system_prompt', 'checkout_note', 'checkout_success_msg' ), true ) ) {
+				if ( in_array( $k, array( 'chat_welcome_message', 'ai_system_prompt', 'checkout_note', 'checkout_success_msg', 'wp_cron_extra_urls' ), true ) ) {
 					$posted[ $k ] = sanitize_textarea_field( wp_unslash( (string) $_POST[ $k ] ) );
 				} else {
 					$posted[ $k ] = sanitize_text_field( wp_unslash( (string) $_POST[ $k ] ) );
@@ -13699,6 +13745,7 @@ public static function get_embedded_storefront_assets() {
 				// WordPress Cron (WP-Cron) Integration
 				'enable_wp_cron_sync'         => ! empty( $_POST['enable_wp_cron_sync'] ),
 				'wp_cron_interval'            => sanitize_text_field( $_POST['wp_cron_interval'] ?? 'every_30_mins' ),
+				'wp_cron_extra_urls'          => sanitize_textarea_field( $_POST['wp_cron_extra_urls'] ?? '' ),
 			);
 			update_option( self::OPTION_NAME, $new_settings );
 			delete_transient( 'scraper_shop_cached_products' );
@@ -13787,7 +13834,7 @@ public static function get_embedded_storefront_assets() {
 		$woo_direct_ready = $woo_has_wc && $woo_enabled && in_array( $woo_sync_mode, array( 'direct', 'auto' ), true );
 		$scraper_direct_url = plugins_url( 'scraper4.php', __FILE__ );
 		/* v13.3.46: نسخهٔ افزونه از هدر همین فایل خوانده و در پنل نوشته می‌شود (نشان قبلی v13.3.32 ثابت و کهنه بود) */
-		$amphp_plugin_version = '13.3.51';
+		$amphp_plugin_version = '13.3.52';
 		if ( function_exists( 'get_file_data' ) ) {
 			$amphp_plugin_data = get_file_data( __FILE__, array( 'Version' => 'Version' ), 'plugin' );
 			if ( ! empty( $amphp_plugin_data['Version'] ) ) { $amphp_plugin_version = (string) $amphp_plugin_data['Version']; }
@@ -15727,7 +15774,7 @@ public static function get_embedded_storefront_assets() {
 							</div>
 
 							<p style="color:#475569; font-size:0.9rem; line-height:1.7; margin-top:0;">
-								<strong>بدون نیاز به تنظیمات پیچیده cPanel یا هاست!</strong> سیستم کران‌جاب داخلی وردپرس (WP-Cron) به صورت کاملاً خودکار و در بازه‌های مشخص، فرآیند اجرای کران‌جاب این صفحه (<code>scraper4.php?cron_run=1</code>)، استخراج محصولات جدید، بررسی تغییر قیمت‌ها و همگام‌سازی را در پس‌زمینه انجام می‌دهد.
+								<strong>بدون نیاز به تنظیمات پیچیده cPanel یا هاست!</strong> سیستم کران‌جاب داخلی وردپرس (WP-Cron) به صورت کاملاً خودکار و در بازه‌های مشخص، فرآیند اجرای کران‌جاب این صفحه (<code>scraper4.php?cron_run=1</code>)، استخراج محصولات جدید، بررسی تغییر قیمت‌ها و همگام‌سازی را در پس‌زمینه انجام می‌دهد. آدرس‌های کرون اضافهٔ دلخواه شما (فیلد پایین همین کارت) هم در هر اجرا، بعد از آدرس پیش‌فرض، صدا زده می‌شوند.
 							</p>
 
 							<!-- وضعیت زنده کران‌جاب -->
@@ -15748,7 +15795,7 @@ public static function get_embedded_storefront_assets() {
 										<?php echo ! empty( $wpcron_info['last_run']['date_fa'] ) ? esc_html( $wpcron_info['last_run']['date_fa'] ) : 'هنوز اجرا نشده'; ?>
 									</div>
 									<div style="font-size:0.75rem; color:<?php echo ( ( $wpcron_info['last_run']['status'] ?? '' ) === 'success' ) ? '#059669' : '#64748b'; ?>; margin-top:2px;">
-										<?php echo ! empty( $wpcron_info['last_run']['took_sec'] ) ? ( 'مدت زمان: ' . esc_html( $wpcron_info['last_run']['took_sec'] ) . ' ثانیه' ) : '—'; ?>
+										<?php echo ! empty( $wpcron_info['last_run']['took_sec'] ) ? ( 'مدت زمان: ' . esc_html( $wpcron_info['last_run']['took_sec'] ) . ' ثانیه' ) : '—'; ?><br>آدرس اضافه: <?php echo isset( $wpcron_info['last_run']['extra_count'] ) ? ( intval( $wpcron_info['last_run']['extra_ok'] ?? 0 ) . ' از ' . intval( $wpcron_info['last_run']['extra_count'] ) . ' پاسخ موفق' ) : '—'; ?>
 									</div>
 								</div>
 							</div>
@@ -15777,6 +15824,20 @@ public static function get_embedded_storefront_assets() {
 										<p class="description">تعیین بازه تکرار اجرای خودکار کران اسکرپر در سیستم وردپرس.</p>
 									</td>
 								</tr>
+							<tr>
+								<th scope="row">آدرس پیش‌فرض کرون:</th>
+								<td>
+									<code dir="ltr" style="background:#f1f5f9; padding:4px 8px; border-radius:6px; font-size:0.82rem; word-break:break-all;"><?php echo esc_url( $wpcron_info['default_url'] ); ?></code>
+									<p class="description">آدرس پیش‌فرض از روی مسیر واقعی افزونه روی همین سایت ساخته می‌شود و در هر اجرا همیشه صدا زده می‌شود.</p>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row">آدرس‌های کرون اضافه:</th>
+								<td>
+									<textarea name="wp_cron_extra_urls" rows="4" class="large-text code" dir="ltr" placeholder="https://example.com/scraper4.php?cron_run=1"><?php echo esc_textarea( $opts['wp_cron_extra_urls'] ?? '' ); ?></textarea>
+									<p class="description">هر خط یک آدرس کامل (http/https). در هر اجرای WP-Cron و همچنین اجرای دستی، بعد از آدرس پیش‌فرض به این آدرس‌ها هم درخواست کرون ارسال می‌شود (حداکثر ۲۰ آدرس). نتیجهٔ هر آدرس در «آخرین اجرای خودکار» ثبت می‌شود.</p>
+								</td>
+							</tr>
 							</table>
 
 							<!-- دکمه اجرای دستی همین حالا -->
@@ -17972,7 +18033,7 @@ $('#scraperAdminTabs .scraper-tab-link').on('click', function(e){
 					success: function(res){
 						$allBtns.prop('disabled', false).html('<span>⚡</span> اجرای دستی کران‌جاب همین حالا (Run Now)');
 						if (res.success && res.data) {
-							$status.css({'background': '#f0fdf4', 'color': '#15803d', 'border': '1px solid #bbf7d0'}).html('✅ ' + (res.data.message || 'کران‌جاب با موفقیت اجرا گردید.') + ' (زمان: ' + res.data.took_sec + ' ثانیه)');
+							$status.css({'background': '#f0fdf4', 'color': '#15803d', 'border': '1px solid #bbf7d0'}).html('✅ ' + (res.data.message || 'کران‌جاب با موفقیت اجرا گردید.') + ' (زمان: ' + res.data.took_sec + ' ثانیه)' + (res.data.extra_count ? ' — آدرس اضافه: ' + res.data.extra_ok + ' از ' + res.data.extra_count + ' پاسخ موفق' : ''));
 							$('#wpCronLastRunText, #wpCronQuickLastRun').text(res.data.last_run);
 							$('#wpCronNextRunText, #wpCronQuickNextRun').text('در ' + res.data.next_human + ' دیگر');
 						} else {
