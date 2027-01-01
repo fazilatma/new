@@ -160,5 +160,5 @@ test('v10.807 static guards: parser routes + payload + changelog (Node & PHP)', 
   assert.ok(fetchSrc.includes('bodyObj.sort = route.sort'), 'node payload forwards sort');
   assert.match(html, /\{v:'10\.807'/);
   assert.ok(php.includes("(product-list|campaign|landing)"), 'php parser product-list route');
-  assert.ok(php.includes("const APP_VERSION = '10.847';"), 'php version parity 10.807');
+  assert.ok(php.includes("const APP_VERSION = '10.848';"), 'php version parity 10.807');
 });

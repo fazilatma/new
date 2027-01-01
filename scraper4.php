@@ -430,7 +430,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.847';
+const APP_VERSION = '10.848';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -2580,10 +2580,69 @@ function s4WorkerRunMatrixFix(array $payload): array {
         'periodic_source'=>(string)($payload['source']??'manual'),
         'duplicate_keep'=>(string)($payload['duplicate_keep']??'newest'),'view_filters'=>is_array($payload['view_filters']??null)?$payload['view_filters']:[],'selected_destinations'=>array_values((array)($payload['selected_destinations']??[])),'min_matrix_generated_at'=>max(0,(int)($payload['min_matrix_generated_at']??0)),'max_items'=>max(0,(int)($payload['max_items']??0)),'checkpoint'=>null];
     if($resume){$old=matrixFixProgressRead();$cp=is_array($old['checkpoint']??null)?$old['checkpoint']:null;if($cp&&(string)($cp['scope']??'all')===$scope)$opts['checkpoint']=$cp;}
-    $fp=@fopen(SYNC_MATRIX_FIX_LOCK_FILE,'c');if(!$fp||!@flock($fp,LOCK_EX)){if($fp)@fclose($fp);return ['ok'=>false,'error'=>'matrix_fix_lock_failed'];}
+    $fp=@fopen(SYNC_MATRIX_FIX_LOCK_FILE,'c');
+    /* v10.848: bounded lock wait. A blocking LOCK_EX here hung the child -
+       and therefore the daemon - forever when an orphaned predecessor still
+       held the fix lock. Retryable lock_busy requeue instead of a hang. */
+    $__fixLocked=false;
+    if($fp){$__fixLocked=@flock($fp,LOCK_EX|LOCK_NB);$__fixWaitUntil=microtime(true)+30;while(!$__fixLocked&&microtime(true)<$__fixWaitUntil){usleep(200000);$__fixLocked=@flock($fp,LOCK_EX|LOCK_NB);}}
+    if(!$__fixLocked){if($fp)@fclose($fp);return ['ok'=>false,'retryable'=>true,'retry_reason'=>'matrix_fix_lock_busy','retry_delay'=>30,'error'=>'matrix_fix_lock_busy'];}
     try{matrixFixClearStaleStop((float)($payload['requested_at']??0));matrixFixProgress(['running'=>true,'done'=>false,'queued'=>false,'worker'=>true,'phase'=>'شروع worker','runner_pid'=>(int)@getmypid(),'runner_kind'=>'matrix_fix_worker']);return matrixFixRun($opts);}
     catch(Throwable $e){$st=matrixFixProgressRead();matrixFixProgress(['running'=>false,'done'=>true,'stale'=>true,'error'=>$e->getMessage(),'checkpoint'=>is_array($st['checkpoint']??null)?$st['checkpoint']:null,'log_add'=>['❌ خطای worker اصلاح: '.$e->getMessage().' — checkpoint حفظ شد']]);return ['ok'=>false,'error'=>$e->getMessage()];}
     finally{@flock($fp,LOCK_UN);@fclose($fp);}
+}
+function s4ExecCaptureTimeout(string $cmd, int $timeoutSec, ?callable $heartbeatCb = null): array {
+    /* v10.848: bounded exec. The bare @exec path had no timeout at all — a
+       hung matrix_fix child blocked the daemon forever, freezing its
+       heartbeat and stalling every queued send/build behind it. */
+    if (!function_exists('proc_open')) {
+        $out = []; $rc = 0; @exec($cmd, $out, $rc);
+        return ['out' => $out, 'rc' => $rc, 'timeout' => false];
+    }
+    $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+    $proc = @proc_open($cmd, $descriptors, $pipes);
+    if (!is_resource($proc)) {
+        $out = []; $rc = 0; @exec($cmd, $out, $rc);
+        return ['out' => $out, 'rc' => $rc, 'timeout' => false];
+    }
+    @fclose($pipes[0]);
+    stream_set_blocking($pipes[1], false); stream_set_blocking($pipes[2], false);
+    $buf = ''; $rc = -1; $timedOut = false;
+    $deadline = microtime(true) + max(10, $timeoutSec);
+    $lastBeat = microtime(true);
+    while (true) {
+        $read = [$pipes[1], $pipes[2]]; $write = null; $except = null;
+        $ready = @stream_select($read, $write, $except, 0, 200000);
+        if ($ready !== false && is_array($read)) {
+            foreach ($read as $pipe) {
+                $chunk = @fread($pipe, 8192);
+                if (is_string($chunk) && $chunk !== '') $buf .= $chunk;
+            }
+        }
+        $now = microtime(true);
+        if ($heartbeatCb && ($now - $lastBeat) >= 30) { $lastBeat = $now; try { $heartbeatCb(); } catch (Throwable $_e) {} }
+        $status = @proc_get_status($proc);
+        if (is_array($status) && empty($status['running'])) {
+            $rc = (int)$status['exitcode'];
+            foreach ([$pipes[1], $pipes[2]] as $pipe) {
+                $rest = @stream_get_contents($pipe);
+                if (is_string($rest) && $rest !== '') $buf .= $rest;
+            }
+            break;
+        }
+        if ($now >= $deadline) {
+            $timedOut = true; $rc = 124;
+            try { @proc_terminate($proc, 9); } catch (Throwable $_e) {}
+            break;
+        }
+    }
+    @fclose($pipes[1]); @fclose($pipes[2]);
+    $closeRc = (int)@proc_close($proc);
+    if ($timedOut) $rc = 124;
+    elseif ($rc < 0) $rc = $closeRc;
+    if ($rc < 0) $rc = 0;
+    $out = $buf === '' ? [] : explode("\n", str_replace("\r\n", "\n", $buf));
+    return ['out' => $out, 'rc' => $rc, 'timeout' => $timedOut];
 }
 function s4WorkerRunMatrixFixChild(array $payload): array {
     /* v10.741: exec-disabled hosts run the very same slice through a blocking
@@ -2608,7 +2667,9 @@ function s4WorkerRunMatrixFixChild(array $payload): array {
            LiteSpeed/Apache, which answered 414/400 — the parent saw rc=2 and
            reported matrix_child_exit_2 forever. Carry it in the request body. */
         if($httpChild){$hc=s4HttpChildExec(['matrix_fix_cli'=>'1'],900,['matrix_fix_payload'=>$arg]);$out=(array)$hc['out'];$rc=(int)$hc['rc'];$hcHttp=(int)($hc['http']??0);}
-        else{$cmd=s4CliPhpCommand($php,$mem).' '.escapeshellarg(__FILE__).' matrix_fix '.escapeshellarg($arg).' 2>&1';@exec($cmd,$out,$rc);}
+        else{$cmd=s4CliPhpCommand($php,$mem).' '.escapeshellarg(__FILE__).' matrix_fix '.escapeshellarg($arg).' 2>&1';
+            $__eo=s4ExecCaptureTimeout($cmd,600,static function()use($segments){s4WorkerStateWrite(['phase'=>'job','job_type'=>'matrix_fix','job_segment'=>$segments,'heartbeat'=>time()]);});
+            $out=(array)$__eo['out'];$rc=(int)$__eo['rc'];if(!empty($__eo['timeout']))$out[]='[matrix_fix child timeout 600s — killed]';}
         $decoded=null;
         for($i=count($out)-1;$i>=0;$i--){$j=json_decode((string)$out[$i],true);if(is_array($j)){$decoded=$j;break;}}
         if(!is_array($decoded))$decoded=['ok'=>false,'error'=>'matrix_fix_child_no_json'];
@@ -2671,7 +2732,10 @@ function s4WorkerRunMatrixBuild(array $payload): array {
     }
     unset($old,$cp);
     $fp = @fopen(SYNC_MATRIX_LOCK_FILE, 'c');
-    if (!$fp || !@flock($fp, LOCK_EX)) { if ($fp) @fclose($fp); return ['ok'=>false,'error'=>'matrix_lock_failed']; }
+    /* v10.848: bounded lock wait in the daemon (see matrix fix lock above). */
+    $__buildLocked = false;
+    if ($fp) { $__buildLocked = @flock($fp, LOCK_EX | LOCK_NB); $__buildWaitUntil = microtime(true) + 20; while (!$__buildLocked && microtime(true) < $__buildWaitUntil) { usleep(200000); $__buildLocked = @flock($fp, LOCK_EX | LOCK_NB); } }
+    if (!$__buildLocked) { if ($fp) @fclose($fp); return ['ok'=>false,'retryable'=>true,'retry_reason'=>'matrix_build_lock_busy','retry_delay'=>30,'error'=>'matrix_lock_busy']; }
     try {
         if ($opts['checkpoint'] === null && function_exists('matrixFetchCursorFile')) @unlink(matrixFetchCursorFile());
         if ($opts['checkpoint'] === null) @unlink(SYNC_MATRIX_CHECKPOINT_FILE);
@@ -2744,7 +2808,9 @@ function s4WorkerRunMatrixChild(array $payload): array {
         $arg=rtrim(strtr(base64_encode($raw),'+/','-_'),'=');
         $out=[];$rc=0;
         if($httpChild){$hc=s4HttpChildExec(['matrix_build_cli'=>'1'],900,['matrix_payload'=>$arg]);$out=(array)$hc['out'];$rc=(int)$hc['rc'];$hcHttp=(int)($hc['http']??0);}
-        else{$cmd=s4CliPhpCommand($php,$mem).' '.escapeshellarg(__FILE__).' matrix_build '.escapeshellarg($arg).' 2>&1';@exec($cmd,$out,$rc);}
+        else{$cmd=s4CliPhpCommand($php,$mem).' '.escapeshellarg(__FILE__).' matrix_build '.escapeshellarg($arg).' 2>&1';
+            $__eo=s4ExecCaptureTimeout($cmd,600,static function()use($segments){s4WorkerStateWrite(['phase'=>'matrix','job_type'=>'matrix_build','job_segment'=>$segments,'heartbeat'=>time()]);});
+            $out=(array)$__eo['out'];$rc=(int)$__eo['rc'];if(!empty($__eo['timeout']))$out[]='[matrix_build child timeout 600s — killed]';}
         $tail=trim(implode("\n",array_slice($out,-20)));$decoded=null;
         for($i=count($out)-1;$i>=0;$i--){$j=json_decode((string)$out[$i],true);if(is_array($j)){$decoded=$j;break;}}
         $decodedSliceOk=is_array($decoded)&&(!empty($decoded['ok'])||!empty($decoded['yielded'])||!empty($decoded['resume_needed']));
@@ -58769,6 +58835,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.848','جلوگیری از هنگ daemon روی چایلد اصلاح مغایرت (timeout و قفل محدود)',
+        strpos($selfSrc,"{v:'10." . "848'")!==false
+        && strpos($selfSrc,'s4ExecCaptureTimeout')!==false
+        && strpos($selfSrc,'matrix_fix_lock_busy')!==false
+        && strpos($selfSrc,'matrix_build_lock_busy')!==false
+        &&version_compare(APP_VERSION,'10.848','>='));
     $add('10.847','آزادسازی خودکار قفل کران گیرکرده (takeover پس از ۱۸۰۰ ثانیه)',
         strpos($selfSrc,"{v:'10." . "847'")!==false
         && strpos($selfSrc,'_cronLockStolen')!==false
@@ -121193,6 +121265,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.848', t:'🛡 جلوگیری از هنگ daemon روی چایلد اصلاح مغایرت', items:[
+'چایلد اصلاح مغایرت با سقف زمانی ۶۰۰ ثانیه اجرا می‌شود: قبلاً exec بدون timeout، چایلد هنگ‌کرده را برای همیشه نگه می‌داشت؛ heartbeat daemon فریز می‌شد و کل صف worker (ارسال‌ها، استخراج و ساخت جدول) می‌خوابید. حالا پس از سقف، چایلد کشته و کار از checkpoint ادامه داده می‌شود و در طول اجرا هم heartbeat daemon هر ۳۰ ثانیه تازه می‌شود.',
+'گرفتن قفل‌های اصلاح و ساخت جدول در worker به انتظار محدود تبدیل شد: اگر یتیمِ اجرای قبلی قفل را نگه داشته باشد، کار به‌جای خواب ابدی با دلیل matrix_fix_lock_busy یا matrix_build_lock_busy به صف برمی‌گردد و دوباره تلاش می‌کند.',
+'در تست زنده دیده شد: heartbeat daemon روی یک job اصلاح مغایرت بیش از ده دقیقه ثابت مانده بود در حالی که چایلد در انتظار قفل یا شبکه بود و هیچ کار دیگری از صف worker جلو نمی‌رفت.',
+]},
   {v:'10.847', t:'🔓 آزادسازی خودکار قفل کرانِ گیرکرده', items:[
 'قفل واقعی کران پس از ساعت‌ها گیرکردنِ یک اجرا آزاد می‌شود: اجرای کرانی که داخل حلقهٔ پردازش گیر می‌کرد قفل را نگه داشته بود و همهٔ پالس‌های بعدی «رد شد» می‌گرفتند و زمان‌بند همگام‌سازی هرگز اجرا نمی‌شد (در تست زنده: بیش از ۵ ساعت). حالا دارندهٔ قفل timestamp و pid شروعش را در فایل قفل می‌نویسد و اگر عمر قفل از ۱۸۰۰ ثانیه بگذرد، پالس بعدی مسیر قفل را با سریال‌ساز ضد race می‌چرخاند و روی inode تازه قفل می‌گیرد؛ برش‌های عادی کران HTTP حداکثر ۷۵ ثانیه‌اند پس این آستانه به دارندهٔ سالم هرگز نمی‌رسد.',
 'در پاسخ «قفل در اختیار اجرای قبلی است» حالا عمر قفل هم گزارش می‌شود (lock_age_sec) تا گیرکردن‌های بعدی سریع‌تر دیده و ریشه‌یابی شوند.',

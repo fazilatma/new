@@ -96,7 +96,7 @@ test('v10.843 admin can set/clear the token from the settings panel; status neve
 });
 
 test('v10.843 pins: scraper 10.843, plugin still 13.3.55', () => {
-  assert.match(php, /const APP_VERSION = '10\.847';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.847'/);
+  assert.match(php, /const APP_VERSION = '10\.848';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.848'/);
   assert.ok(plugin.includes("$amphp_plugin_version = '13.3.55';"), 'plugin version unchanged');
 });

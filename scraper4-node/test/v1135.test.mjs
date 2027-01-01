@@ -78,10 +78,10 @@ test('v10.830 existing chunked trash-all flow intact (single implementation)', (
 });
 
 test('v10.830 pins: scraper version bump + changelogs', () => {
-  assert.match(php, /const APP_VERSION = '10\.847';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.847'/);
-  assert.ok(php.includes("$add('10.847'"), 'php self-audit has the 10.830 entry');
-  assert.ok(php.includes("{v:'10.847'"), 'php UI changelog has the 10.830 entry');
-  assert.ok(ui.includes("{v:'10.847'"), 'node UI changelog has the 10.830 entry');
+  assert.match(php, /const APP_VERSION = '10\.848';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.848'/);
+  assert.ok(php.includes("$add('10.848'"), 'php self-audit has the 10.830 entry');
+  assert.ok(php.includes("{v:'10.848'"), 'php UI changelog has the 10.830 entry');
+  assert.ok(ui.includes("{v:'10.848'"), 'node UI changelog has the 10.830 entry');
   assert.ok(php.includes('amphp/agent.php'), 'scraper changelog references the WP plugin file');
 });

@@ -39,7 +39,7 @@ test('v10.815 toggle wiring static guards (Node + PHP)', async () => {
   assert.ok(srv.includes('function adminPathEnabledOf'), 'node gate helper');
   assert.ok(php.includes('$__s4AdminPathEnabled'), 'php admin path gate flag');
   assert.ok(php.includes("$conn['admin_path_enabled']"), 'php save handler persists the toggle');
-  assert.ok(php.includes("const APP_VERSION = '10.847';"), 'php version parity');
+  assert.ok(php.includes("const APP_VERSION = '10.848';"), 'php version parity');
   assert.ok(php.includes("{v:'10.822'"), 'php changelog entry');
   assert.ok(php.includes("$add('10.822'"), 'php self-audit entry');
 });
@@ -48,7 +48,7 @@ test('v10.815 /admin toggle behavior: default on, off removes sub-address, on re
   const getAdmin = async () => {
     const res = await fetch(base + '/admin');
     const text = await res.text();
-    return { status: res.status, admin: text.includes("S4_LOADED_VERSION='10.847'") };
+    return { status: res.status, admin: text.includes("S4_LOADED_VERSION='10.848'") };
   };
   assert.equal((await getAdmin()).admin, true, 'default (no saved key): /admin serves admin');
 
@@ -65,7 +65,7 @@ test('v10.815 /admin toggle behavior: default on, off removes sub-address, on re
   await postToggle('0');
   assert.equal((await getAdmin()).admin, false, 'toggle off: /admin no longer serves the admin shell');
   const q = await (await fetch(base + '/?s4_admin=1')).text();
-  assert.ok(q.includes("S4_LOADED_VERSION='10.847'"), '?s4_admin=1 still reaches admin (switch scopes to the path alias)');
+  assert.ok(q.includes("S4_LOADED_VERSION='10.848'"), '?s4_admin=1 still reaches admin (switch scopes to the path alias)');
 
   await postToggle('1');
   assert.equal((await getAdmin()).admin, true, 'toggle on: /admin serves admin again');
