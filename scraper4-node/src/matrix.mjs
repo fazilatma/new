@@ -176,7 +176,7 @@ export async function matrixFixProgress(store, patch) {
 export async function matrixResultSave(store, data) {
   const out = { ...data };
   if (!out.generated_at) out.generated_at = nowSec();
-  out.version = '10.842';
+  out.version = '10.843';
   await store.writeJson(MATRIX_RESULT_FILE, out);
   return true;
 }

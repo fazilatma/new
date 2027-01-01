@@ -64,11 +64,11 @@ test('v10.829 plugin version is written in the panel', () => {
 });
 
 test('v10.829 pins: version bump + changelogs + earlier bulk features intact', () => {
-  assert.match(php, /const APP_VERSION = '10\.842';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.842'/);
-  assert.ok(php.includes("$add('10.842'"), 'php self-audit has the 10.829 entry');
-  assert.ok(php.includes("{v:'10.842'"), 'php UI changelog has the 10.829 entry');
-  assert.ok(ui.includes("{v:'10.842'"), 'node UI changelog has the 10.829 entry');
+  assert.match(php, /const APP_VERSION = '10\.843';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.843'/);
+  assert.ok(php.includes("$add('10.843'"), 'php self-audit has the 10.829 entry');
+  assert.ok(php.includes("{v:'10.843'"), 'php UI changelog has the 10.829 entry');
+  assert.ok(ui.includes("{v:'10.843'"), 'node UI changelog has the 10.829 entry');
   // v10.827 delete-all in the bulk card + v10.828 periodic transfer intact
   assert.ok(php.includes('id="wbDelBtn"'), 'bulk-card delete-all still present');
   assert.match(php, /function wooBulkDeleteStep\(/);
