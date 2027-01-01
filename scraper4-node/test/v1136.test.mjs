@@ -60,15 +60,15 @@ test('v13.3.47 context: noise suppression is default-on and admin-wide (why it b
 });
 
 test('v13.3.47 pins: plugin version bump + identical deploy copy', () => {
-  assert.match(plugin, /Version:\s*13\.3\.50/);
-  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.50';"), 'panel fallback version');
+  assert.match(plugin, /Version:\s*13\.3\.51/);
+  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.51';"), 'panel fallback version');
   assert.equal(pluginDeploy, plugin, 'deploy copy identical');
 });
 
 test('v10.831 pins: scraper version bump + changelogs', () => {
-  assert.match(php, /const APP_VERSION = '10\.834';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.834'/);
-  assert.ok(php.includes("$add('10.834'"), 'php self-audit has the 10.831 entry');
-  assert.ok(php.includes("{v:'10.834'"), 'php UI changelog has the 10.831 entry');
-  assert.ok(ui.includes("{v:'10.834'"), 'node UI changelog has the 10.831 entry');
+  assert.match(php, /const APP_VERSION = '10\.835';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.835'/);
+  assert.ok(php.includes("$add('10.835'"), 'php self-audit has the 10.831 entry');
+  assert.ok(php.includes("{v:'10.835'"), 'php UI changelog has the 10.831 entry');
+  assert.ok(ui.includes("{v:'10.835'"), 'node UI changelog has the 10.831 entry');
 });

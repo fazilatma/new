@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.50
+ * Version: 13.3.51
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -257,6 +257,7 @@ class Scraper_Auto_Shop_Plugin {
 		add_action( 'rest_api_init', array( __CLASS__, 'register_wc_cleanup_routes' ) );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_wc_price_routes' ) );
 		add_action( 'init', array( __CLASS__, 'github_update_schedule' ) );
+		add_action( 'admin_init', array( __CLASS__, 'github_update_maybe_run_due' ) );
 		add_action( self::GITHUB_UPDATE_HOOK, array( __CLASS__, 'github_update_run' ) );
 		add_action( 'admin_post_amphp_github_update', array( __CLASS__, 'github_update_admin_save' ) );
 
@@ -491,7 +492,34 @@ class Scraper_Auto_Shop_Plugin {
 		return true;
 	}
 
+	/** v13.3.51: برنچ‌های قدیمیِ پیش‌فرضِ ذخیره‌شده (پیش از v13.3.48) روی SHA ثابتی مانده‌اند و دیگر آپدیت جدیدی نمی‌گیرند؛
+	 * برای همین مخزن به برنچ جاری پروژه منتقل می‌شوند و installed_sha خالی می‌شود تا نسخهٔ جاری در بررسی بعدی نصب شود. */
+	public static function github_update_migrate_stale_branch() {
+		$config = self::github_update_config();
+		if ( ( $config['repo'] ?? '' ) !== 'fazilatma/new' ) return;
+		if ( ! in_array( $config['branch'] ?? '', array( 'arena/9c213522-new', 'arena/5492d2fa-new' ), true ) ) return;
+		$config['branch'] = 'arena/5c1ba61d-new';
+		$config['installed_sha'] = '';
+		$config['last_message'] = 'برنچ قدیمی به برنچ جاری پروژه منتقل شد؛ در بررسی بعدی نسخهٔ جاری دانلود می‌شود.';
+		update_option( self::GITHUB_UPDATE_OPTION, $config, false );
+	}
+
+	/** v13.3.51: اگر WP-Cron هاست اجرا نشود (DISABLE_WP_CRON یا رویداد گم‌شده)، بررسیِ سررسید هنگام ورود به مدیریت هم انجام می‌شود (حداکثر ساعتی یک بار). */
+	public static function github_update_maybe_run_due() {
+		if ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) return;
+		$action = isset( $_REQUEST['action'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['action'] ) ) : '';
+		if ( $action === 'amphp_github_update' ) return;
+		self::github_update_migrate_stale_branch();
+		$config = self::github_update_config();
+		if ( empty( $config['enabled'] ) ) return;
+		$hour = defined( 'HOUR_IN_SECONDS' ) ? HOUR_IN_SECONDS : 3600;
+		$last = ! empty( $config['last_check'] ) ? strtotime( $config['last_check'] ) : false;
+		if ( $last !== false && ( time() - $last ) < $hour ) return;
+		self::github_update_run( false );
+	}
+
 	public static function github_update_schedule() {
+		self::github_update_migrate_stale_branch();
 		$config = self::github_update_config();
 		if ( empty( $config['enabled'] ) ) {
 			if ( wp_next_scheduled( self::GITHUB_UPDATE_HOOK ) ) { wp_clear_scheduled_hook( self::GITHUB_UPDATE_HOOK ); }
@@ -531,6 +559,7 @@ class Scraper_Auto_Shop_Plugin {
 	}
 
 	public static function github_update_run( $manual = false ) {
+		self::github_update_migrate_stale_branch();
 		$config = self::github_update_config();
 		if ( ! $manual && empty( $config['enabled'] ) ) { return; }
 		if ( ! self::github_update_valid_config( $config['repo'], $config['branch'], $config['path'] ) ) { return; }
@@ -13758,7 +13787,7 @@ public static function get_embedded_storefront_assets() {
 		$woo_direct_ready = $woo_has_wc && $woo_enabled && in_array( $woo_sync_mode, array( 'direct', 'auto' ), true );
 		$scraper_direct_url = plugins_url( 'scraper4.php', __FILE__ );
 		/* v13.3.46: نسخهٔ افزونه از هدر همین فایل خوانده و در پنل نوشته می‌شود (نشان قبلی v13.3.32 ثابت و کهنه بود) */
-		$amphp_plugin_version = '13.3.50';
+		$amphp_plugin_version = '13.3.51';
 		if ( function_exists( 'get_file_data' ) ) {
 			$amphp_plugin_data = get_file_data( __FILE__, array( 'Version' => 'Version' ), 'plugin' );
 			if ( ! empty( $amphp_plugin_data['Version'] ) ) { $amphp_plugin_version = (string) $amphp_plugin_data['Version']; }
@@ -13828,8 +13857,8 @@ public static function get_embedded_storefront_assets() {
 					<button type="submit" class="button button-primary">ذخیره تنظیمات</button>
 					<button type="submit" name="check_now" value="1" class="button">ذخیره و بررسی فوری</button>
 				</form>
-				<p>بررسی تقریباً ساعتی با WP-Cron انجام می‌شود؛ روی سایت کم‌ترافیک ممکن است دیرتر اجرا شود. هاست باید به api.github.com دسترسی و اجازهٔ نوشتن فایل‌ها را داشته باشد.</p>
-				<p>آخرین بررسی: <?php echo esc_html( $update_config['last_check'] ?: 'هنوز انجام نشده' ); ?><br>نتیجه: <?php echo esc_html( $update_config['last_message'] ?: '—' ); ?></p>
+				<p>بررسی تقریباً ساعتی با WP-Cron انجام می‌شود و اگر کرون هاست اجرا نشود، هنگام ورود به مدیریت هم حداکثر ساعتی یک بار بررسی می‌شود. برنچ باید <code dir="ltr">arena/5c1ba61d-new</code> باشد؛ برنچ‌های قدیمیِ ذخیره‌شده به‌صورت خودکار به همین برنچ منتقل می‌شوند. هاست باید به api.github.com دسترسی و اجازهٔ نوشتن فایل‌ها را داشته باشد.</p>
+				<p>آخرین بررسی: <?php echo esc_html( $update_config['last_check'] ?: 'هنوز انجام نشده' ); ?><br>نتیجه: <?php echo esc_html( $update_config['last_message'] ?: '—' ); ?><br>زمان اجرای بعدی کرون: <?php $amphp_gh_next = wp_next_scheduled( self::GITHUB_UPDATE_HOOK ); echo esc_html( $amphp_gh_next ? wp_date( 'Y/m/d H:i:s', $amphp_gh_next ) : 'زمان‌بندی نشده (تیک فعال‌سازی را بزنید و ذخیره کنید)' ); ?><br>آخرین نسخهٔ نصب‌شده از گیت‌هاب (SHA): <code dir="ltr"><?php echo esc_html( ! empty( $update_config['installed_sha'] ) ? substr( $update_config['installed_sha'], 0, 12 ) : '—' ); ?></code></p>
 			</section>
 			<?php endif; ?>
 			<section style="background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:16px;margin:12px 0;">

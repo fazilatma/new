@@ -42,7 +42,7 @@ test('v10.816 static guards (Node + PHP parity, labels, version)', async () => {
   assert.ok(php.includes("$engine === 'snappshop_api'"), 'php snappshop_api branch');
   assert.ok(php.includes("$usedEngine = 'Snappshop apix API'"), 'php apix label');
   assert.ok(php.includes('data-snappshop-api="1"'), 'php apix marker checks');
-  assert.ok(php.includes("const APP_VERSION = '10.834';"), 'php version parity');
+  assert.ok(php.includes("const APP_VERSION = '10.835';"), 'php version parity');
   assert.ok(php.includes("{v:'10.822'"), 'php changelog entry');
   assert.ok(php.includes("$add('10.822'"), 'php self-audit entry');
 });
