@@ -75,8 +75,8 @@ test('v10.827 delete-all: guarded chunked deletion (direct + REST batch)', () =>
 });
 
 test('v10.827 pins: version bump + changelogs + deploy safety', () => {
-  assert.match(php, /const APP_VERSION = '10\.830';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.830'/);
+  assert.match(php, /const APP_VERSION = '10\.831';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.831'/);
   assert.ok(php.includes("$add('10.827'"), 'php self-audit has the 10.827 entry');
   assert.ok(php.includes("{v:'10.827'"), 'php UI changelog has the 10.827 entry');
   assert.ok(ui.includes("{v:'10.827'"), 'node UI changelog has the 10.827 entry');

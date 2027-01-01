@@ -193,13 +193,13 @@ test('index embeds profile summaries; tombstoned profiles disappear', async () =
 test('runtime_health, code_update_status and code_auto_update shapes', async () => {
   const health = await getJson('/?runtime_health=1&_health=123');
   assert.equal(health.body.ok, true);
-  assert.equal(health.body.version, '10.830');
+  assert.equal(health.body.version, '10.831');
   assert.equal(health.body.sapi, 'node');
   assert.equal(typeof health.body.at, 'number');
 
   const status = await getJson('/?code_update_status=1');
   assert.equal(status.body.ok, true);
-  assert.equal(status.body.disk_version, '10.830'); // must equal S4_LOADED_VERSION: no reload loop
+  assert.equal(status.body.disk_version, '10.831'); // must equal S4_LOADED_VERSION: no reload loop
   assert.match(status.body.disk_sha, /^[0-9a-f]{12}$/);
   assert.match(status.body.source, /^fazilatma\/new@/);
   assert.equal(status.body.auto_interval, 120);

@@ -32,7 +32,7 @@ const serverSrc = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8'
 
 test('v10.830 WP plugin agent.php: header version + identical deploy copy', () => {
   assert.match(plugin, /Plugin Name: Scraper & Auto Shop Pro/);
-  assert.match(plugin, /Version:\s*13\.3\.46/);
+  assert.match(plugin, /Version:\s*13\.3\.47/);
   assert.ok(plugin.includes("if ( ! defined( 'ABSPATH' ) )"), 'ABSPATH guard');
   assert.ok(plugin.includes('class Scraper_Auto_Shop_Plugin'), 'main plugin class');
   assert.equal(pluginDeploy, plugin, 'amphp/deploy/agent.php identical to amphp/agent.php');
@@ -40,7 +40,7 @@ test('v10.830 WP plugin agent.php: header version + identical deploy copy', () =
 
 test('v10.830 plugin version is WRITTEN in the main WP panel (live, not stale)', () => {
   // read live from this file's header, fallback pinned to current version
-  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.46';"), 'fallback version pinned');
+  assert.ok(plugin.includes("$amphp_plugin_version = '13.3.47';"), 'fallback version pinned');
   assert.ok(plugin.includes("get_file_data( __FILE__, array( 'Version' => 'Version' ), 'plugin' )"), 'live header read');
   // hero badge writes it (the old hardcoded v13.3.32 badge is gone)
   assert.ok(plugin.includes('نسخهٔ افزونه v<?php echo esc_html( $amphp_plugin_version ); ?>'), 'hero badge writes version');
@@ -78,10 +78,10 @@ test('v10.830 existing chunked trash-all flow intact (single implementation)', (
 });
 
 test('v10.830 pins: scraper version bump + changelogs', () => {
-  assert.match(php, /const APP_VERSION = '10\.830';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.830'/);
-  assert.ok(php.includes("$add('10.830'"), 'php self-audit has the 10.830 entry');
-  assert.ok(php.includes("{v:'10.830'"), 'php UI changelog has the 10.830 entry');
-  assert.ok(ui.includes("{v:'10.830'"), 'node UI changelog has the 10.830 entry');
+  assert.match(php, /const APP_VERSION = '10\.831';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.831'/);
+  assert.ok(php.includes("$add('10.831'"), 'php self-audit has the 10.830 entry');
+  assert.ok(php.includes("{v:'10.831'"), 'php UI changelog has the 10.830 entry');
+  assert.ok(ui.includes("{v:'10.831'"), 'node UI changelog has the 10.830 entry');
   assert.ok(php.includes('amphp/agent.php'), 'scraper changelog references the WP plugin file');
 });

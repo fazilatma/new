@@ -70,8 +70,8 @@ test('v10.825 bulk transfer: deploy safety + version/changelog pins', () => {
   for (const f of ['woo_bulk_state.json', 'woo_bulk_sent.json', 'woo_bulk_state.lock']) {
     assert.ok(webconsole.includes(`'${f}'`), `webconsole excludes ${f}`);
   }
-  assert.match(php, /const APP_VERSION = '10\.830';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.830'/);
+  assert.match(php, /const APP_VERSION = '10\.831';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.831'/);
   assert.ok(php.includes("$add('10.825'"), 'php self-audit has the 10.825 entry');
   assert.ok(php.includes("{v:'10.825'"), 'php UI changelog has the 10.825 entry');
   assert.ok(ui.includes("{v:'10.825'"), 'node UI changelog has the 10.825 entry');

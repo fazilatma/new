@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.46
+ * Version: 13.3.47
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -7174,9 +7174,10 @@ class Scraper_Auto_Shop_Plugin {
 		if ( ! self::is_admin_noise_suppression_enabled() ) {
 			return;
 		}
+		/* v13.3.47: هندل‌های woocommerce-admin-app و wc-admin-app تبلیغاتی نیستند؛ خودِ اپ
+		   WooCommerce Admin هستند که صفحه‌های تنظیمات (از جمله پرداخت‌ها) را رندر می‌کند.
+		   dequeue/deregister آن‌ها در همهٔ صفحات ادمین، بخش پرداخت‌ها را خالی می‌کرد. */
 		$handles = array(
-			'woocommerce-admin-app',
-			'wc-admin-app',
 			'elementor-admin-top-bar',
 			'elementor-notice',
 			'yoast-seo-premium-promotion',
@@ -13653,7 +13654,7 @@ public static function get_embedded_storefront_assets() {
 		$woo_direct_ready = $woo_has_wc && $woo_enabled && in_array( $woo_sync_mode, array( 'direct', 'auto' ), true );
 		$scraper_direct_url = plugins_url( 'scraper4.php', __FILE__ );
 		/* v13.3.46: نسخهٔ افزونه از هدر همین فایل خوانده و در پنل نوشته می‌شود (نشان قبلی v13.3.32 ثابت و کهنه بود) */
-		$amphp_plugin_version = '13.3.46';
+		$amphp_plugin_version = '13.3.47';
 		if ( function_exists( 'get_file_data' ) ) {
 			$amphp_plugin_data = get_file_data( __FILE__, array( 'Version' => 'Version' ), 'plugin' );
 			if ( ! empty( $amphp_plugin_data['Version'] ) ) { $amphp_plugin_version = (string) $amphp_plugin_data['Version']; }
