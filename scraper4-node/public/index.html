@@ -13392,7 +13392,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.831';
+const S4_LOADED_VERSION='10.832';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13465,6 +13465,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.832', t:'🔄 رفع آپدیت‌نشدن افزونهٔ وردپرس از گیت‌هاب (در agent.php)', items:[
+'علت آپدیت‌نشدن: ناهماهنگی چیدمان فایل‌ها بین برنچ‌ها باعث 404 و برگشتن کل آپدیت می‌شد.',
+'در agent.php v13.3.48 فایل‌های فرعیِ ناموجود رد می‌شوند و scraper4.php از ریشهٔ مخزن هم پیدا می‌شود.',
+]},
 {v:'10.831', t:'💳 رفع خالی‌بودن «پرداخت‌ها» در تنظیمات ووکامرس (در افزونهٔ وردپرس agent.php)', items:[
 'علت خالی‌بودن بخش پرداخت‌ها این بود که افزونه هنگام پنهان‌کردن اعلان‌های تبلیغاتی ادمین، اسکریپت اصلی WooCommerce Admin را هم حذف می‌کرد.',
 'در agent.php v13.3.47 این هندل‌ها دیگر حذف نمی‌شوند و بخش پرداخت‌ها دوباره نمایش داده می‌شود.',

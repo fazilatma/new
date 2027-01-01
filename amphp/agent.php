@@ -3,7 +3,7 @@
  * Plugin Name: Scraper & Auto Shop Pro
  * Plugin URI: https://github.com/fazilatma/amphp
  * Description: افزونه جامع اسکرپر، استخراج هوشمند محصولات، همگام‌ساز ووکامرس و باسلام، همراه با ظاهر مدرن و جذاب برای فروشگاه، سربرگ و منوهای لوکس، تعدیل قیمت خودکار و جایگزینی مستقیم محصولات ووکامرس
- * Version: 13.3.47
+ * Version: 13.3.48
  * Author: Fazilatma
  * Text Domain: scraper-auto-shop
  */
@@ -481,7 +481,7 @@ class Scraper_Auto_Shop_Plugin {
 
 	public static function github_update_config() {
 		$config = get_option( self::GITHUB_UPDATE_OPTION, array() );
-		return array_merge( array( 'enabled' => false, 'repo' => 'fazilatma/new', 'branch' => 'arena/9c213522-new', 'path' => 'amphp', 'installed_sha' => '', 'last_check' => '', 'last_message' => '' ), is_array( $config ) ? $config : array() );
+		return array_merge( array( 'enabled' => false, 'repo' => 'fazilatma/new', 'branch' => 'arena/5c1ba61d-new', 'path' => 'amphp', 'installed_sha' => '', 'last_check' => '', 'last_message' => '' ), is_array( $config ) ? $config : array() );
 	}
 
 	public static function github_update_valid_config( $repo, $branch, $path ) {
@@ -598,10 +598,23 @@ class Scraper_Auto_Shop_Plugin {
 				$exists = is_file( $target );
 				$target_present = file_exists( $target ) || is_link( $target );
 				if ( ! $parent || ( $parent !== $root && strpos( $parent, $root . DIRECTORY_SEPARATOR ) !== 0 ) || is_link( $target ) || ( $target_present && ! $exists ) || ( $exists && ! is_writable( $target )) || ! is_writable( $parent ) || ( ! $exists && ! $allow_new ) ) { throw new \RuntimeException( 'Unsafe or unwritable plugin file: ' . $file ); }
-				$remote_path = ltrim( ( $path === '' ? '' : $path . '/' ) . $file, '/' );
-				$url = $base . '/contents/' . implode( '/', array_map( 'rawurlencode', explode( '/', $remote_path ) ) ) . '?ref=' . rawurlencode( $sha );
-				$body = self::github_update_fetch( $url, true );
-				if ( is_wp_error( $body ) ) { throw new \RuntimeException( $file . ': ' . $body->get_error_message() ); }
+				/* v13.3.48: چیدمان مخزن‌ها فرق می‌کند (در این برنچ scraper4.php در ریشهٔ مخزن است، نه در amphp/).
+				   برای فایل‌های فرعی 404 یعنی «در این چیدمان نیست» و رد می‌شود تا کل آپدیت برنگردد؛
+				   agent.php حیاتی است و نبودنش خطاست. scraper4.php علاوه بر مسیر انتخابی از ریشهٔ مخزن هم امتحان می‌شود. */
+				$candidates = array( ltrim( ( $path === '' ? '' : $path . '/' ) . $file, '/' ) );
+				if ( $path !== '' && $file === 'scraper4.php' ) { $candidates[] = $file; }
+				$body = null; $last_error = '';
+				foreach ( $candidates as $remote_path ) {
+					$url = $base . '/contents/' . implode( '/', array_map( 'rawurlencode', explode( '/', $remote_path ) ) ) . '?ref=' . rawurlencode( $sha );
+					$fetched = self::github_update_fetch( $url, true );
+					if ( ! is_wp_error( $fetched ) ) { $body = $fetched; break; }
+					$last_error = $fetched->get_error_message();
+					if ( false === strpos( $last_error, 'HTTP 404' ) ) { break; }
+				}
+				if ( $body === null ) {
+					if ( $file !== 'agent.php' && false !== strpos( $last_error, 'HTTP 404' ) ) { continue; }
+					throw new \RuntimeException( $file . ': ' . $last_error );
+				}
 				if ( $body === '' || strlen( $body ) >= 16 * 1024 * 1024 ) { throw new \RuntimeException( 'Empty or oversized file: ' . $file ); }
 				if ( substr( $file, -4 ) === '.php' && strpos( ltrim( $body ), '<?php' ) !== 0 ) { throw new \RuntimeException( 'Invalid PHP file: ' . $file ); }
 				if ( $file === 'agent.php' && strpos( substr( $body, 0, 4096 ), 'Plugin Name: Scraper & Auto Shop Pro' ) === false ) { throw new \RuntimeException( 'Unexpected plugin header.' ); }
@@ -13654,7 +13667,7 @@ public static function get_embedded_storefront_assets() {
 		$woo_direct_ready = $woo_has_wc && $woo_enabled && in_array( $woo_sync_mode, array( 'direct', 'auto' ), true );
 		$scraper_direct_url = plugins_url( 'scraper4.php', __FILE__ );
 		/* v13.3.46: نسخهٔ افزونه از هدر همین فایل خوانده و در پنل نوشته می‌شود (نشان قبلی v13.3.32 ثابت و کهنه بود) */
-		$amphp_plugin_version = '13.3.47';
+		$amphp_plugin_version = '13.3.48';
 		if ( function_exists( 'get_file_data' ) ) {
 			$amphp_plugin_data = get_file_data( __FILE__, array( 'Version' => 'Version' ), 'plugin' );
 			if ( ! empty( $amphp_plugin_data['Version'] ) ) { $amphp_plugin_version = (string) $amphp_plugin_data['Version']; }
@@ -13719,6 +13732,7 @@ public static function get_embedded_storefront_assets() {
 					<p><label>مخزن (owner/repo): <input name="repo" required value="<?php echo esc_attr( $update_config['repo'] ); ?>" dir="ltr"></label></p>
 					<p><label>برنچ: <input name="branch" required value="<?php echo esc_attr( $update_config['branch'] ); ?>" dir="ltr"></label></p>
 					<p><label>پوشهٔ افزونه در مخزن (برای ریشه خالی): <input name="path" value="<?php echo esc_attr( $update_config['path'] ); ?>" dir="ltr"></label></p>
+					<p style="color:#555">مقادیر درست برای این مخزن: مخزن <code dir="ltr">fazilatma/new</code>، برنچ <code dir="ltr">arena/5c1ba61d-new</code>، پوشه <code dir="ltr">amphp</code> (فایل افزونه آنجاست؛ scraper4.php در ریشهٔ مخزن به‌صورت خودکار پیدا می‌شود).</p>
 					<p><label><input type="checkbox" name="enabled" value="1" <?php checked( ! empty( $update_config['enabled'] ) ); ?>> فعال‌سازی به‌روزرسانی خودکار</label></p>
 					<button type="submit" class="button button-primary">ذخیره تنظیمات</button>
 					<button type="submit" name="check_now" value="1" class="button">ذخیره و بررسی فوری</button>
