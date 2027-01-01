@@ -31,7 +31,7 @@ test('v10.849 woocommerce natural end registers reached-last-page flags', () => 
 });
 
 test('v10.849 version + changelog entries present', () => {
-  assert.ok(php.includes("const APP_VERSION = '10.851';"), 'php version bumped');
+  assert.ok(php.includes("const APP_VERSION = '10.852';"), 'php version bumped');
   assert.ok(php.includes("{v:'10." + "849'"), 'php changelog entry');
-  assert.ok(index.includes("{v:'10.851'"), 'node changelog entry');
+  assert.ok(index.includes("{v:'10.852'"), 'node changelog entry');
 });

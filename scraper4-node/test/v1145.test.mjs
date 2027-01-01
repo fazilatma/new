@@ -82,9 +82,9 @@ test('v13.3.55 gate covers tracker events but never order_placed; counting uncha
 test('v13.3.55 pins: plugin 13.3.55, scraper 10.840', () => {
   assert.match(plugin, /Version:\s*13\.3\.55/);
   assert.ok(plugin.includes("$amphp_plugin_version = '13.3.55';"), 'plugin version var bumped');
-  assert.match(php, /const APP_VERSION = '10\.851';/);
-  assert.match(serverSrc, /LEGACY_VERSION = '10\.851'/);
-  assert.ok(php.includes("$add('10.851'"), 'php self-audit has the 10.840 entry');
-  assert.ok(php.includes("{v:'10.851'"), 'php UI changelog has the 10.840 entry');
-  assert.ok(nodeUi.includes("{v:'10.851'"), 'node UI changelog has the 10.840 entry');
+  assert.match(php, /const APP_VERSION = '10\.852';/);
+  assert.match(serverSrc, /LEGACY_VERSION = '10\.852'/);
+  assert.ok(php.includes("$add('10.852'"), 'php self-audit has the 10.840 entry');
+  assert.ok(php.includes("{v:'10.852'"), 'php UI changelog has the 10.840 entry');
+  assert.ok(nodeUi.includes("{v:'10.852'"), 'node UI changelog has the 10.840 entry');
 });

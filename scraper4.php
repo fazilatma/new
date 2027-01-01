@@ -430,7 +430,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.851';
+const APP_VERSION = '10.852';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -13490,7 +13490,7 @@ function bslAdaptiveObserve(string $kind,array $responses,int $ceiling=8): array
         $has5xx=false;foreach($codes as $c)if($c>=500||$c===0){$has5xx=true;break;}
         if($has429){
             $streak=min(8,(int)($row['rate_streak']??0)+1);$limit=max(1,(int)floor($limit/2));
-            $wait=$retryAfter>0?min(300,$retryAfter):min(120,5*(2**min(5,$streak-1)));
+            $wait=$retryAfter>0?min(300,$retryAfter):min(30,2*(2**min(4,$streak-1)));
             $row['rate_streak']=$streak;$row['success_streak']=0;$row['cool_until']=$now+$wait;$row['last_429_at']=$now;
             $row['total_429']=(int)($row['total_429']??0)+count(array_filter($codes,static fn($c)=>$c===429));
         }elseif($has5xx){
@@ -13500,7 +13500,7 @@ function bslAdaptiveObserve(string $kind,array $responses,int $ceiling=8): array
         }else{
             $good=count(array_filter($codes,static fn($c)=>$c>=200&&$c<400));
             $row['error_streak']=0;$row['rate_streak']=0;$row['success_streak']=(int)($row['success_streak']??0)+$good;
-            $__recoverAt=((int)($row['last_429_at']??0)>0&&($now-(int)$row['last_429_at'])>=180)?6:10;
+            $__recoverAt=((int)($row['last_429_at']??0)>0&&($now-(int)$row['last_429_at'])>=120)?4:6;
             if((int)$row['success_streak']>=$__recoverAt&&$limit<$ceiling){$limit++;$row['success_streak']=0;$row['last_increase_at']=$now;}
             if((int)($row['cool_until']??0)<=$now)$row['cool_until']=0;
         }
@@ -17414,7 +17414,7 @@ function bslCatsStatus(): array {
 function bslSendParallelCount(?array $cn = null, int $items = 0, int $shops = 1): int {
     if ($cn === null) $cn = loadConnections();
     $b = is_array($cn['basalam'] ?? null) ? $cn['basalam'] : [];
-    $manual = max(1, min(8, (int)($b['send_parallel_n'] ?? 4)));
+    $manual = max(1, min(8, (int)($b['send_parallel_n'] ?? 8)));
     $auto = !array_key_exists('send_parallel_auto', $b) || !empty($b['send_parallel_auto']);
     if (!$auto) return $manual;
     $n = 1;
@@ -58840,6 +58840,12 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.852','افزایش سرعت ارسال باسلام در لین‌های ۱، ۲ و ۴ (کول‌داون کوتاه‌تر و بودجهٔ موازی پیش‌فرض بیشتر)',
+        strpos($selfSrc,"{v:'10." . "852'")!==false
+        && strpos($selfSrc,'min(30,2*(2**min(4,$streak-1)))')!==false
+        && strpos($selfSrc,"'send_parallel_n'] ?? 8")!==false
+        && strpos($selfSrc,"'send_parallel_n']??8")!==false
+        &&version_compare(APP_VERSION,'10.852','>='));
     $add('10.851','روان‌سازی لین‌های ارسال باسلام (سرریز reconcile به لین خالی و وضعیت زندهٔ لین ۳)',
         strpos($selfSrc,"{v:'10." . "851'")!==false
         && strpos($selfSrc,'function bslRebalanceReconcileOverflowToDetail')!==false
@@ -100170,7 +100176,7 @@ if($_bslLane!=='legacy'&&bslParallelProfileLanesEnabled($cn)){
         if($_bslLane!=='urgent'&&$__lrLane==='urgent')$__urgentBusy=true;
     }
     if($__both||$__urgentBusy||$_bslLane==='urgent'){
-        $cn['basalam']['send_parallel_n']=bslParallelLaneBudget((int)($cn['basalam']['send_parallel_n']??4),$_bslLane,$__both,$__urgentBusy);
+        $cn['basalam']['send_parallel_n']=bslParallelLaneBudget((int)($cn['basalam']['send_parallel_n']??8),$_bslLane,$__both,$__urgentBusy);
     }
 }
 if(!empty($qCfg['fallback_cat_ids'])&&is_array($qCfg['fallback_cat_ids'])){
@@ -121376,6 +121382,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.852', t:'⚡ افزایش سرعت ارسال باسلام در لین‌های ۱، ۲ و ۴', items:[
+'بعد از هر محدودیت نرخ (۴۲۹) باسلام، اگر باسلام مهلت مشخصی نمی‌داد، ورکرها تا ۱۲۰ ثانیه در «مکث تطبیقی» می‌خوابیدند و بخش بزرگی از زمان بیکار می‌ماند؛ سقف این مکث مصنوعی به ۳۰ ثانیه کاهش یافت (مهلت واقعی Retry-After باسلام همچنان رعایت می‌شود) و بازگشت سقف هم‌زمانی آموخته‌شده بعد از چند موفقیت پیاپی سریع‌تر شد.',
+'سقف پیش‌فرض هم‌زمانی ارسال وقتی در تنظیمات مقداری ثبت نشده بود ۴ بود؛ به ۸ افزایش یافت. تنظیم دستی کاربر همیشه بر هر دو مقدار اولویت دارد و محدودکنندهٔ تطبیقی همچنان هم‌زمانی واقعی هر نوع درخواست را بر اساس پاسخ باسلام کنترل می‌کند، پس این تغییر از سقف باسلام عبور نمی‌کند و فقط سقف مصنوعی ۴ را برمی‌دارد.',
+]},
   {v:'10.851', t:'🔧 اصلاح گارد سرریز لین برابر‌سازی باسلام', items:[
 'سرریز ردیف‌های برابر‌سازی به لین جزئیات فقط برای ردیف‌های همگام‌سازی دوره‌ای فعال می‌شد، اما ردیف‌های «برابر‌سازی مقصد» از نوع cell_equalize پرچم auto_sync ندارند (فقط ردیف‌های دوره‌ای آن را می‌گیرند) و در تست زندهٔ نسخهٔ قبل هیچ ردیفی منتقل نشد. حالا ردیف‌های سیستمی برابر‌سازی — دوره‌ای یا cell_equalize — که شروع نشده‌اند و کاربر متوقفشان نکرده است، می‌توانند زیر قفل به لین خالی منتقل شوند؛ مسیر فایل محصولات ردیف هم با resolver استاندارد پیدا می‌شود تا ردیف‌های فن‌اوت هم پوشش داشته باشند.',
 ]},

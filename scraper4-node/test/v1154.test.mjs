@@ -67,7 +67,7 @@ test('v10.850 lane-3 reports overlay live queue status', () => {
 });
 
 test('v10.850 version + changelog entries present', () => {
-  assert.ok(php.includes("const APP_VERSION = '10.851';"), 'php version bumped');
-  assert.ok(php.includes("{v:'10.851'"), 'php changelog entry');
-  assert.ok(index.includes("{v:'10.851'"), 'node changelog entry');
+  assert.ok(php.includes("const APP_VERSION = '10.852';"), 'php version bumped');
+  assert.ok(php.includes("{v:'10.852'"), 'php changelog entry');
+  assert.ok(index.includes("{v:'10.852'"), 'node changelog entry');
 });

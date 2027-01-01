@@ -33,7 +33,7 @@ import { standaloneConfig, standaloneCodeEmpty, standaloneAdapterConfig, SUPPORT
 import { wpSiteConfig, wpSiteStatus, wpRestAuthOptions, wpListPlugins, wpInstallFromOrg, wpSetPluginStatus, wpDeletePlugin, wpInstallPluginZip, wpOrgSearch, isValidPluginSlug, sanitizePluginPath, isZipBuffer, wpErrorFa, wpZipErrorFa } from './wpPlugins.mjs';
 import { applyCompression } from './httpCompress.mjs';
 
-const LEGACY_VERSION = '10.851';
+const LEGACY_VERSION = '10.852';
 const VC_FILE = '.versioncheck.json';
 // v10.824: app root (where server.mjs lives) + git-checkout detection for
 // the in-place Node updater. This module sits in <appRoot>/src/.

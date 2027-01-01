@@ -46,7 +46,7 @@ test('v10.848 matrix fix/build locks use bounded waits with retryable lock_busy'
 });
 
 test('v10.848 version + changelog entries present', () => {
-  assert.ok(php.includes("const APP_VERSION = '10.851';"), 'php version bumped');
+  assert.ok(php.includes("const APP_VERSION = '10.852';"), 'php version bumped');
   assert.ok(php.includes("{v:'10." + "848'"), 'php changelog entry');
-  assert.ok(index.includes("{v:'10.851'"), 'node changelog entry');
+  assert.ok(index.includes("{v:'10.852'"), 'node changelog entry');
 });
