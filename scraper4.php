@@ -89,6 +89,9 @@ const BSL_URGENT_PRODUCTS_FILE = __DIR__ . '/bsl_products_urgent_temp.json';
 const BSL_RECONCILE_PRODUCTS_FILE = __DIR__ . '/bsl_products_reconcile_temp.json';
 const WOO_QUEUE_FILE = __DIR__ . '/woo_queue.json';
 const WOO_PRODUCTS_FILE = __DIR__ . '/woo_products_temp.json';
+const WOO_BULK_STATE_FILE = __DIR__ . '/woo_bulk_state.json'; // v10.825: انتقال یکجا - وضعیت/کرسر
+const WOO_BULK_LOCK_FILE  = __DIR__ . '/woo_bulk_state.lock';
+const WOO_BULK_SENT_FILE  = __DIR__ . '/woo_bulk_sent.json'; // v10.825: نقشهٔ محصول منتقل‌شده => شناسه ووکامرس
 const BSL_QUEUE_FILE = __DIR__ . '/bsl_queue.json';
 const PRODUCT_HASH_FILE = __DIR__ . '/product_hash_cache.json'; /* v10.90 */
 /* v10.53 (۶۷): سقفِ چند ردیفِ صف که یک وِرکرِ ارسال در هر اجرا به نوبت پردازش می‌کند.
@@ -423,7 +426,7 @@ const TASKS_STOP_ALL_LAST_FILE = __DIR__ . '/tasks_stop_all_last.json'; // v10.5
 /* نسخهٔ کد — با هر تغییر در این فایل به‌روز می‌شود */
 
 
-const APP_VERSION = '10.824';
+const APP_VERSION = '10.825';
 const APP_FONT_KEY      = 'scraper_font';
 const APP_FONT_FALLBACK = 'Tahoma,system-ui,sans-serif';
 
@@ -52590,6 +52593,233 @@ if (isset($_GET['sync_matrix']) || (($_POST['action'] ?? '') === 'sync_matrix'))
 }
 
 /* v10.117: اصلاح مغایرت از جدول مقایسه */
+/* =====================================================================
+ *  v10.825: انتقال یکجای سریع محصولات ذخیره‌شدهٔ پروفایل‌ها به ووکامرس
+ *  مسیر صفِ ارسال ووکامرس برای هر محصول جستجوی REST می‌زند (حتی در
+ *  حالت افزونه) و کند است؛ این مسیر دسته‌ای روی محصولات ذخیره‌شدهٔ
+ *  دیسک کار می‌کند و با wooUpsertWithMode ارسال می‌کند: در حالت
+ *  افزونه یعنی CRUD مستقیم ووکامرس بدون حتی یک HTTP. کرسر روی فایل
+ *  وضعیت می‌ماند تا بستن مرورگر وسط کار اشکالی نداشته باشد.
+ * ===================================================================== */
+function wooBulkReadJson(string $file, array $dflt): array {
+    if (!is_file($file)) return $dflt;
+    $raw = @file_get_contents($file);
+    if ($raw === false || trim($raw) === '') return $dflt;
+    $j = json_decode($raw, true);
+    return is_array($j) ? $j : $dflt;
+}
+function wooBulkWriteJson(string $file, array $data): bool {
+    $tmp = $file . '.tmp' . getmypid();
+    if (@file_put_contents($tmp, json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) === false) return false;
+    if (!@rename($tmp, $file)) { @unlink($tmp); return false; }
+    return true;
+}
+/** در حالت مستقیم: محصولی با همین _amphp_product_key در ووکامرس هست؟ */
+function wooBulkDirectExistingId(string $key): int {
+    if ($key === '' || !function_exists('wooDirectAvailable') || !wooDirectAvailable()
+        || !class_exists('WP_Query') || !class_exists('WooCommerce')) return 0;
+    try {
+        $q = new WP_Query([
+            'post_type' => 'product', 'post_status' => 'any', 'posts_per_page' => 1,
+            'fields' => 'ids', 'no_found_rows' => true,
+            'meta_query' => [['key' => '_amphp_product_key', 'value' => $key]],
+        ]);
+        $id = !empty($q->posts[0]) ? (int)$q->posts[0] : 0;
+        wp_reset_postdata();
+        return $id;
+    } catch (Throwable $e) { return 0; }
+}
+function wooBulkProfilesList(array $profiles, string $scope): array {
+    if ($scope === '__all' || $scope === '') return array_map('strval', array_keys($profiles));
+    return isset($profiles[$scope]) ? [$scope] : [];
+}
+function wooBulkStateOut(array $st, array $extra = []): array {
+    $processed = (int)($st['ok'] ?? 0) + (int)($st['fail'] ?? 0) + (int)($st['skip'] ?? 0);
+    $total = (int)($st['total'] ?? 0);
+    return array_merge([
+        'ok' => true,
+        'running' => !empty($st['running']) && empty($st['done']),
+        'done' => !empty($st['done']),
+        'cancelled' => !empty($st['cancelled']),
+        'total' => $total,
+        'processed' => $processed,
+        'sent' => (int)($st['ok'] ?? 0),
+        'updated' => (int)($st['updated'] ?? 0),
+        'skipped' => (int)($st['skip'] ?? 0),
+        'failed' => (int)($st['fail'] ?? 0),
+        'pct' => $total > 0 ? (int)round($processed * 100 / $total) : (empty($st['done']) ? 0 : 100),
+        'current' => (string)($st['current'] ?? ''),
+        'profiles_total' => count((array)($st['profiles'] ?? [])),
+        'errors' => array_slice((array)($st['errors'] ?? []), -10),
+        'via' => (array)($st['via'] ?? []),
+    ], $extra);
+}
+function wooBulkTransferStep(array $state, int $chunk): array {
+    $cn = loadConnections();
+    $w = is_array($cn['woocommerce'] ?? null) ? $cn['woocommerce'] : [];
+    $profiles = loadProfiles();
+    $sentMap = wooBulkReadJson(WOO_BULK_SENT_FILE, []);
+    $keys = (array)($state['profiles'] ?? []);
+    $withImages = !empty($state['with_images']);
+    $onlyNew = !empty($state['only_new']);
+    $budget = max(1, $chunk);
+    while ($budget > 0 && (int)$state['p'] < count($keys)) {
+        $pk = (string)$keys[(int)$state['p']];
+        $profile = $profiles[$pk] ?? null;
+        if (!is_array($profile)) { $state['p'] = (int)$state['p'] + 1; $state['i'] = 0; continue; }
+        if (!isset($state['_list']) || (int)($state['_list_p'] ?? -1) !== (int)$state['p']) {
+            $state['_list'] = profileOrderedProducts($profile, null, true);
+            $state['_list_p'] = (int)$state['p'];
+        }
+        $list = (array)$state['_list'];
+        if ((int)$state['i'] >= count($list)) { $state['p'] = (int)$state['p'] + 1; $state['i'] = 0; unset($state['_list']); continue; }
+        $p = $list[(int)$state['i']];
+        $state['i'] = (int)$state['i'] + 1;
+        $budget--;
+        if (!is_array($p)) { $state['skip']++; continue; }
+        $title = trim((string)($p['title'] ?? ($p['name'] ?? '')));
+        $key = trim((string)($p['key'] ?? ''));
+        if ($key === '') $key = 's4-' . sha1($pk . '|' . $title);
+        $state['current'] = mb_substr($title, 0, 60);
+        if ($title === '') { $state['skip']++; continue; }
+        if ($onlyNew) {
+            $rec = $sentMap[$key] ?? null;
+            if (is_array($rec) && (int)($rec['id'] ?? 0) > 0) { $state['skip']++; continue; }
+            $exId = wooBulkDirectExistingId($key);
+            if ($exId > 0) {
+                $sentMap[$key] = ['id' => $exId, 'at' => time(), 'via' => 'direct-meta'];
+                $state['skip']++;
+                continue;
+            }
+        }
+        try {
+            $wp = matrixFixBuildWooPayload($p, $profile, $cn);
+            if (!empty($p['sku'])) $wp['sku'] = (string)$p['sku'];
+            $merged = function_exists('s4MergeSpecsTableIntoHtml')
+                ? s4MergeSpecsTableIntoHtml((string)($p['long_desc'] ?? ($p['longDesc'] ?? '')), $p) : '';
+            if ($merged !== '') $wp['description'] = $merged;
+            if ($withImages) {
+                $imgs = [];
+                foreach (productImageList($p) as $u) {
+                    if (is_string($u) && preg_match('~^https?://~i', $u)) $imgs[] = ['src' => $u];
+                }
+                if ($imgs) $wp['images'] = $imgs; else unset($wp['images']);
+            } else {
+                unset($wp['images']);
+            }
+            $r = wooUpsertWithMode($w, $wp, null, $key);
+        } catch (Throwable $e) {
+            $r = ['ok' => false, 'error' => $e->getMessage()];
+        }
+        if (!empty($r['ok'])) {
+            $id = (int)($r['body']['id'] ?? ($r['id'] ?? ($r['product_id'] ?? 0)));
+            $via = (string)($r['via'] ?? 'api');
+            if (!empty($r['updated'])) $state['updated']++; else $state['ok']++;
+            $sentMap[$key] = ['id' => $id, 'at' => time(), 'via' => $via];
+        } else {
+            $state['fail']++;
+            $state['errors'][] = ['title' => mb_substr($title, 0, 80), 'error' => mb_substr((string)($r['error'] ?? 'خطا'), 0, 200)];
+            if (count($state['errors']) > 100) $state['errors'] = array_slice($state['errors'], -100);
+        }
+    }
+    unset($state['_list'], $state['_list_p']);
+    if ((int)$state['p'] >= count($keys)) { $state['done'] = true; $state['running'] = false; $state['current'] = ''; }
+    wooBulkWriteJson(WOO_BULK_SENT_FILE, $sentMap);
+    return $state;
+}
+
+if (isset($_GET['woo_bulk_transfer'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    $op = (string)($_POST['op'] ?? $_GET['op'] ?? 'status');
+    $lockF = @fopen(WOO_BULK_LOCK_FILE, 'c');
+    try {
+        if ($op !== 'status') {
+            $locked = $lockF ? (bool)@flock($lockF, LOCK_EX | LOCK_NB) : false;
+            if ($lockF && !$locked) {
+                echo json_encode(['ok' => false, 'busy' => true, 'error' => 'انتقال دیگری در حال اجرا است — چند ثانیه صبر کنید'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+        }
+        if ($op === 'stop') {
+            $state = wooBulkReadJson(WOO_BULK_STATE_FILE, []);
+            if ($state) {
+                $state['stop'] = true; $state['running'] = false; $state['done'] = true; $state['cancelled'] = true;
+                wooBulkWriteJson(WOO_BULK_STATE_FILE, $state);
+            }
+            echo json_encode(wooBulkStateOut($state), JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if ($op === 'start') {
+            $cn = loadConnections();
+            $w = is_array($cn['woocommerce'] ?? null) ? $cn['woocommerce'] : [];
+            $directOk = function_exists('wooDirectAvailable') && wooDirectAvailable();
+            $apiOk = trim((string)($w['store_url'] ?? '')) !== '' && trim((string)($w['consumer_key'] ?? '')) !== '' && trim((string)($w['consumer_secret'] ?? '')) !== '';
+            if (!$directOk && !$apiOk) {
+                echo json_encode(['ok' => false, 'error' => 'ووکامرس در دسترس نیست: حالت افزونه (WooCommerce لود‌شده در همین وردپرس) فعال نیست و کلیدهای API هم کامل نیستند.'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $scope = trim((string)($_POST['profile'] ?? ''));
+            $profilesAll = loadProfiles();
+            $plist = wooBulkProfilesList($profilesAll, $scope);
+            if (!$plist) {
+                echo json_encode(['ok' => false, 'error' => 'پروفایلی برای انتقال پیدا نشد.'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $total = 0;
+            foreach ($plist as $pk2) {
+                $pr2 = $profilesAll[$pk2] ?? null;
+                if (is_array($pr2)) $total += count(profileOrderedProducts($pr2, null, true));
+            }
+            $state = [
+                'running' => true, 'done' => false, 'cancelled' => false, 'stop' => false,
+                'profiles' => $plist, 'scope' => $scope,
+                'with_images' => !empty($_POST['with_images']),
+                'only_new' => !isset($_POST['only_new']) || !empty($_POST['only_new']),
+                'p' => 0, 'i' => 0, 'total' => $total,
+                'ok' => 0, 'updated' => 0, 'skip' => 0, 'fail' => 0, 'errors' => [],
+                'current' => '', 'started_at' => time(), 'updated_at' => time(),
+                'via' => [
+                    'plugin_mode' => $directOk,
+                    'order' => function_exists('wooSyncAttemptOrder') ? wooSyncAttemptOrder($w) : [],
+                ],
+            ];
+            if ($total > 0) {
+                $chunk = max(1, min(100, (int)($_POST['chunk'] ?? 25)));
+                $state = wooBulkTransferStep($state, $chunk);
+            } else {
+                $state['done'] = true; $state['running'] = false;
+            }
+            $state['updated_at'] = time();
+            wooBulkWriteJson(WOO_BULK_STATE_FILE, $state);
+            echo json_encode(wooBulkStateOut($state), JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if ($op === 'step') {
+            $state = wooBulkReadJson(WOO_BULK_STATE_FILE, []);
+            if (!$state) {
+                echo json_encode(['ok' => false, 'error' => 'انتقالی در جریان نیست'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            if (!empty($state['stop']) || !empty($state['done'])) {
+                $state['done'] = true; $state['running'] = false;
+                if (!empty($state['stop'])) $state['cancelled'] = true;
+                echo json_encode(wooBulkStateOut($state), JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $chunk = max(1, min(100, (int)($_POST['chunk'] ?? 25)));
+            $state = wooBulkTransferStep($state, $chunk);
+            $state['updated_at'] = time();
+            wooBulkWriteJson(WOO_BULK_STATE_FILE, $state);
+            echo json_encode(wooBulkStateOut($state), JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        echo json_encode(wooBulkStateOut(wooBulkReadJson(WOO_BULK_STATE_FILE, [])), JSON_UNESCAPED_UNICODE);
+        exit;
+    } finally {
+        if ($lockF) { @flock($lockF, LOCK_UN); @fclose($lockF); }
+    }
+}
+
 if (isset($_GET['sync_matrix_fix_status']) || (($_POST['action'] ?? '') === 'sync_matrix_fix_status')) {
     header('Content-Type: application/json; charset=UTF-8');
     $prog = matrixFixVisibleProgress(matrixFixProgressRead(),$_GET['selected_destinations']??$_POST['selected_destinations']??null);
@@ -57612,6 +57842,9 @@ if (isset($_GET['selftest'])) {
         &&strpos($selfSrc,'id="snapMinProducts"')!==false
         &&strpos($selfSrc,"{v:'10." . "817'")!==false
         &&version_compare(APP_VERSION,'10.817','>='));
+    $add('10.825','انتقال یکجای سریع محصولات ذخیره‌شدهٔ پروفایل‌ها به ووکامرس (حالت افزونه: مستقیم، دسته‌ای با کرسر و نقشهٔ عدم تکرار)',
+        strpos($selfSrc,"{v:'10." . "825'")!==false
+        &&version_compare(APP_VERSION,'10.825','>='));
     $add('10.824','آپدیت درجا در نسخهٔ نود با git برای نصب‌های کلون‌شده (هلپر)',
         strpos($selfSrc,"{v:'10." . "824'")!==false
         &&version_compare(APP_VERSION,'10.824','>='));
@@ -112215,6 +112448,24 @@ worker دائمی در این فاصله مسیر cron_run را اجرا می‌
 <div class="status" id="wSS" style="color:#c4b5fd"></div>
 <div class="ssum hidden" id="wSM" style="grid-template-columns:repeat(6,1fr)"><div class="si" style="cursor:pointer" onclick="showWooReport('sent')"><b id="wO" style="color:#4ade80">۰</b><span>جدید</span></div><div class="si" style="cursor:pointer" onclick="showWooReport('updated')"><b id="wU" style="color:#facc15">۰</b><span>آپدیت</span></div><div class="si" style="cursor:pointer" onclick="showWooReport('skipped')"><b id="wK" style="color:#fb923c">۰</b><span>تکراری</span></div><div class="si" style="cursor:pointer" onclick="showWooReport('failed')"><b id="wF" style="color:#f87171">۰</b><span>خطا</span></div><div class="si" style="cursor:pointer" onclick="showWooReport('retired')"><b id="wX" style="color:#fbbf24">۰</b><span>🗂 بایگانی/حذف</span></div><div class="si" style="cursor:pointer" onclick="showWooReport('all')"><b id="wT" style="color:#60a5fa">۰</b><span>کل</span></div></div>
 <div class="sres hidden" id="wR"></div>
+<div style="margin-top:10px;background:#0f172a;border:1px solid #475569;border-radius:8px;padding:10px">
+<div style="font-weight:700;font-size:13px;color:#fbbf24">⚡ انتقال یکجای محصولات ذخیره‌شده به ووکامرس</div>
+<div style="font-size:11px;color:#94a3b8;margin:4px 0 8px;line-height:1.9">همهٔ محصولات ذخیره‌شدهٔ پروفایل را از روی دیسک (بدون آپلود مرورگر) در دسته‌های کوچک منتقل می‌کند. در <b>حالت افزونه</b> با API مستقیم ووکامرس و بدون HTTP انجام می‌شود و بسیار سریع است؛ در غیر این صورت با REST ووکامرس. عکس شاخص و گالری می‌آید، ولی <b>تنوع‌ها</b> در این مسیر سریع منتقل نمی‌شوند (برای تنوع از «ارسال ووکامرس» معمولی استفاده کنید). بستن مرورگر وسط کار اشکالی ندارد — ادامه با بارگذاری صفحه از سر گرفته می‌شود.</div>
+<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:11px">
+<label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="wbAllProfiles"> همهٔ پروفایل‌ها</label>
+<label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="wbImages" checked> همراه تصویر</label>
+<label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="wbOnlyNew" checked> فقط منتقل‌نشده‌ها</label>
+<span id="wbMode" style="color:#7dd3fc"></span>
+</div>
+<div class="cact" style="margin-top:8px">
+<button class="btn btn-purple" id="wbStartBtn" onclick="wooBulkStart()" style="flex:1;background:linear-gradient(90deg,#b45309,#f59e0b)">⚡ شروع انتقال یکجا</button>
+<button class="btn btn-red hidden" id="wbStopBtn" onclick="wooBulkStop()">⏹</button>
+</div>
+<div class="progress hidden" id="wbP"><div class="progress-bar" id="wbPB" style="background:linear-gradient(90deg,#b45309,#f59e0b)"></div></div>
+<div class="status" id="wbSS" style="color:#fcd34d"></div>
+<div class="ssum hidden" id="wbSM" style="grid-template-columns:repeat(5,1fr)"><div class="si"><b id="wbO" style="color:#4ade80">۰</b><span>جدید</span></div><div class="si"><b id="wbU" style="color:#facc15">۰</b><span>آپدیت</span></div><div class="si"><b id="wbK" style="color:#fb923c">۰</b><span>رد شده</span></div><div class="si"><b id="wbF" style="color:#f87171">۰</b><span>خطا</span></div><div class="si"><b id="wbT" style="color:#60a5fa">۰</b><span>کل</span></div></div>
+<div id="wbErr" style="font-size:11px;color:#f87171;margin-top:4px;line-height:1.8"></div>
+</div>
 
 <div id="wooQueueSection" style="margin-top:10px">
 <div style="background:#1e293b;border:1px solid #475569;border-radius:10px;overflow:hidden">
@@ -119827,6 +120078,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+  {v:'10.825', t:'⚡ انتقال یکجای سریع محصولات ذخیره‌شده به ووکامرس', items:[
+'در تب «ارسال ← ووکامرس» دکمهٔ «⚡ شروع انتقال یکجا» اضافه شد: همهٔ محصولات ذخیره‌شدهٔ پروفایل جاری (یا همهٔ پروفایل‌ها) از روی دیسک، دسته‌ای و با پیشرفت زنده منتقل می‌شوند.',
+'در حالت افزونهٴ وردپرس انتقال با CRUD مستقیم ووکامرس و بدون حتی یک درخواست HTTP انجام می‌شود (بسیار سریع)؛ در حالت عادی با REST. گزینهٔ «فقط منتقل‌نشده‌ها» از نقشهٔ woo_bulk_sent ساخته می‌شود تا تکراری ساخته نشود.',
+'عکس شاخص و گالری می‌آید و قیمت نهاییِ کاننیک هر پروفایل اعمال می‌شود؛ تنوع‌ها در این مسیر سریع منتقل نمی‌شوند و برای آن‌ها همان ارسال معمولی ووکامرس هست.',
+]},
   {v:'10.824', t:'🔄 آپدیت درجا در نسخهٔ نود از روی گیت (نصب‌های هلپر)', items:[
 'علت خطای «deploy.php کنار برنامه نیست»: در نود، نصب‌کنندهٔ داخلی عمداً غیرفعال بود و چکِ وجود deploy.php هم اشتباهاً روی پوشهٔ دیتا انجام می‌شد.',
 'رفع: اگر نصب کلون گیت باشد (مثل نصب با install-helper.sh)، دکمهٔ نصب برنچ را از گیت fetch و checkout می‌کند؛ فایل‌های دیتا دست نمی‌خورند و پردازه برای اجرای نسخهٔ جدید ری‌استارت می‌شود. درخت کاری کثیف آپدیت را لغو می‌کند.',
@@ -137446,6 +137702,66 @@ function pollWooProgress(){
         setTimeout(pollWooProgress,1000);
     }).catch(()=>{setTimeout(pollWooProgress,2000);});
 }
+/* v10.825: انتقال یکجای محصولات ذخیره‌شده به ووکامرس (دسته‌ای، با کرسر سرور) */
+let wooBulkTimer=null;
+function wooBulkEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function wooBulkRender(d){
+  if(!d)return;
+  if(d.ok===false){if(d.error)$('wbSS').textContent='❌ '+d.error;return;}
+  const total=d.total||0,processed=d.processed||0;
+  $('wbP').classList.remove('hidden');
+  $('wbPB').style.width=(d.pct||0)+'%';
+  $('wbSM').classList.remove('hidden');
+  $('wbO').textContent=toFa(d.sent||0);$('wbU').textContent=toFa(d.updated||0);
+  $('wbK').textContent=toFa(d.skipped||0);$('wbF').textContent=toFa(d.failed||0);$('wbT').textContent=toFa(total);
+  let txt=toFa(processed)+'/'+toFa(total)+' ('+toFa(d.pct||0)+'٪)';
+  if(d.current)txt+=' · '+d.current;
+  $('wbSS').textContent=txt;
+  if(d.via&&d.via.plugin_mode)$('wbMode').textContent='⚡ حالت افزونه: مستقیم، بدون API';
+  else if(d.via&&d.via.order&&d.via.order.length)$('wbMode').textContent='مسیر ارسال: '+d.via.order.join(' ← ');
+  $('wbErr').innerHTML=(d.errors||[]).map(e=>'❌ '+wooBulkEsc(e.title)+' — '+wooBulkEsc(e.error)).join('<br>');
+  const running=!d.done;
+  $('wbStartBtn').classList.toggle('hidden',running);
+  $('wbStopBtn').classList.toggle('hidden',!running);
+  if(d.done){
+    $('wbPB').style.width='100%';
+    $('wbSS').textContent=(d.cancelled?'⏹ انتقال متوقف شد':'✓ انتقال پایان یافت')+' · '+toFa(processed)+'/'+toFa(total)+' — '+toFa(d.sent||0)+' جدید | '+toFa(d.updated||0)+' آپدیت | '+toFa(d.skipped||0)+' رد | '+toFa(d.failed||0)+' خطا';
+    showToast(d.cancelled?'⏹ انتقال یکجا متوقف شد':'✓ انتقال یکجا: '+toFa(d.sent||0)+' جدید، '+toFa(d.updated||0)+' آپدیت'+(d.failed?'، '+toFa(d.failed)+' خطا':''));
+  }
+}
+function wooBulkPost(op,extra){
+  const fd=new FormData();fd.append('op',op);
+  Object.keys(extra||{}).forEach(k=>fd.append(k,String(extra[k])));
+  return fetch('?woo_bulk_transfer=1',{method:'POST',body:fd}).then(r=>r.json());
+}
+function wooBulkStart(){
+  const all=$('wbAllProfiles').checked;
+  const prof=all?'__all':getSelectedSendProfileKey();
+  if(!all&&!prof){showToast('پروفایلی انتخاب نشده — در فرم یک پروفایل انتخاب کنید یا «همهٔ پروفایل‌ها» را تیک بزنید',1);return;}
+  $('wbErr').innerHTML='';
+  wooBulkPost('start',{profile:prof,with_images:$('wbImages').checked?'1':'0',only_new:$('wbOnlyNew').checked?'1':'0',chunk:'25'})
+    .then(d=>{wooBulkRender(d);if(d&&d.ok!==false&&!d.done)wooBulkLoop();})
+    .catch(()=>showToast('خطا شبکه',1));
+}
+function wooBulkLoop(){
+  clearTimeout(wooBulkTimer);
+  wooBulkTimer=setTimeout(()=>{
+    wooBulkPost('step',{chunk:'25'}).then(d=>{
+      wooBulkRender(d);
+      if(d&&d.ok!==false&&!d.done)wooBulkLoop();
+    }).catch(()=>{wooBulkTimer=setTimeout(wooBulkLoop,2000);});
+  },300);
+}
+function wooBulkStop(){
+  wooBulkPost('stop',{}).then(d=>{wooBulkRender(d);}).catch(()=>{});
+}
+function wooBulkResumeCheck(){
+  wooBulkPost('status',{}).then(d=>{
+    if(!d||d.ok===false)return;
+    if(d.running||(!d.done&&(d.total||0)>0)){wooBulkRender(d);wooBulkLoop();}
+    else if(d.done&&(d.total||0)>0){wooBulkRender(d);}
+  }).catch(()=>{});
+}
 function wooStop(){
     fetch('?woo_stop=1').then(r=>r.json()).then(d=>{
         if(d.ok)showToast('فرآیند متوقف شد');
@@ -138079,6 +138395,7 @@ s4WhenAppReady(()=>loadConn(),0);
 s4WhenAppReady(()=>s4RegisterShellWorker(),1200);
 s4WhenAppReady(()=>{try{restoreLastProfile();}catch(e){}},180);
 s4WhenAppReady(()=>checkWooProgress(),900);
+s4WhenAppReady(()=>wooBulkResumeCheck(),1200);
 s4AppReadyCheck(0);
 // v7.48: Offline category matching — apply autoMatchBslCategory to all products
 function offlineCatMatch(){

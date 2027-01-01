@@ -13392,7 +13392,7 @@ renderDetailFieldsList();
 let VC = null, vcSaveTimer = null, vcSaveInFlight = false, vcSaveQueued = null, vcSaveDirty = false, vcSaveRevision = 0, VC_BRANCHES = [], VC_FILES = [], VC_PENDING = false, VC_PENDING_BRANCH = '';
 /* v10.268: اگر deploy.php یا code_update فایل را بیرون از همین tab عوض کرد،
    tab قدیمی نسخهٔ تازه را می‌بیند و بدون وابستگی به پاسخ updater رفرش می‌شود. */
-const S4_LOADED_VERSION='10.824';
+const S4_LOADED_VERSION='10.825';
 const S4_LOADED_SHA='';
 window._s4CodeReloading=false;
 window._vcInstalling=false;
@@ -13465,6 +13465,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  *  v8.28: تاریخچهٔ تغییرات — تازه‌ترین نسخه بالای فهرست
  * ================================================================== */
 const CHANGELOG = [
+{v:'10.825', t:'⚡ انتقال یکجای محصولات ذخیره‌شده به ووکامرس (در نسخهٔ PHP و حالت افزونه)', items:[
+'در نسخهٔ PHP دکمهٔ «شروع انتقال یکجا» به تب ارسال ووکامرس اضافه شد؛ در حالت افزونه با CRUD مستقیم ووکامرس (بدون HTTP) و بسیار سریع، دسته‌ای و با پیشرفت زنده.',
+'این قابلیت در حالت افزونهٔ وردپرس معنا دارد؛ در نسخهٔ نود ارسال از مسیرهای موجود صف ووکامرس انجام می‌شود.',
+]},
 {v:'10.824', t:'🔄 آپدیت درجا در نسخهٔ نود از روی گیت (نصب‌های هلپر)', items:[
 'علت خطای «deploy.php کنار برنامه نیست»: در نود، نصب‌کنندهٔ داخلی عمداً غیرفعال بود و چکِ وجود deploy.php هم اشتباهاً روی پوشهٔ دیتا انجام می‌شد.',
 'رفع: اگر نصب کلون گیت باشد (مثل نصب با install-helper.sh)، دکمهٔ نصب برنچ را از گیت fetch و checkout می‌کند؛ فایل‌های دیتا دست نمی‌خورند و پردازه برای اجرای نسخهٔ جدید ری‌استارت می‌شود. درخت کاری کثیف آپدیت را لغو می‌کند.',
